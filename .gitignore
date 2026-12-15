@@ -1,0 +1,77 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+packages/*/build/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec.lock
+
+# IDE
+.idea/
+*.iml
+.vscode/*
+!.vscode/settings.json
+
+# Flutter 引擎与平台生成物
+apps/*/windows/flutter/ephemeral/
+apps/*/windows/flutter/generated_plugin_registrant.cc
+apps/*/windows/flutter/generated_plugin_registrant.h
+apps/*/windows/flutter/generated_plugins.cmake
+apps/*/linux/flutter/ephemeral/
+apps/*/macos/Flutter/ephemeral/
+apps/*/ios/Flutter/ephemeral/
+
+# 临时探查产物
+dshtmp/
+*.tmp
+*.log
+
+# 打包与分发
+*.dmp
+*.pdb
+
+# 分发与构建产物（均由构建脚本现场生成，不入库）
+/dist/
+/apps/notemark_desktop/dist/
+packages/notemark_pi_worker/dist/
+packages/notemark_pi_worker/node-runtime/
+
+# 打包工具的第三方二进制（各开发者本地放置；同目录的许可证与版本历史为文本，仍随仓库保留）
+apps/notemark_desktop/installer/tools/*.exe
+apps/notemark_desktop/installer/tools/*.chm
+
+# 工具与 IDE 本地缓存
+.arts/
+.codeartsdoer/
+.merkle-snapshot.json
+
+# GitNexus 索引：按仓库本地重建，不进版本控制
+.gitnexus/
+
+# Claude Code 本地设置（仓库级技能与 CLAUDE.md 需要入库）
+.claude/settings.local.json
+.claude/
+
+# 测试覆盖率
+coverage/
+
+# Node 依赖
+node_modules/
+/.aoci
+
+# 操作系统与编辑器垃圾
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.suo
+.vs/
+
+# 临时调试残留
+**/dshtmp_probe.txt
+
+# AOCI agent host integration (machine-bound; do not commit)
+.mcp.json
+.mcp.json.backup.*

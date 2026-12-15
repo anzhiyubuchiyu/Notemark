@@ -1,0 +1,22 @@
+# Cargokit 会为 super_native_extensions 下载 crates.io 依赖。国内网络直连
+# crates.io 或经由本地代理时，单个 crate 的下载经常长时间无响应，导致
+# Windows 的 CMake/MSBuild 构建一直停在 Cargokit 阶段。
+#
+# 这里固定使用清华 Sparse 镜像，并关闭 HTTP/2 多路复用、设置明确的超时，
+# 避免进程无限期挂起。
+[source.crates-io]
+replace-with = "tuna"
+
+[source.tuna]
+registry = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
+
+[http]
+multiplexing = false
+timeout = 60
+low-speed-limit = 2048
+# Windows 上经由本地代理访问镜像时，schannel 常常无法访问证书吊销服务器
+# 而直接报 CRYPT_E_REVOCATION_OFFLINE；关闭吊销检查只影响 cargo 的 HTTPS 请求。
+check-revoke = false
+
+[net]
+retry = 5

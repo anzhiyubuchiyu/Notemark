@@ -1,0 +1,26 @@
+name: notemark_richtext
+description: Notemark 块级富文本编辑器内核：模型、命令、事务、历史与编解码。
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  characters: ^1.4.0
+  meta: ^1.16.0
+  flutter_math_fork: ^0.7.4
+  highlight: ^0.7.0
+  html: ^0.15.7
+  notemark_design_system:
+    path: ../notemark_design_system
+  material_ui: ^1.13.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

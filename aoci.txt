@@ -1,0 +1,7 @@
+#AOCI-ROOT-MANIFEST: 1
+#Format-Version: cognition-volumes/v1
+#Locale: zh-CN
+#Project: NoteMark 是本地优先的知识组织桌面应用：以工作空间组织文档与笔记，内置可配置的 AI 代理（Pi worker 运行时、领域工具、MCP 服务、技能与子代理），并用 AOCI 认知层描述仓库自身。
+#Global-Invariants: 所有文件读写使用 UTF-8 无 BOM。Pi 会话文件是运行上下文的唯一权威，SQLite 只存展示，已有会话文件时本轮不再下发历史种子。技能与 MCP 配置只由宿主解析后显式下发：worker 与 Pi 不扫描技能目录，也不读项目目录下的 mcp.json。能力变更（技能、MCP、工具）在保存时只落库，下一次用户请求开始时统一装配并通知一次，不打断进行中的轮次。宿主领域工具与 Pi 内置工具共用同一权限档位与禁用判定。
+#Volume: id=meta kind=meta path=aoci.meta.txt format=meta-v1 depends=- state=enabled
+#Volume: id=code kind=code path=aoci.code.txt format=object-fras-v2 depends=meta state=enabled

@@ -1,0 +1,55 @@
+name: notemark_desktop
+description: Notemark 桌面客户端（Windows）。
+publish_to: none
+version: 1.0.0+1
+resolution: workspace
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  flutter_riverpod: ^3.5.0
+  flutter_secure_storage: ^11.2.0
+  go_router: ^18.1.3
+  path: ^1.9.1
+  sqlite3: ^3.5.2
+  uuid: ^4.6.0
+  notemark_application:
+    path: ../../packages/notemark_application
+  notemark_core:
+    path: ../../packages/notemark_core
+  notemark_data:
+    path: ../../packages/notemark_data
+  notemark_design_system:
+    path: ../../packages/notemark_design_system
+  notemark_diagnostics:
+    path: ../../packages/notemark_diagnostics
+  notemark_richtext:
+    path: ../../packages/notemark_richtext
+  notemark_ai:
+    path: ../../packages/notemark_ai
+  crypto: ^3.0.8
+  dartssh2: ^4.1.0
+  ffi: ^2.1.4
+  ftpconnect: ^2.0.10
+  local_notifier: ^0.1.6
+  file_selector: ^1.0.3
+  pdf: ^3.11.0
+  printing: ^5.13.0
+  archive: ^4.6.0
+  xterm: ^4.0.0
+  material_ui: ^1.13.0
+  cupertino_ui: ^1.1.8
+  nativeapi: ^0.6.3
+  nativeapi_flutter: ^0.6.3
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/tray_icon.ico

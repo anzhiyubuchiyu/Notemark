@@ -1,0 +1,20 @@
+name: notemark_data
+description: Notemark 数据层：SQLite 数据库、空间注册表与仓储实现。
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.13.0
+dependencies:
+  archive: ^4.6.0
+  crypto: ^3.0.8
+  cryptography: ^2.7.0
+  path: ^1.9.1
+  sqlite3: ^3.5.2
+  notemark_core:
+    path: ../notemark_core
+  notemark_ai:
+    path: ../notemark_ai
+dev_dependencies:
+  test: ^1.26.0
+  lints: ^6.0.0

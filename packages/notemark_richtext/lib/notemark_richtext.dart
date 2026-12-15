@@ -1,0 +1,48 @@
+/// Notemark 块级富文本编辑器内核。
+library;
+
+export 'src/codecs/html_codec.dart';
+export 'src/codecs/markdown_codec.dart';
+export 'src/codecs/richtext_json_codec.dart';
+export 'src/controller/find_replace_controller.dart';
+export 'src/controller/outline_controller.dart';
+export 'src/controller/notemark_rich_text_controller.dart';
+export 'src/core/commands/batch_command.dart';
+export 'src/core/commands/block_commands.dart';
+export 'src/core/commands/command_executor.dart';
+export 'src/core/commands/editor_command.dart';
+export 'src/core/commands/extra_commands.dart';
+export 'src/core/commands/inline_commands.dart';
+export 'src/core/commands/markdown_shortcut_commands.dart';
+export 'src/core/commands/media_commands.dart';
+export 'src/core/commands/selection_commands.dart';
+export 'src/core/commands/table_commands.dart';
+export 'src/core/commands/text_commands.dart';
+export 'src/core/model/block_node.dart';
+export 'src/core/model/block_type.dart';
+export 'src/core/model/comment_model.dart';
+export 'src/core/model/document_position.dart';
+export 'src/core/model/document_schema.dart';
+export 'src/core/model/inline_node.dart';
+export 'src/core/model/list_numbering.dart';
+export 'src/core/model/rich_text_document.dart';
+export 'src/core/model/table_model.dart';
+export 'src/history/history_manager.dart';
+export 'src/mermaid/config/responsive_config.dart';
+export 'src/mermaid/layout/layout_engine.dart';
+export 'src/mermaid/models/diagram.dart';
+export 'src/mermaid/models/scene.dart';
+export 'src/mermaid/parser/mermaid_parser.dart';
+export 'src/mermaid/painter/mermaid_scene_painter.dart';
+export 'src/mermaid/render/native_mermaid_render_service.dart';
+export 'src/mermaid/render/render_models.dart';
+export 'src/mermaid/widgets/mermaid_diagram.dart';
+export 'src/widgets/comment_sidebar.dart';
+export 'src/widgets/inline_code_style.dart';
+export 'src/widgets/inline_tokens.dart';
+export 'src/widgets/markdown_view.dart';
+export 'src/widgets/media_selection.dart';
+export 'src/widgets/rich_clipboard_data.dart';
+export 'src/widgets/rich_text_color_picker_dialog.dart'
+    show RichTextColorPickerDialog, RichTextColorSelection;
+export 'src/widgets/notemark_rich_text_editor.dart';

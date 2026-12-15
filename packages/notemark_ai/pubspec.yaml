@@ -1,0 +1,16 @@
+name: notemark_ai
+description: Notemark AI 层：统一消息模型、Pi 会话运行链、供应商协议实现与错误归一化。
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  http: ^1.6.0
+  meta: ^1.16.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.26.3

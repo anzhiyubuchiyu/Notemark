@@ -1,0 +1,15 @@
+name: notemark_workspace
+description: Notemark 桌面版工作区（多包 workspace）。
+publish_to: none
+version: 1.0.0
+environment:
+  sdk: ^3.13.0
+workspace:
+  - packages/notemark_core
+  - packages/notemark_data
+  - packages/notemark_application
+  - packages/notemark_design_system
+  - packages/notemark_diagnostics
+  - packages/notemark_richtext
+  - packages/notemark_ai
+  - apps/notemark_desktop

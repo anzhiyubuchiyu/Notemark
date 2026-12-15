@@ -1,0 +1,948 @@
+import 'dart:async';
+
+import 'agent_runtime.dart';
+import 'attachment.dart';
+import 'cancellation.dart';
+import 'sub_agent.dart';
+import 'models.dart';
+
+/// 子代理种类：普通子代理与共享目标的团队成员。
+///
+/// 团队复用子代理的运行状态、结果与取消能力，区别是它有固定标识，
+/// 每次运行时复用同一条记录，而不是每次新起一条。
+enum AssistantSubAgentKind {
+  subAgent('subagent'),
+  team('team');
+
+  const AssistantSubAgentKind(this.wireName);
+
+  final String wireName;
+}
+
+/// 子代理名称：1–32 位小写字母、数字与连字符，且必须字母开头。
+final RegExp _agentNamePattern = RegExp(r'^[a-z][a-z0-9-]{0,31}$');
+
+bool _isTerminalToolStatus(String status) =>
+    status.startsWith('工具完成') ||
+    status.startsWith('工具失败') ||
+    status.startsWith('工具退出码') ||
+    status.startsWith('工具取消') ||
+    status.startsWith('工具中止');
+
+/// 子代理增量运行事件：供面板只读消费，不改动既有字段语义。
+///
+/// 工具相关字段与主对话的时间线条目同构：`toolCallId` 是工具卡的身份，
+/// `toolArguments` / `toolResult` 让流式期的工具卡与落库后拿到同样的参数与结果，
+/// `textReplacement` 表达自动重试对正文的整体回退。只读详情因此不必再从历史
+/// 反查或按工具名估算，行为与主对话一致。
+class AssistantSubAgentEvent {
+  const AssistantSubAgentEvent({
+    required this.sequence,
+    required this.atMs,
+    required this.kind,
+    this.text = '',
+    this.textReplacement,
+    this.toolName = '',
+    this.toolCallId = '',
+    this.toolArguments = '',
+    this.toolResult = '',
+    this.toolStatus = '',
+    this.elapsedMs = 0,
+    this.error,
+  });
+
+  final int sequence;
+  final int atMs;
+
+  /// request / response / reasoning / replace / tool / tool_start / error /
+  /// cancelled / completed / started / usage / assistant_committed
+  final String kind;
+  final String text;
+
+  /// 正文被整体替换（自动重试回退）后的完整文本；其余事件为 null。
+  final String? textReplacement;
+  final String toolName;
+  final String toolCallId;
+  final String toolArguments;
+  final String toolResult;
+  final String toolStatus;
+
+  /// 工具调用的耗时；未上报时为 0。
+  final int elapsedMs;
+  final String? error;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'sequence': sequence,
+    'atMs': atMs,
+    'kind': kind,
+    'text': text,
+    if (textReplacement != null) 'textReplacement': textReplacement,
+    'toolName': toolName,
+    if (toolCallId.isNotEmpty) 'toolCallId': toolCallId,
+    if (toolArguments.isNotEmpty) 'toolArguments': toolArguments,
+    if (toolResult.isNotEmpty) 'toolResult': toolResult,
+    'toolStatus': toolStatus,
+    if (elapsedMs > 0) 'elapsedMs': elapsedMs,
+    'error': error,
+  };
+}
+
+/// 子代理运行状态与消息收件箱；已送达仅表示消息已进入模型请求。
+class AssistantSubAgentRegistry {
+  /// 单条运行最多保留的最近事件数；流式文本/推理事件可能非常密集，
+  /// 超出后丢弃最旧事件，但 [AssistantSubAgentEvent.sequence] 与
+  /// [eventSequence] 单调递增，面板按序号做增量拉取不会回退。
+  static const int eventHistoryLimit = 500;
+
+  /// [activity] 默认返回的正文上限（字符）：状态快照不必带回全文。
+  ///
+  /// 需要全文的调用方显式传 `textLimit: 0`。
+  static const int activityTextLimit = 600;
+
+  /// [activity] 里用 `taskPreview` 代替原任务全文时的截断长度。
+  static const int activityTaskPreviewLength = 120;
+
+  final Map<String, _SubAgentRun> _runs = <String, _SubAgentRun>{};
+
+  /// 已占位但尚未落成的同级名称，按创建者分组。
+  final Map<String, Set<String>> _claims = <String, Set<String>>{};
+  List<String> get ids => _runs.keys.toList(growable: false);
+  List<AssistantSubAgentResult> get results => <AssistantSubAgentResult>[
+    for (final _SubAgentRun run in _runs.values)
+      if (run.result != null) run.result!,
+  ];
+
+  List<String> idsFor({String? conversationId, String? turnId}) => <String>[
+    for (final MapEntry<String, _SubAgentRun> entry in _runs.entries)
+      if ((conversationId == null ||
+              entry.value.conversationId == conversationId) &&
+          (turnId == null ||
+              entry.value.turnId.isEmpty ||
+              entry.value.turnId == turnId))
+        entry.key,
+  ];
+
+  /// 指定种类的运行标识；团队标识固定，因此同一团队只会有一条记录。
+  List<String> idsOfKind(
+    AssistantSubAgentKind kind, {
+    String? conversationId,
+  }) => <String>[
+    for (final MapEntry<String, _SubAgentRun> entry in _runs.entries)
+      if (entry.value.kind == kind &&
+          (conversationId == null ||
+              entry.value.conversationId == conversationId))
+        entry.key,
+  ];
+
+  AssistantSubAgentKind kindOf(String id) =>
+      _runs[id]?.kind ?? AssistantSubAgentKind.subAgent;
+
+  /// 根代理固定名：子代理树的名字空间从根开始，根永远叫 `lead`。
+  static const String rootAgentName = 'lead';
+
+  /// 子代理树的默认并发上限；`running` 超过它时不再启动新子代理。
+  static const int defaultConcurrencyLimit = 8;
+
+  /// 会话的根代理标识。主会话本身不是子代理记录，只作名字空间的锚点。
+  static String rootIdFor(String conversationId) => 'lead:$conversationId';
+
+  static bool isAgentName(String value) =>
+      value != rootAgentName && _agentNamePattern.hasMatch(value);
+
+  /// 为一个新子代理确定名字：省略时取同级第一个空闲的 `agent-N`。
+  ///
+  /// 名称只在创建者的子级之间唯一；启动前先占位，避免并发派发拿到同名。
+  String claimAgentName({required String parentId, String? requested}) {
+    final Set<String> pending = _claims.putIfAbsent(parentId, () => <String>{});
+    final Set<String> takenNames = <String>{
+      for (final _SubAgentRun run in _runs.values)
+        if (run.parentId == parentId) run.agentName,
+      ...pending,
+    };
+    final String trimmed = requested?.trim() ?? '';
+    if (trimmed.isNotEmpty) {
+      if (!isAgentName(trimmed)) {
+        throw FormatException(
+          '子代理名称「$trimmed」无效：只能用小写字母、数字与连字符，字母开头，'
+          '最长 32 个字符，且不能是 lead。',
+        );
+      }
+      if (takenNames.contains(trimmed)) {
+        throw FormatException('子代理名称「$trimmed」已被同级子代理使用。');
+      }
+      pending.add(trimmed);
+      return trimmed;
+    }
+    var ordinal = 1;
+    while (takenNames.contains('agent-$ordinal')) {
+      ordinal += 1;
+    }
+    final String name = 'agent-$ordinal';
+    pending.add(name);
+    return name;
+  }
+
+  /// 占位未落成时的回退：启动失败时把名字还给同级。
+  void releaseAgentName({required String parentId, required String name}) {
+    _claims[parentId]?.remove(name);
+  }
+
+  /// 创建者标识：记录里为空时挂到会话根。
+  String parentOf(String id) {
+    final _SubAgentRun? run = _runs[id];
+    if (run == null) return '';
+    return run.parentId.isEmpty ? rootIdFor(run.conversationId) : run.parentId;
+  }
+
+  /// 从根起的斜杠路径；任一级没有名字时返回 null（该成员只能按标识引用）。
+  ///
+  /// 名字取 [name] 优先、[agentName] 兜底：团队成员的标识由宿主生成且不可读，
+  /// 面向模型的名字只存在 [name] 里；普通子代理的名字在 [agentName]。
+  String? pathOf(String id) {
+    final List<String> names = <String>[];
+    var current = id;
+    for (var guard = 0; guard < 65; guard += 1) {
+      final _SubAgentRun? run = _runs[current];
+      if (run == null) {
+        return current.startsWith('lead:') && names.isNotEmpty
+            ? names.join('/')
+            : null;
+      }
+      final String name = run.name.isNotEmpty ? run.name : run.agentName;
+      if (name.isEmpty) return null;
+      names.insert(0, name);
+      current = parentOf(current);
+      if (current.isEmpty) return null;
+    }
+    return null;
+  }
+
+  /// 面向模型的地址：根是 `lead`，后代是完整路径，无名时退回自身标识。
+  String addressOf(String id) {
+    if (id.startsWith('lead:')) return rootAgentName;
+    return pathOf(id) ?? id;
+  }
+
+  /// 成员自己的名与直接创建者的名；根的两个值分别是 `lead` 与 null。
+  ({String self, String? parent}) namesOf(String id) {
+    if (id.startsWith('lead:')) {
+      return (self: rootAgentName, parent: null);
+    }
+    final String parent = parentOf(id);
+    if (parent.isEmpty) return (self: id, parent: null);
+    return (
+      self: pathOf(id) ?? id,
+      parent: parent.startsWith('lead:') ? rootAgentName : pathOf(parent),
+    );
+  }
+
+  /// 把模型给的引用（`lead`、完整名或标识）解析成运行标识。
+  ///
+  /// 只接受当前会话根可达的已注册标识；未注册的单段文本与其他会话的标识
+  /// 都返回 null，避免模型凭猜测向树外成员投递。
+  String? resolveAgent({required String rootId, required String reference}) {
+    final String text = reference.trim();
+    if (text.isEmpty) return null;
+    if (text == rootAgentName) return rootId;
+    final String conversationId = rootId.startsWith('lead:')
+        ? rootId.substring('lead:'.length)
+        : '';
+    final List<String> scoped = idsFor(
+      conversationId: conversationId.isEmpty ? null : conversationId,
+    );
+    for (final String id in scoped) {
+      if (id == text || pathOf(id) == text) return id;
+    }
+    return null;
+  }
+
+  /// 会话根可达的全部子代理，按创建层级稳定展开；状态只表达轮次活动。
+  List<Map<String, dynamic>> descendants(String rootId) {
+    final String conversationId = rootId.startsWith('lead:')
+        ? rootId.substring('lead:'.length)
+        : '';
+    final List<String> scoped = idsFor(
+      conversationId: conversationId.isEmpty ? null : conversationId,
+    );
+    final List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
+    var frontier = <String>[rootId];
+    for (var depth = 1; depth < 16 && frontier.isNotEmpty; depth += 1) {
+      final List<String> next = <String>[];
+      for (final String id in scoped) {
+        final _SubAgentRun run = _runs[id]!;
+        if (!frontier.contains(parentOf(id))) continue;
+        next.add(id);
+        rows.add(<String, dynamic>{
+          'id': id,
+          'name': addressOf(id),
+          'description': run.task,
+          'status': run.result == null ? 'running' : 'inactive',
+          'parentId': parentOf(id),
+          'depth': depth,
+        });
+      }
+      frontier = next;
+    }
+    return rows;
+  }
+
+  /// 树容量：`running` 是未结束的子级数量，不含根。
+  ({int running, int limit}) capacity(String rootId) {
+    final String conversationId = rootId.startsWith('lead:')
+        ? rootId.substring('lead:'.length)
+        : '';
+    final int running = idsFor(
+      conversationId: conversationId.isEmpty ? null : conversationId,
+    ).where((String id) => _runs[id]!.result == null).length;
+    return (running: running, limit: defaultConcurrencyLimit);
+  }
+
+  /// 注册一次运行。相同 [id] 再次注册表示同一团队重新开始，
+  /// 保留消息历史并清除上一次的结果。
+  void registerStart(
+    String id, {
+    String conversationId = '',
+    String turnId = '',
+    AssistantSubAgentKind kind = AssistantSubAgentKind.subAgent,
+    AssistantRunCancellation? cancellation,
+    String task = '',
+    String name = '',
+    String agentName = '',
+    String parentId = '',
+    int depth = 0,
+    Set<String> allowedTools = const <String>{},
+    List<String> attachmentIds = const <String>[],
+  }) {
+    final _SubAgentRun? existing = _runs[id];
+    if (agentName.isNotEmpty) _claims[parentId]?.remove(agentName);
+    if (existing != null) {
+      if (existing.kind != kind) {
+        throw StateError('子代理 ID 已被其他种类占用。');
+      }
+      existing
+        ..conversationId = conversationId
+        ..turnId = turnId
+        ..task = task
+        ..name = name.isEmpty ? existing.name : name
+        ..agentName = agentName.isEmpty ? existing.agentName : agentName
+        ..parentId = parentId.isEmpty ? existing.parentId : parentId
+        ..depth = depth == 0 ? existing.depth : depth
+        ..allowedTools = <String>{...allowedTools}
+        ..attachmentIds = <String>[...attachmentIds]
+        ..cancellation = cancellation ?? AssistantRunCancellation()
+        ..result = null
+        ..finishedAtMs = null
+        ..startedAtMs = DateTime.now().millisecondsSinceEpoch
+        ..historyStart = existing.history.length
+        ..currentTool = null
+        ..toolCalls = 0
+        ..countedToolCalls.clear()
+        ..lastEvent = 'started'
+        ..lastEventAtMs = DateTime.now().millisecondsSinceEpoch
+        ..awaitingParent = false
+        ..read = false;
+      _appendEvent(existing, 'started');
+      _notify(existing);
+      return;
+    }
+    _runs[id] =
+        _SubAgentRun(
+            conversationId,
+            turnId,
+            cancellation ?? AssistantRunCancellation(),
+            kind,
+          )
+          ..task = task
+          ..name = name
+          ..agentName = agentName
+          ..parentId = parentId
+          ..depth = depth
+          ..allowedTools = <String>{...allowedTools}
+          ..attachmentIds = <String>[...attachmentIds];
+    _appendEvent(_runs[id]!, 'started');
+    _notify(_runs[id]!);
+  }
+
+  bool contains(String id) => _runs.containsKey(id);
+
+  /// 同一会话同一轮内、任务文本、工具授权与随任务附件都相同的**进行中**运行。
+  ///
+  /// 用于派发侧去重：模型在工具失败后会反复重试，若每次都新建子代理会话，
+  /// 会话数会持续膨胀且永不收敛。已结束的运行不参与复用，避免模型拿到
+  /// 过期结果；工具授权或附件不同也不复用，避免越权或丢图。
+  String? findReusableRun({
+    required String conversationId,
+    required String turnId,
+    required String task,
+    required Set<String> allowedTools,
+    List<String> attachmentIds = const <String>[],
+  }) {
+    final String normalized = task.trim();
+    if (normalized.isEmpty) return null;
+    final String toolsKey = _toolsKey(allowedTools);
+    final String attachmentsKey = _idsKey(attachmentIds);
+    for (final MapEntry<String, _SubAgentRun> entry in _runs.entries) {
+      final _SubAgentRun run = entry.value;
+      if (run.kind != AssistantSubAgentKind.subAgent) continue;
+      if (run.conversationId != conversationId) continue;
+      if (run.turnId != turnId) continue;
+      if (run.result != null || run.cancellation.isCancelled) continue;
+      if (run.task.trim() != normalized) continue;
+      if (_toolsKey(run.allowedTools) != toolsKey) continue;
+      if (_idsKey(run.attachmentIds) != attachmentsKey) continue;
+      return entry.key;
+    }
+    return null;
+  }
+
+  static String _toolsKey(Set<String> tools) {
+    final List<String> sorted = tools.toList()..sort();
+    return sorted.join(',');
+  }
+
+  static String _idsKey(List<String> ids) =>
+      (ids.where((String id) => id.trim().isNotEmpty).toList()..sort()).join(
+        ',',
+      );
+
+  /// 同一会话同一轮内、任务文本相同的运行标识。
+  ///
+  /// 仅按任务文本匹配，不含工具授权与运行状态；派发去重请使用
+  /// [findReusableRun]。
+  String? findSameTaskRun({
+    required String conversationId,
+    required String turnId,
+    required String task,
+  }) {
+    final String normalized = task.trim();
+    if (normalized.isEmpty) return null;
+    for (final MapEntry<String, _SubAgentRun> entry in _runs.entries) {
+      if (entry.value.kind != AssistantSubAgentKind.subAgent) continue;
+      if (entry.value.conversationId != conversationId) continue;
+      if (entry.value.turnId != turnId) continue;
+      if (entry.value.task.trim() != normalized) continue;
+      return entry.key;
+    }
+    return null;
+  }
+
+  AssistantRunCancellation? cancellation(String id) => _runs[id]?.cancellation;
+  AssistantSubAgentResult? result(String id) => _runs[id]?.result;
+
+  /// 只读增量事件：按发生顺序返回；[afterSequence] 仅返回序号更大的事件，
+  /// 供面板层级化展示与增量刷新，不改动既有字段语义。
+  List<AssistantSubAgentEvent> events(String id, {int afterSequence = -1}) =>
+      <AssistantSubAgentEvent>[
+        for (final AssistantSubAgentEvent event
+            in _runs[id]?.events ?? <AssistantSubAgentEvent>[])
+          if (event.sequence > afterSequence) event,
+      ];
+
+  /// 当前正在调用的工具（模型已发起、尚未收到完成事件）；无进行中调用时返回 null。
+  AssistantSubAgentEvent? currentTool(String id) => _runs[id]?.currentTool;
+
+  /// 事件序号水位：面板据此判断是否有新事件。
+  int eventSequence(String id) => _runs[id]?.eventSequence ?? -1;
+
+  void _appendEvent(
+    _SubAgentRun run,
+    String kind, {
+    String text = '',
+    String? textReplacement,
+    String toolName = '',
+    String toolCallId = '',
+    String toolArguments = '',
+    String toolResult = '',
+    String toolStatus = '',
+    int elapsedMs = 0,
+    String? error,
+  }) {
+    final int sequence = ++run.eventSequence;
+    final int atMs = DateTime.now().millisecondsSinceEpoch;
+    run.events.add(
+      AssistantSubAgentEvent(
+        sequence: sequence,
+        atMs: atMs,
+        kind: kind,
+        text: text,
+        textReplacement: textReplacement,
+        toolName: toolName,
+        toolCallId: toolCallId,
+        toolArguments: toolArguments,
+        toolResult: toolResult,
+        toolStatus: toolStatus,
+        elapsedMs: elapsedMs,
+        error: error,
+      ),
+    );
+    // 只保留最近 N 条，避免长 run 的密集流式事件长期占用内存；
+    // eventSequence 累计递增，丢弃不影响面板的增量水位。
+    if (run.events.length > eventHistoryLimit) {
+      run.events.removeRange(0, run.events.length - eventHistoryLimit);
+    }
+    // 消费者（UI 刷新）应自行节流：每条 run 事件都会通知一次等待者。
+  }
+
+  void registerResult(AssistantSubAgentResult result) {
+    final _SubAgentRun? run = _runs[result.id];
+    if (run == null) return;
+    run.result = AssistantSubAgentResult(
+      id: result.id,
+      text: result.text,
+      toolCalls: run.toolCalls,
+      cancelled: result.cancelled,
+      error: result.error,
+      stopReason: result.stopReason,
+      history: run.history.isEmpty
+          ? result.history
+          : List<AssistantMessage>.of(run.history),
+    );
+    run.finishedAtMs = DateTime.now().millisecondsSinceEpoch;
+    run.awaitingParent = false;
+    final String kind = result.cancelled
+        ? 'cancelled'
+        : result.error == null
+        ? 'completed'
+        : 'error';
+    run.lastEvent = kind;
+    _appendEvent(
+      run,
+      kind,
+      error: result.error,
+      text: result.text.isEmpty ? '' : result.text,
+    );
+    for (final _SubAgentMessage message in run.messages) {
+      if (message.state == 'pending') message.state = 'undelivered';
+    }
+    _notify(run);
+  }
+
+  void recordEvent(String id, AssistantRunEvent event) {
+    final _SubAgentRun? run = _runs[id];
+    if (run == null) return;
+    final bool hasToolCall =
+        event.toolCallId.isNotEmpty && event.toolName.isNotEmpty;
+    if (hasToolCall && run.countedToolCalls.add(event.toolCallId)) {
+      run.toolCalls++;
+    }
+    final String kind = event.error != null
+        ? 'error'
+        : event.cancelled
+        ? 'cancelled'
+        : event.textReplacement != null
+        ? 'replace'
+        : event.toolStatus.isNotEmpty
+        ? 'tool'
+        : event.reasoning.isNotEmpty
+        ? 'reasoning'
+        : event.text.isNotEmpty
+        ? 'response'
+        : 'usage';
+    run.lastEvent = kind;
+    run.lastEventAtMs = DateTime.now().millisecondsSinceEpoch;
+    final bool toolFinished = _isTerminalToolStatus(event.toolStatus);
+    if (hasToolCall && !toolFinished) {
+      // 一次工具的完整投影保留在事件里：面板据 toolCallId 稳定识别同一张卡，
+      // 参数与结果和落库后的工具步骤完全一致。
+      run.currentTool = AssistantSubAgentEvent(
+        sequence: 0,
+        atMs: run.lastEventAtMs,
+        kind: 'tool_start',
+        toolName: event.toolName,
+        toolCallId: event.toolCallId,
+        toolArguments: event.toolArguments,
+        toolResult: event.toolResult,
+        toolStatus: event.toolStatus,
+        elapsedMs: event.elapsedMs,
+      );
+      _appendEvent(
+        run,
+        'tool_start',
+        toolName: event.toolName,
+        toolCallId: event.toolCallId,
+        toolArguments: event.toolArguments,
+        toolResult: event.toolResult,
+        toolStatus: event.toolStatus,
+        elapsedMs: event.elapsedMs,
+      );
+    } else if (hasToolCall && toolFinished) {
+      run.currentTool = null;
+    }
+    _appendEvent(
+      run,
+      kind,
+      text: event.reasoning.isNotEmpty ? event.reasoning : event.text,
+      textReplacement: event.textReplacement,
+      toolName: event.toolName,
+      toolCallId: event.toolCallId,
+      toolArguments: event.toolArguments,
+      toolResult: event.toolResult,
+      toolStatus: event.toolStatus,
+      elapsedMs: event.elapsedMs,
+      error: event.error,
+    );
+    _notify(run);
+  }
+
+  void recordMessage(String id, AssistantMessage message) {
+    final _SubAgentRun? run = _runs[id];
+    if (run == null) return;
+    run.history.add(message);
+    run.historySnapshot = null;
+    if (message.role == AssistantRole.assistant) {
+      _appendEvent(run, 'assistant_committed');
+    }
+    _notify(run);
+  }
+
+  /// 标记/清除「已向会话根发消息，等根表态」的状态。
+  ///
+  /// 等待方（`wait_agent until=settled`）把它当成一种终止条件：根收到了消息，
+  /// 就不必再干等这条运行自己结束。
+  void markAwaitingParent(String id, {bool value = true}) {
+    final _SubAgentRun? run = _runs[id];
+    if (run == null || run.awaitingParent == value) return;
+    run.awaitingParent = value;
+    _notify(run);
+  }
+
+  /// 同一段历史共用不可变快照，只有追加消息才需要重新复制。
+  List<AssistantMessage> history(String id) {
+    final _SubAgentRun? run = _runs[id];
+    if (run == null) return const <AssistantMessage>[];
+    return run.historySnapshot ??= List<AssistantMessage>.unmodifiable(
+      run.history,
+    );
+  }
+
+  Map<String, dynamic> snapshot(String id) {
+    final _SubAgentRun run = _runs[id]!;
+    return <String, dynamic>{
+      ...activity(id),
+      'task': run.task,
+      'name': run.name,
+      'allowedTools': run.allowedTools.toList(),
+      'history': run.history.map((message) => message.toJson()).toList(),
+      'historyStart': run.historyStart,
+      'resultText': run.result?.text,
+      'events': run.events.map((event) => event.toJson()).toList(),
+    };
+  }
+
+  void restore(String id, Map<String, dynamic> data) {
+    if (_runs.containsKey(id)) return;
+    final _SubAgentRun run =
+        _SubAgentRun(
+            data['conversationId'] as String? ?? '',
+            data['turnId'] as String? ?? '',
+            AssistantRunCancellation(),
+            data['kind'] == 'team'
+                ? AssistantSubAgentKind.team
+                : AssistantSubAgentKind.subAgent,
+          )
+          ..name = data['name'] as String? ?? ''
+          ..agentName = data['agentName'] as String? ?? ''
+          ..task = data['task'] as String? ?? ''
+          ..startedAtMs = (data['startedAtMs'] as num?)?.toInt() ?? 0
+          ..finishedAtMs = (data['finishedAtMs'] as num?)?.toInt()
+          ..toolCalls = (data['toolCalls'] as num?)?.toInt() ?? 0
+          ..conversations = (data['conversations'] as num?)?.toInt() ?? 0
+          ..allowedTools = (data['allowedTools'] as List? ?? const [])
+              .whereType<String>()
+              .toSet()
+          ..lastEvent = data['lastEvent'] as String? ?? 'completed'
+          ..lastEventAtMs = (data['lastEventAtMs'] as num?)?.toInt() ?? 0
+          ..read = data['unread'] == false;
+    run.finishedAtMs ??= run.lastEventAtMs > 0
+        ? run.lastEventAtMs
+        : run.startedAtMs;
+    for (final dynamic message in data['history'] as List? ?? const []) {
+      run.history.add(
+        AssistantMessage.fromJson(Map<String, dynamic>.from(message as Map)),
+      );
+    }
+    for (final dynamic raw in data['events'] as List? ?? const []) {
+      final Map<dynamic, dynamic> event = raw as Map;
+      run.events.add(
+        AssistantSubAgentEvent(
+          sequence: (event['sequence'] as num).toInt(),
+          atMs: (event['atMs'] as num).toInt(),
+          kind: event['kind'] as String,
+          text: event['text'] as String? ?? '',
+          textReplacement: event['textReplacement'] as String?,
+          toolName: event['toolName'] as String? ?? '',
+          toolCallId: event['toolCallId'] as String? ?? '',
+          toolArguments: event['toolArguments'] as String? ?? '',
+          toolResult: event['toolResult'] as String? ?? '',
+          toolStatus: event['toolStatus'] as String? ?? '',
+          elapsedMs: (event['elapsedMs'] as num?)?.toInt() ?? 0,
+          error: event['error'] as String?,
+        ),
+      );
+    }
+    run.eventSequence = run.events.isEmpty ? -1 : run.events.last.sequence;
+    // 旧快照没有该字段：整段历史都算上一轮，运行中不把尾巴并回流式时间线。
+    run.historyStart =
+        (data['historyStart'] as num?)?.toInt() ?? run.history.length;
+    run.result = AssistantSubAgentResult(
+      id: id,
+      text: data['resultText'] as String? ?? data['text'] as String? ?? '',
+      toolCalls: run.toolCalls,
+      cancelled: data['cancelled'] == true,
+      error:
+          data['error'] as String? ??
+          (data['finished'] == false ? '运行已中断。' : null),
+      history: List<AssistantMessage>.of(run.history),
+    );
+    _runs[id] = run;
+    _notify(run);
+  }
+
+  void recordModelRequest(String id) {
+    final _SubAgentRun? run = _runs[id];
+    if (run == null) return;
+    run.conversations++;
+    run.lastEvent = 'request';
+    run.lastEventAtMs = DateTime.now().millisecondsSinceEpoch;
+    _appendEvent(run, 'request');
+    _notify(run);
+  }
+
+  /// 追加一条消息；[images] 与文本同属一条 user 消息，用于跨代理传图。
+  void sendMessage(
+    String id,
+    String message, {
+    List<AssistantImage> images = const <AssistantImage>[],
+  }) {
+    final _SubAgentRun? run = _runs[id];
+    if (run == null) throw StateError('子代理不存在。');
+    run.messages.add(
+      _SubAgentMessage(
+        message,
+        run.result == null ? 'pending' : 'undelivered',
+        images,
+      ),
+    );
+    _notify(run);
+  }
+
+  List<String> messages(String id) => <String>[
+    for (final _SubAgentMessage message
+        in _runs[id]?.messages ?? <_SubAgentMessage>[])
+      message.text,
+  ];
+  List<int> pendingMessageIds(String id) {
+    final List<_SubAgentMessage> messages =
+        _runs[id]?.messages ?? <_SubAgentMessage>[];
+    return <int>[
+      for (var i = 0; i < messages.length; i++)
+        if (messages[i].state == 'pending') i,
+    ];
+  }
+
+  /// 追加消息的完整内容（文本 + 图片）；图片在注入时与文本合成一条 user 消息。
+  AssistantMessage messageContentAt(String id, int index) {
+    final _SubAgentMessage message = _runs[id]!.messages[index];
+    return AssistantMessage(
+      role: AssistantRole.user,
+      content: message.text,
+      images: message.images,
+      createdMs: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  void markDelivered(String id, Iterable<int> indices) {
+    final _SubAgentRun? run = _runs[id];
+    if (run == null) return;
+    for (final int index in indices) {
+      if (index >= 0 &&
+          index < run.messages.length &&
+          run.messages[index].state == 'pending') {
+        run.messages[index].state = 'delivered';
+      }
+    }
+    _notify(run);
+  }
+
+  void cancel(String id) {
+    _runs[id]?.cancellation.cancel();
+  }
+
+  void markRead(String id) {
+    final _SubAgentRun? run = _runs[id];
+    if (run != null) run.read = true;
+  }
+
+  List<String> unread({String? conversationId, String? turnId}) =>
+      idsFor(conversationId: conversationId, turnId: turnId)
+          .where((String id) => _runs[id]!.result != null && !_runs[id]!.read)
+          .toList();
+
+  /// 移除某会话名下的全部运行记录（删除会话时调用）。
+  ///
+  /// 在途运行先取消再移除，避免删除会话后仍有后台任务在写记录。
+  void removeConversation(String conversationId) {
+    final List<String> removed = <String>[];
+    for (final MapEntry<String, _SubAgentRun> entry in _runs.entries.toList()) {
+      if (entry.value.conversationId != conversationId) continue;
+      try {
+        entry.value.cancellation.cancel();
+      } on Object {
+        // 运行已结束。
+      }
+      _runs.remove(entry.key);
+      removed.add(entry.key);
+    }
+    for (final String id in removed) {
+      if (!_changes.isClosed) _changes.add(id);
+    }
+  }
+
+  /// 任意运行状态变化的广播流；面板据此刷新，避免周期轮询。
+  ///
+  /// 只发信号不带快照，消费者各自按需读取 activity()/events()；
+  /// 事件推送很密集，订阅方需自行节流（例如仅在帧回调里 setState）。
+  Stream<String> get changes => _changes.stream;
+
+  final StreamController<String> _changes =
+      StreamController<String>.broadcast();
+
+  /// 关闭广播流；由拥有者（服务）在销毁时调用。
+  void dispose() {
+    if (!_changes.isClosed) _changes.close();
+  }
+
+  void _notify(_SubAgentRun run) {
+    if (!_changes.isClosed) {
+      final String id = _runs.entries
+          .firstWhere((entry) => identical(entry.value, run))
+          .key;
+      _changes.add(id);
+    }
+  }
+
+  Map<String, dynamic> activity(
+    String id, {
+    int textLimit = activityTextLimit,
+  }) {
+    final _SubAgentRun? run = _runs[id];
+    if (run == null) return <String, dynamic>{'id': id, 'exists': false};
+    final Map<String, int> delivery = <String, int>{
+      'pending': 0,
+      'delivered': 0,
+      'undelivered': 0,
+    };
+    for (final _SubAgentMessage message in run.messages) {
+      delivery[message.state] = delivery[message.state]! + 1;
+    }
+    final List<int> fullText = run.result?.text.runes.toList() ?? <int>[];
+    final List<int> excerpt = textLimit <= 0
+        ? fullText
+        : fullText.take(textLimit).toList();
+    return <String, dynamic>{
+      'id': id,
+      'kind': run.kind.wireName,
+      // 子代理运行只有名字段（agentName），显示名未单独指定时沿用它，
+      // 避免调用方读到空名字。
+      'name': run.name.isEmpty ? run.agentName : run.name,
+      'agentName': run.agentName,
+      'path': pathOf(id),
+      'parentId': parentOf(id),
+      'depth': run.depth,
+      'taskPreview': _preview(run.task, activityTaskPreviewLength),
+      'conversationId': run.conversationId,
+      'turnId': run.turnId,
+      'startedAtMs': run.startedAtMs,
+      'finishedAtMs': run.finishedAtMs,
+      'elapsedMs':
+          (run.finishedAtMs ?? DateTime.now().millisecondsSinceEpoch) -
+          run.startedAtMs,
+      'finished': run.result != null,
+      'toolCalls': run.toolCalls,
+      'conversations': run.conversations,
+      'lastEvent': run.lastEvent,
+      'lastEventAtMs': run.lastEventAtMs,
+      // 本轮运行在历史里的起点：面板据此把本轮已提交的步骤并回流式时间线。
+      'historyStart': run.historyStart,
+      'eventSequence': run.eventSequence,
+      'currentTool': run.currentTool?.toolName ?? '',
+      'cancelled': run.result?.cancelled ?? run.cancellation.isCancelled,
+      'error': run.result?.error,
+      'stopReason': run.result?.stopReason ?? '',
+      'message_delivery': delivery,
+      'messageDelivery': delivery,
+      'unread': run.result != null && !run.read,
+      // 本次运行是否送过消息给会话根：根代理据此知道它在等自己表态。
+      'awaitingParent': run.awaitingParent,
+      'text': String.fromCharCodes(excerpt),
+      'textTruncated': excerpt.length < fullText.length,
+      'totalCharacters': fullText.length,
+    };
+  }
+
+  /// 按字符（rune）截断，超出时补省略号；[limit] 为 0 表示不截断。
+  static String _preview(String text, int limit) {
+    if (limit <= 0) return text;
+    final List<int> runes = text.runes.toList();
+    if (runes.length <= limit) return text;
+    return '${String.fromCharCodes(runes.take(limit))}…';
+  }
+}
+
+class _SubAgentRun {
+  _SubAgentRun(this.conversationId, this.turnId, this.cancellation, this.kind);
+  String conversationId, turnId;
+
+  /// 本次子任务的原始任务文本，用于派发侧去重。
+  String task = '';
+  String name = '';
+
+  /// 子代理树里的名字段；团队成员也可能用它，与显示名 [name] 互不影响。
+  String agentName = '';
+
+  /// 本次运行已向会话根发过消息：根需要就它表态，等待方可据此返回。
+  bool awaitingParent = false;
+
+  /// 创建者：会话根锚点或直接派发它的子代理。
+  String parentId = '';
+
+  /// 从根算起的委派深度，根为 0。
+  int depth = 0;
+  final List<AssistantMessage> history = <AssistantMessage>[];
+  List<AssistantMessage>? historySnapshot;
+
+  /// 本次运行开始时 [history] 已有的条数。
+  ///
+  /// 之后追加进去的消息属于本轮运行：只读运行详情把它们接回流式气泡的
+  /// 同一条时间线，上一轮已提交的步骤仍作为历史条目展示。
+  int historyStart = 0;
+
+  /// 本次运行的可用工具集合，去重时与任务文本一起比较。
+  Set<String> allowedTools = <String>{};
+  List<String> attachmentIds = <String>[];
+  AssistantRunCancellation cancellation;
+  final AssistantSubAgentKind kind;
+  int startedAtMs = DateTime.now().millisecondsSinceEpoch;
+  final List<_SubAgentMessage> messages = <_SubAgentMessage>[];
+  AssistantSubAgentResult? result;
+  int? finishedAtMs;
+  int lastEventAtMs = 0, toolCalls = 0, conversations = 0, eventSequence = -1;
+  List<AssistantSubAgentEvent> events = <AssistantSubAgentEvent>[];
+  AssistantSubAgentEvent? currentTool;
+  final Set<String> countedToolCalls = <String>{};
+  String lastEvent = 'started';
+  bool read = false;
+}
+
+class _SubAgentMessage {
+  _SubAgentMessage(
+    this.text,
+    this.state, [
+    this.images = const <AssistantImage>[],
+  ]);
+  final String text;
+
+  /// 追加消息附带的图片；与文本合成同一条 user 消息送达。
+  final List<AssistantImage> images;
+  String state;
+}

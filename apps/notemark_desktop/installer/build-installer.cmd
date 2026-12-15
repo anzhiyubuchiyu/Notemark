@@ -1,0 +1,14 @@
+@echo off
+REM Run the Notemark installer build with PowerShell 7.
+REM The .ps1 files are UTF-8 without BOM and contain Chinese text; Windows
+REM PowerShell 5.1 cannot parse them, so pwsh is required.
+setlocal
+set "PWSH=pwsh"
+if exist "%ProgramFiles%\PowerShell\7\pwsh.exe" set "PWSH=%ProgramFiles%\PowerShell\7\pwsh.exe"
+"%PWSH%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0build-installer.ps1" %*
+set "CODE=%errorlevel%"
+if "%CODE%"=="9009" (
+  echo PowerShell 7 ^(pwsh^) was not found on PATH.
+  echo Install it with: winget install --id Microsoft.PowerShell -e
+)
+exit /b %CODE%

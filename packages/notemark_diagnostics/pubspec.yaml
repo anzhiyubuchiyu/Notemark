@@ -1,0 +1,8 @@
+name: notemark_diagnostics
+description: Notemark 诊断：内存日志聚合。
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.13.0

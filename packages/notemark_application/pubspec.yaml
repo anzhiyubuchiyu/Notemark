@@ -1,0 +1,17 @@
+name: notemark_application
+description: Notemark 应用层：控制器、Provider 与空间编排。
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  riverpod: ^3.5.0
+  notemark_core:
+    path: ../notemark_core
+
+dev_dependencies:
+  test: ^1.26.0
+  lints: ^6.0.0

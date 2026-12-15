@@ -1,0 +1,41 @@
+import 'package:notemark_ai/notemark_ai.dart';
+import 'package:test/test.dart';
+
+void main() {
+  test('失败文案按退出码改成可读状态，不再标记失败', () {
+    expect(
+      commandToolStatus('工具失败：bash', '检查完成\nCommand exited with code 1'),
+      '工具退出码 1：bash',
+    );
+    expect(
+      commandToolStatus('工具失败：powershell', 'Command exited with code 2'),
+      '工具退出码 2：powershell',
+    );
+  });
+
+  test('退出码 0 与非命令输出保持原状态', () {
+    expect(
+      commandToolStatus('工具失败：bash', 'Command exited with code 0'),
+      '工具失败：bash',
+    );
+    expect(commandToolStatus('工具失败：bash', '没有退出码的失败'), '工具失败：bash');
+    expect(
+      commandToolStatus('工具完成：bash', 'Command exited with code 1'),
+      '工具完成：bash',
+    );
+    expect(commandToolStatus('', ''), '');
+  });
+
+  test('退出码解析只认命令退出提示', () {
+    expect(commandExitCode('a\nCommand exited with code 127\nb'), 127);
+    expect(commandExitCode('Command exited with code abc'), isNull);
+    expect(commandExitCode('普通输出'), isNull);
+    expect(commandExitCode('输出\n[exit code: 3]'), 3);
+  });
+
+  test('系统提示词约定说明非零退出码不等于失败', () {
+    expect(commandToolInstruction, contains('非零退出码不一定表示失败'));
+    expect(commandToolInstruction, contains('先读输出和退出码'));
+    expect(commandToolInstruction, contains('取消或中断的命令按终止处理'));
+  });
+}
