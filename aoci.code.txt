@@ -6,7 +6,7 @@
 AGENTS.md[SG8S]: F:面向宿主 Agent 的仓库接入说明：在 aoci:begin 与 aoci:end 区块里交代 AOCI 认知层的用途、模型生成模型读取的闭环、最小工具入口与建立恢复收尾原则 | R:- | A:aoci:begin,aoci:end | S:区块由 aoci init 生成，内容已最新时跳过不覆盖，区块外的仓库自有说明不受影响。区块只声明接入与使用原则；执行顺序、批次上限与安全停点以 aoci_rules、实时 Guide 与工具 Schema 为准，静态文档不得覆盖机器事实。
 CONTEXT.md[SB7T]: F:定义项目术语体系：双链图谱、AI 记忆图谱、记忆、项目认知、模块与对象引用，并把同一次工作的记忆与待办归入同一范围 | R:code:AGENTS.md | A:术语定义 | S:记忆只存项目认知不能直接提供的内容；对认知的异议以带对象指针的决定记录，不复制或覆盖认知正文；模块只是导航路标，与认知对象的关联仅表归类不表实现。
 LICENSE[SG6M]: F:Apache License 2.0 正文及应用许可的附录，界定许可授权、贡献和再分发条件 | R:code:README.md | A:版权及专利授权、再分发、商标与免责声明 | S:再分发须附许可证，已修改的文件需显著标示变更；适用的归属声明须按条款保留。
-README.md[SG7T]: F:项目入口，以会议决策和待办追溯介绍桌面工作台、权限、数据位置与 Windows 源码启动 | R:code:readme/README.md,code:readme/构建与运行.md,code:LICENSE | A:使用场景、数据放在哪里、从源码运行、许可证 | S:首次构建即使不用 AI 也要先生成 Pi worker 可执行文件，修改 worker 后要重新构建。
+README.md[SG7T]: F:项目入口，以特性、技术栈、仓库结构、数据位置与快速开始介绍本地优先的 Windows 桌面知识管理应用 Notemark | R:code:readme/README.md,code:readme/构建与运行.md,code:docs/agent-tools.md,code:docs/memory-graph.md,code:CONTEXT.md,code:LICENSE | A:项目定位与核心特性、技术栈、仓库结构、数据根与 AI 配置根解析优先级、快速开始与构建命令、文档导航与许可证 | S:发布构建须开启标识符混淆并携带单文件 Pi worker，须分发整个 Release 目录、exe 不能单独分发；会话、Pi 会话与原始报文随内容空间，AI 配置根只放偏好、供应商、技能与提示词。
 analysis_options.yaml[FQ6T]: F:根级 Dart 分析器配置，启用 flutter_lints 并对全仓开启严格类型推断与四条 lint | R:code:apps/notemark_desktop/analysis_options.yaml | A:analyzer.language、linter.rules、exclude | S:dshtmp/ 被排除在分析外，临时探查文件写入该目录不会引入分析失败。
 devtools_options.yaml[FC2T]: F:Dart 与 Flutter DevTools 的扩展启用状态配置 | R:- | A:extensions | S:-
 prompt-audit.md[SA7L]: F:NoteMark Agent 提示词规范：四种运行身份的限制、系统提示词注入顺序与固定段落原文，以及工具提示词与运行时消息模板 | R:code:apps/notemark_desktop/lib/features/assistant/assistant_prompt.dart, code:packages/notemark_ai/lib/src/command_tool_status.dart | A:注入顺序表、固定段落原文、工具提示词、运行时消息模板、不纳入本文 | S:须与 assistant_prompt 实际段装配一致，改提示词要同步两者；注入越稳定越靠前，临时进度与历史结论不进系统提示词；用户全局提示词、AGENTS 与 SKILL 正文、MCP 服务说明、Pi 官方扩展提示词不在本文范围。
@@ -935,22 +935,9 @@ selection_copy_during_drag_test.dart[TU6M]: F:拖选未抬手时收到 Ctrl+C �
 short_line_blank_click_test.dart[TU5M]: F:点击短行右侧空白的光标落点：单行短段落与折行末行点右侧空白都落本段被点行行尾、点行间留白不夹进相邻段、拖选后连点第二次仍同步选区、提示框右侧空白按落点定位 | R:code:packages/notemark_richtext/lib/src/widgets/notemark_rich_text_editor.dart | A:- | S:录屏症状是「点了没反应」：选区变了但屏幕无光标，断言要同时验证输入框真持焦点；每次点击间隔要足够长不触发双击/三击。
 undo_caret_test.dart[TU4M]: F:撤销重做把光标一起带回：退格删除/块中间删除/插入/行首前向删除/行首删词撤销后光标回补回文字之后、重做删除后光标跟到新落点、无光标时 Ctrl+Z 也撤销、删块撤销后焦点回恢复光标块 | R:code:packages/notemark_richtext/lib/src/widgets/notemark_rich_text_editor.dart | A:- | S:文档与选区在历史快照成对保存；按公共前后缀平移旧光标会让撤销删除时光标停原地。
 
-===/<repository>/ppt/===
-_notes.js[SU3S]: F:参赛介绍幻灯片的逐页演讲备注 | R:code:ppt/_slides.html | A:幻灯片 id、讲稿 | S:-
-_slides.html[OU4L]: F:参赛介绍幻灯片的页面结构片段 | R:code:ppt/index.html | A:section.slide 片段 | S:-
-assemble.py[XU3T]: F:把幻灯片片段与备注注入模板副本 | R:code:ppt/_slides.html, code:ppt/_notes.js | A:assemble 脚本 | S:-
-build_pptx.py[XU5L]: F:用 python-pptx 生成 16:9 参赛介绍 PPT | R:code:ppt/_slides.html | A:build_pptx 脚本 | S:-
-index.html[SU5L]: F:参赛介绍的网页版幻灯片页面 | R:code:ppt/_slides.html | A:HTML 幻灯片入口 | S:-
-make_images.py[XU4T]: F:把界面截图适配成 21:9 证据图 | R:code:ppt/images | A:make_images 脚本 | S:-
-
 ===/<repository>/readme/===
 README.md[SG8M]: F:详述 Windows 知识工作台功能、包分层、空间存储、编辑器与 AGENT、构建打包、测试及启动流程 | R:code:pubspec.yaml,code:apps/notemark_desktop/installer/build-app.ps1,code:LICENSE | A:功能概览、架构、数据与存储、编辑器、AGENT、快速开始 | S:AI 配置与内容数据根分别解析；会话、Pi 文件和原始报文随空间。会话可独立选择档案和推理档位。技能按工作区、空间和跨空间发现，Pi 全局扩展需授权。发布构建须混淆并携带单文件 Pi worker，桌面 exe 不可单独分发。
 构建与运行.md[SV5T]: F:构建与运行命令说明：环境要求、带混淆的发布构建、单文件 Pi worker、安装包与单文件打包的用法与参数 | R:code:readme/README.md | A:构建、生成安装包、打包成单文件 | S:Release 目录必须分发，exe 不能单独拷走；缺 Node、产物或混淆未生效时构建失败；-SkipBuild 复用 Release 也必须已混淆；打包后原签名失效需再签名；flutter_windows.dll 不加壳。脚本 UTF-8 无 BOM，PowerShell 5.1 无法解析。
-
-===/<repository>/wiki/===
-功能模块文档.md[SB7L]: F:按用户能做什么组织的功能模块说明：知识工作台、工作台外壳、数据管理、AGENT（后台任务与终端、技能与提示词、Pi 兼容、MCP、目标工作清单、团队、记忆、Token、失败截断）、远程文件与断线重连、外观与编辑器内核、本地文件编辑 | R:code:wiki/界面功能清单.md | A:功能模块清单、配套文件索引、AI 数据落点、冗余总表 | S:现状规模：11 个一级导航、9 个二级导航、392 个可操作功能点、26 张表、63 个内置工具；技能以文件清单下发，开关保存后下一请求才生效；能力变更对比基准含扩展自行激活的工具，服务一直连着时不会把 MCP 资源工具报成移除；本地文件 Markdown 三档源码/预览/编辑；终端由 xterm 解析 VT，SSH 断线按退避重连。
-界面功能清单.md[SU7L]: F:桌面端界面功能清单：按模块统计用户可操作功能点，覆盖标题栏菜单、活动栏导航、工作台标签分栏、各页面与 AGENT 对话框族、终端远程文件、选中态视觉与容器块选区反馈、右键菜单上下文、时间读数注入、设置项全表与重叠观察清单 | R:code:apps/notemark_desktop/lib/app/router.dart | A:功能点清单与计数口径、设置项全表、基础设施能力、重叠与浅功能清单 | S:独立界面动作计 1 项，多入口只计 1 项；现状合计 429 项，含终端页与远程文件模块。AI 设置标签条共八项，Agent 运行详情与主对话共用 AssistantTranscriptView。本地文件编辑器三档源码/预览/编辑。工作清单是正文顶部内联卡片、不进侧栏浮层。选区几何由 AppSelectionGeometry 统一，冻结只作用正在写的那一块。AOCI 来源状态取自官方治理结果。
-能力层清单.md[SG7L]: F:非 UI 能力层清单：core 模型契约、数据层四套库与表、AI 运行时与 wire 历史、富文本内核与 Mermaid、设计系统与诊断，以及 pi_worker 定位、技能桥接与空转项汇总 | R:code:pubspec.yaml | A:各能力层包职责、数据库分库与表清单、消费判定口径、空转项汇总 | S:pi_worker 不在 Dart workspace，dist/ 由脚本生成；AI 设置库与空间 AI 库分开，wire 只留首尾 32KB。技能以宿主清单下发最多 64 项，变化下一请求生效并通知一次；能力变更对比含扩展自行激活的工具，只留 mcp__ 前缀会误报移除。bundle 须补 __dirname 并随包 photon wasm，否则图片静默降级。
 
 ===/<repository>/.cargo/===
 config.toml[FV6T]: F:为 Cargokit 下载 crates 固定清华 Sparse 镜像并抑制 HTTP 挂起 | R:code:apps/notemark_desktop/README.md | A:source.crates-io 替换、sparse 镜像地址、multiplexing=false、timeout=60、check-revoke=false、retry=5 | S:只在 cargo 的 HTTPS 请求上关闭证书吊销检查；镜像替换与超时是 Cargokit 阶段不长时间无响应的前提，删掉后 Windows 构建会卡在下载。
