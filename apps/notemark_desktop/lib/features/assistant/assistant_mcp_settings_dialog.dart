@@ -47,7 +47,6 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
   bool _piGlobalEnabled = false;
   bool _loading = true;
   String? _error;
-  String? _message;
 
   int get _enabledCount =>
       _servers.where((AssistantMcpServer server) => server.fullAccess).length;
@@ -128,10 +127,15 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
         _tools[connected.server.id] = connected.tools;
       }
       _error = connected.error;
-      _message = connected.error == null
-          ? '已添加 ${connected.server.name}，读取到 ${connected.tools.length} 个工具'
-          : '已添加 ${connected.server.name}，但连接测试失败';
     });
+    _notify(
+      connected.error == null
+          ? '已添加 ${connected.server.name}，读取到 ${connected.tools.length} 个工具'
+          : '已添加 ${connected.server.name}，但连接测试失败',
+      tone: connected.error == null
+          ? NotemarkTone.success
+          : NotemarkTone.danger,
+    );
     await _persist();
   }
 
@@ -164,10 +168,15 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
         _tools[server.id] = refreshed.tools;
       }
       _error = refreshed.error;
-      _message = refreshed.error == null
-          ? '已保存 ${refreshed.server.name}'
-          : '已保存 ${refreshed.server.name}，但连接测试失败';
     });
+    _notify(
+      refreshed.error == null
+          ? '已保存 ${refreshed.server.name}'
+          : '已保存 ${refreshed.server.name}，但连接测试失败',
+      tone: refreshed.error == null
+          ? NotemarkTone.success
+          : NotemarkTone.danger,
+    );
     await _persist();
   }
 
@@ -179,8 +188,8 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
       _connected.remove(server.id);
       _tools.remove(server.id);
       _error = null;
-      _message = '已删除 ${server.name}';
     });
+    _notify('已删除 ${server.name}');
     await _persist();
   }
 
@@ -192,8 +201,8 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
           if (item.id == server.id) updated else item,
       ];
       _error = null;
-      _message = enabled ? '已启用 ${server.name}' : '已停用 ${server.name}';
     });
+    _notify(enabled ? '已启用 ${server.name}' : '已停用 ${server.name}');
     await _persist();
   }
 
@@ -208,16 +217,16 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
           if (item.id == server.id) updated else item,
       ];
       _error = null;
-      _message = '${server.name}：${exposure.label}';
     });
+    _notify('${server.name}：${exposure.label}');
     await _persist();
   }
 
   Future<void> _test(AssistantMcpServer server) async {
+    NotemarkToast.dismiss();
     setState(() {
       _busy[server.id] = true;
       _error = null;
-      _message = null;
     });
     try {
       final List<AssistantMcpTool> tools = await widget.service.testMcpServer(
@@ -227,8 +236,11 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
       setState(() {
         _tools[server.id] = tools;
         _connected.add(server.id);
-        _message = '${server.name}：连接正常，读取到 ${tools.length} 个工具';
       });
+      _notify(
+        '${server.name}：连接正常，读取到 ${tools.length} 个工具',
+        tone: NotemarkTone.success,
+      );
     } on Object catch (error) {
       if (!mounted) return;
       setState(() {
@@ -245,8 +257,14 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
     setState(() {
       _connected.remove(server.id);
       _tools.remove(server.id);
-      _message = '已断开 ${server.name} 的设置页连接';
     });
+    _notify('已断开 ${server.name} 的设置页连接');
+  }
+
+  /// 操作反馈统一走底部浮起的轻提示：不占列表位置、不打断正在滚动的服务清单。
+  void _notify(String message, {NotemarkTone tone = NotemarkTone.neutral}) {
+    if (!mounted) return;
+    NotemarkToast.show(context, message, tone: tone);
   }
 
   void _runAction(AssistantMcpServer server, _McpServerAction action) {
@@ -301,14 +319,6 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
             ),
             const SizedBox(height: AppSpacing.sm),
           ],
-          if (_message != null) ...<Widget>[
-            NotemarkBanner(
-              message: _message!,
-              tone: NotemarkTone.success,
-              onDismiss: () => setState(() => _message = null),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-          ],
           NotemarkFadeSwitcher(
             alignment: Alignment.topCenter,
             child: KeyedSubtree(
@@ -322,7 +332,7 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
               child: _loading
                   ? const SizedBox(
                       height: 240,
-                      child: Center(child: CircularProgressIndicator()),
+                      child: Center(child: NotemarkLoading()),
                     )
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -346,7 +356,8 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
                           ),
                         if (_servers.any(
                           (AssistantMcpServer server) =>
-                              server.origin == AssistantMcpServerOrigin.piGlobal,
+                              server.origin ==
+                              AssistantMcpServerOrigin.piGlobal,
                         ))
                           Padding(
                             padding: const EdgeInsets.only(

@@ -178,7 +178,7 @@ class AssistantMemoryGraphDialogState
         width: 760,
         height: 640,
         child: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? const Center(child: NotemarkLoading())
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[

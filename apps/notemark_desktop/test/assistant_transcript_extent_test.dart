@@ -118,7 +118,9 @@ void main() {
     );
     await show(updated, '已更新');
     scroll.controller.jumpTo(0);
-    await tester.pumpAndSettle();
+    for (int frame = 0; frame < 80 && scroll.dynamicExtent == 0; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
     final question = tester.widget<AssistantUserMessageBubble>(
       find.byType(AssistantUserMessageBubble).first,
     );
@@ -206,20 +208,207 @@ void main() {
     scroll.controller.jumpTo(0);
     await tester.pumpAndSettle();
 
-    final int before = scroll.ledgerRebuilds;
+    final list = find.byType(AssistantConversationList);
+    final before = tester.widget<AssistantConversationList>(list);
     for (int step = 0; step < 12; step++) {
       final double max = scroll.controller.position.maxScrollExtent;
       scroll.controller.jumpTo((scroll.controller.offset + 600).clamp(0, max));
       await tester.pumpAndSettle();
     }
-    final int rebuilds = scroll.ledgerRebuilds - before;
-    // 滚动中新条目陆续被实测，但它们的估算值本来就是本批基线，总高不变，
-    // 因此不应为「又测到一条」重建整页。留少量余量给高度回修的条目。
-    expect(
-      rebuilds,
-      lessThanOrEqualTo(2),
-      reason: '滚动期实测上报不应每帧重建整页，实际重建 $rebuilds 次',
+    expect(tester.widget<AssistantConversationList>(list), same(before));
+  });
+
+  testWidgets('流式尾部高度计入滚动范围，运行结束后清除动态槽位', (WidgetTester tester) async {
+    final AssistantConversationScroll scroll = AssistantConversationScroll()
+      ..attach();
+    final ValueNotifier<AssistantStreamSnapshot> stream =
+        ValueNotifier<AssistantStreamSnapshot>(const AssistantStreamSnapshot());
+    addTearDown(scroll.dispose);
+    addTearDown(stream.dispose);
+
+    final List<AssistantMessage> history = <AssistantMessage>[
+      ...transcript(120),
+      const AssistantMessage(
+        role: AssistantRole.assistant,
+        content: '',
+        createdMs: 9999,
+      ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotemarkTheme.light(),
+        home: Scaffold(
+          body: SizedBox(
+            width: 900,
+            height: 700,
+            child: AssistantTranscriptView(
+              scroll: scroll,
+              messages: history,
+              stream: stream,
+              sending: true,
+              streamSignature: 'stream:subagent-1',
+            ),
+          ),
+        ),
+      ),
     );
+    for (int frame = 0; frame < 80 && scroll.dynamicExtent == 0; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final double initialDynamicExtent = scroll.dynamicExtent;
+    final double initialMaxScrollExtent =
+        scroll.controller.position.maxScrollExtent;
+    expect(initialDynamicExtent, greaterThan(0));
+
+    stream.value = AssistantStreamSnapshot(
+      entries: <AssistantTimelineEntry>[
+        AssistantTimelineEntry.text('子代理正在输出。' * 180),
+      ],
+      status: '正在生成…',
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+
+    expect(
+      scroll.dynamicExtent,
+      greaterThan(initialDynamicExtent),
+      reason: '流式气泡增长后必须更新动态高度槽位',
+    );
+    expect(
+      scroll.controller.position.maxScrollExtent,
+      greaterThan(initialMaxScrollExtent),
+      reason: '流式 subagent 内容必须提前计入滚动范围',
+    );
+
+    final List<AssistantMessage> finishedHistory = transcript(120);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotemarkTheme.light(),
+        home: Scaffold(
+          body: SizedBox(
+            width: 900,
+            height: 700,
+            child: AssistantTranscriptView(
+              scroll: scroll,
+              messages: finishedHistory,
+              stream: stream,
+              sending: false,
+              streamSignature: 'stream:subagent-2',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(scroll.dynamicExtent, 0);
+  });
+
+  testWidgets('大量代理卡片离开缓存区后仍计入完整滚动范围', (tester) async {
+    final scroll = AssistantConversationScroll()..attach();
+    final stream = ValueNotifier(const AssistantStreamSnapshot());
+    addTearDown(scroll.dispose);
+    addTearDown(stream.dispose);
+    final messages = [
+      ...transcript(36),
+      for (int i = 0; i < 36; i++)
+        AssistantMessage(
+          role: AssistantRole.system,
+          isAgentNotice: true,
+          agentName: 'focus-chain',
+          content: '第 $i 条报告。\n' * 12,
+          createdMs: 2000 + i,
+        ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotemarkTheme.light(),
+        home: Scaffold(
+          body: AssistantTranscriptView(
+            scroll: scroll,
+            stream: stream,
+            messages: messages,
+            memoryKey: 'mixed-extent',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final position = scroll.controller.position;
+    final bottom = position.maxScrollExtent;
+    expect(position.extentAfter, lessThanOrEqualTo(1));
+    scroll.controller.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(position.maxScrollExtent, closeTo(bottom, 1));
+    scroll.controller.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(position.extentAfter, lessThanOrEqualTo(1));
+    expect(
+      tester
+          .widgetList<AssistantAgentNoticeBubble>(
+            find.byType(AssistantAgentNoticeBubble),
+          )
+          .last
+          .message
+          .createdMs,
+      2035,
+    );
+  });
+
+  testWidgets('上翻后收到代理卡片，滚动范围同步增长且阅读位置不变', (tester) async {
+    final scroll = AssistantConversationScroll()..attach();
+    final stream = ValueNotifier(const AssistantStreamSnapshot());
+    addTearDown(scroll.dispose);
+    addTearDown(stream.dispose);
+    int labels = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotemarkTheme.light(),
+        home: Scaffold(
+          body: AssistantTranscriptView(
+            scroll: scroll,
+            stream: stream,
+            sending: true,
+            userLabelBuilder: (_) {
+              labels++;
+              return '';
+            },
+            messages: assistantRenderMessages(transcript(44), sending: true),
+            memoryKey: 'live-extent',
+          ),
+        ),
+      ),
+    );
+    for (int i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 32));
+    }
+    final position = scroll.controller.position;
+    scroll.controller.jumpTo(140);
+    await tester.pump();
+    final before = position.maxScrollExtent;
+    final tail = scroll.dynamicExtent;
+    stream.value = AssistantStreamSnapshot(
+      entries: [
+        for (int i = 0; i < 6; i++)
+          AssistantTimelineEntry.insert(
+            AssistantMessage(
+              role: AssistantRole.system,
+              isAgentNotice: true,
+              agentName: 'member-$i',
+              content: '结论 $i\n' * 10,
+              createdMs: 3000 + i,
+            ),
+          ),
+      ],
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(position.pixels, closeTo(140, 1));
+    expect(scroll.dynamicExtent - tail, greaterThan(1000));
+    expect(
+      position.maxScrollExtent - before,
+      closeTo(scroll.dynamicExtent - tail, 1),
+    );
+    expect(labels, 44);
   });
 
   testWidgets('换一屏内容时丢弃旧实测高度', (WidgetTester tester) async {
@@ -268,10 +457,6 @@ void main() {
     // 内容被整段替换成另一批条目（键完全没有交集）：旧基线不再代表这一屏。
     final double total = scroll.commitItems(<String>['x1', 'x2', 'x3']);
     expect(scroll.extents.baselineExtent, isNull, reason: '换批后旧基线必须丢弃');
-    expect(
-      total,
-      lessThan(before / 10),
-      reason: '总高要按新批次重算，不能沿用旧条目的高度补齐',
-    );
+    expect(total, lessThan(before / 10), reason: '总高要按新批次重算，不能沿用旧条目的高度补齐');
   });
 }

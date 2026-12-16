@@ -157,4 +157,18 @@ void main() {
     expect(cancelled.receipt, isEmpty);
     expect(cancelled.error, isNull);
   });
+
+  test('自动压缩回执标明来源，与手动压缩同款展示压缩收益', () {
+    const AssistantPiCompaction auto = AssistantPiCompaction(
+      conversationId: 'c1',
+      compacted: true,
+      automatic: true,
+      tokensBefore: 123456,
+      tokensAfter: 2100,
+    );
+    expect(auto.summaryLabel, '上下文已自动压缩：123.5k → 2.1k Token');
+    expect(auto.receipt, contains('上下文已自动压缩'));
+    expect(auto.receipt, contains('123.5k → 2.1k Token'));
+    expect(auto.receipt, contains('聊天记录仍保留'));
+  });
 }

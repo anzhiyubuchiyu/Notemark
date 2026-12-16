@@ -160,7 +160,7 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
     final detailsValue = ref.watch(todoDetailsProvider(widget.todoId));
     final details = detailsValue.value;
     if (todosValue.isLoading && item == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: NotemarkLoading());
     }
     if (item == null) {
       return Center(

@@ -3,6 +3,41 @@ import 'package:test/test.dart';
 
 /// 子代理增量事件与当前工具状态：面板只读消费，不改变既有字段语义。
 void main() {
+  test('连续增量只在状态变化时刷新列表，详情仍保留全部事件', () async {
+    final registry = AssistantSubAgentRegistry();
+    addTearDown(registry.dispose);
+    final details = <String>[];
+    final summaries = <String>[];
+    final detail = registry.changes.listen(details.add);
+    final summary = registry.summaryChanges.listen(summaries.add);
+    addTearDown(summary.cancel);
+    addTearDown(detail.cancel);
+    registry.registerStart('stream');
+    for (int i = 0; i < 1200; i++) {
+      registry.recordEvent('stream', const AssistantRunEvent(text: '文'));
+    }
+    registry.recordEvent('stream', const AssistantRunEvent(reasoning: '检查'));
+    registry.registerResult(
+      const AssistantSubAgentResult(
+        id: 'stream',
+        text: '结论',
+        toolCalls: 0,
+        cancelled: false,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(details, hasLength(1203));
+    expect(summaries, hasLength(4));
+    expect(
+      registry.events('stream'),
+      hasLength(AssistantSubAgentRegistry.eventHistoryLimit),
+    );
+    expect(
+      registry.events('stream', afterSequence: 1200).first.kind,
+      'reasoning',
+    );
+  });
+
   test('增量事件复用历史快照，提交消息后旧快照保持只读且不变', () {
     final registry = AssistantSubAgentRegistry()..registerStart('stream');
     addTearDown(registry.dispose);

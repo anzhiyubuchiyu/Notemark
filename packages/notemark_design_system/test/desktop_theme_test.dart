@@ -6,9 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
 void main() {
-  final Map<String, dynamic> fixture =
-      jsonDecode(File('test/fixtures/desktop_theme.json').readAsStringSync())
-          as Map<String, dynamic>;
+  final Map<String, dynamic> fixture = jsonDecode(
+    File('test/fixtures/desktop_theme.json').readAsStringSync(),
+  ) as Map<String, dynamic>;
   Color color(String value) => Color(
     int.parse(
       value.length == 7 ? 'FF${value.substring(1)}' : value.substring(1),
@@ -31,7 +31,51 @@ void main() {
     expect(mono, lessThan(cjk));
   });
 
+  final template = NotemarkThemeProfile.parse(
+    File('assets/themes/notemark_v1.json').readAsStringSync(),
+  );
   for (final Brightness brightness in Brightness.values) {
+    test('${brightness.name}主题模板与默认界面配色一致，主按钮文字可读', () {
+      final light = brightness == Brightness.light;
+      final base = light ? NotemarkTheme.light() : NotemarkTheme.dark();
+      final copy = light
+          ? NotemarkTheme.light(profile: template)
+          : NotemarkTheme.dark(profile: template);
+      final scheme = base.colorScheme;
+      expect(copy.scaffoldBackgroundColor, base.scaffoldBackgroundColor);
+      expect(
+        copy.extension<NotemarkSurfaces>()!.chrome,
+        base.extension<NotemarkSurfaces>()!.chrome,
+      );
+      expect(copy.colorScheme.primary, scheme.primary);
+      expect(copy.colorScheme.onPrimary, scheme.onPrimary);
+      expect(copy.colorScheme.surface, scheme.surface);
+      expect(copy.colorScheme.onSurface, scheme.onSurface);
+      expect(scheme.surface, isNot(base.scaffoldBackgroundColor));
+      for (final background in [
+        scheme.primary,
+        base.filledButtonTheme.style!.backgroundColor!.resolve({
+          WidgetState.pressed,
+        })!,
+      ]) {
+        final luminances = [
+          background.computeLuminance(),
+          scheme.onPrimary.computeLuminance(),
+        ]..sort();
+        expect(
+          (luminances.last + .05) / (luminances.first + .05),
+          greaterThanOrEqualTo(4.5),
+        );
+      }
+      expect(
+        NotemarkTheme.light(fontFamily: 'Custom')
+            .textTheme
+            .headlineSmall
+            ?.fontFamily,
+        'Custom',
+      );
+    });
+
     test('${brightness.name}桌面主题与主题调色板一致', () {
       final ThemeData theme = brightness == Brightness.light
           ? NotemarkTheme.light()

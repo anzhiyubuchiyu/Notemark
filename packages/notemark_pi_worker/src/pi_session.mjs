@@ -116,18 +116,31 @@ export function sessionTools(runtime, host, hostDefinitions) {
     ])]);
   }
 
-  // MCP 可在 session_start 之后异步注册。用工厂的公开参数给动态工具加执行期限。
+  // 只补齐本次 Pi 会话的能力基线。重建时新工厂没有旧基线，仍能检测设置变更。
+  let mcpBaseline;
+  function trackMcpTools(baseline) {
+    mcpBaseline = baseline;
+  }
+
+  // MCP 可在首个模型请求之后才注册工具，包括没有服务名前缀的资源工具。
   function extensionFactory(entry) {
     if (entry.name !== 'mcp' && entry.name !== 'codemode') return entry;
     return {
       ...entry,
       factory: pi => entry.factory({
-        ...pi, registerTool: tool => pi.registerTool(protect(tool)),
+        ...pi,
+        registerTool(tool) {
+          const result = pi.registerTool(protect(tool));
+          if (entry.name === 'mcp' && tool.exposure !== 'hidden') {
+            mcpBaseline?.add(tool.name);
+          }
+          return result;
+        },
       }),
     };
   }
 
-  return { extension, extensionFactory, installBuiltins, restrict, activate };
+  return { extension, extensionFactory, installBuiltins, restrict, activate, trackMcpTools };
 }
 
 /** 在途调用可能已通过旧 schema 校验，在宿主回调前按当前权限复核。 */

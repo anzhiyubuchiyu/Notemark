@@ -250,6 +250,86 @@ void main() {
     });
   }
 
+  test('同一负责人被消息再次唤醒时使用新的派发轮次', () async {
+    final gateway = ScriptedTeamGateway();
+    service.gatewayFactory = (_) => gateway;
+    final team = await createTeamWithMembers(createConfig: config);
+    final initial = await snapshot();
+    final lead = leadMemberIdOf(initial);
+    final member = memberIdOf(initial, 'A');
+    final turns = <String?>[];
+    gateway.handlers[leadConv] = (ctx) async {
+      turns.add((ctx.executor as DesktopToolExecutor).turnId);
+      ctx.reply('收到');
+    };
+    for (final message in ['第一批', '第二批']) {
+      final done = Completer<void>();
+      gateway.onRunDone = (id) {
+        if (id == leadConv && !done.isCompleted) done.complete();
+      };
+      await service.sendTeamMessage(
+        spaceId: spaceId,
+        teamId: team.id,
+        fromMemberId: member,
+        toMemberId: lead,
+        body: message,
+        kind: AssistantTeamMessageKind.text,
+      );
+      await done.future.timeout(const Duration(seconds: 5));
+    }
+    expect(turns, hasLength(2));
+    expect(turns.toSet(), hasLength(2));
+    expect(turns, everyElement(isNotEmpty));
+    expect(gateway.maxActiveFor(leadConv), 1);
+  });
+
+  test('成员用 lead 汇报与自动结论走同一收件箱且只送一次', () async {
+    final gateway = ScriptedTeamGateway();
+    service.gatewayFactory = (_) => gateway;
+    final team = await createTeamWithMembers(createConfig: config);
+    final initial = await snapshot();
+    final member = initial.members.firstWhere((m) => m.name == 'A');
+    final lead = leadMemberIdOf(initial);
+    final done = Completer<void>();
+    const report = '已复核焦点链路';
+    gateway.handlers[leadConv] = (ctx) async => ctx.reply('收到');
+    gateway.handlers[member.conversationId] = (ctx) async {
+      await ctx.execute('send_message', {'agent': 'lead', 'message': report});
+      await ctx.execute('send_message', {'agent': lead, 'message': report});
+      await ctx.execute('send_message', {'agent': 'lead', 'message': '补充复核记录'});
+      ctx.reply(report);
+      done.complete();
+    };
+    await service.createTeamTask(
+      spaceId: spaceId,
+      teamId: team.id,
+      title: '复核',
+      description: '检查输入框',
+      assignedTo: member.id,
+    );
+    await done.future.timeout(const Duration(seconds: 5));
+    await awaitMemberNotBusy(member.id);
+    final reports = (await snapshot()).messages.where(
+      (m) =>
+          m.fromMemberId == member.id &&
+          m.toMemberId == lead &&
+          m.body == report,
+    );
+    expect(reports, hasLength(1));
+    expect(
+      (await snapshot()).messages.where(
+        (m) => m.fromMemberId == member.id && m.body == '补充复核记录',
+      ),
+      hasLength(1),
+    );
+    expect(
+      (await loadMessages(leadConv))
+          .where((m) => m.isAgentNotice && m.content == report),
+      isEmpty,
+    );
+    await service.pauseTeam(spaceId, team.id);
+  });
+
   test('成员完整历史持久化，显式完成报告只投递一次，leader 不注册为子代理', () async {
     final gateway = ScriptedTeamGateway();
     service.gatewayFactory = (_) => gateway;

@@ -34,6 +34,8 @@ dependencies:
   crypto: ^3.0.8
   dartssh2: ^4.1.0
   ffi: ^2.1.4
+  win32: ^6.4.0
+  html: ^0.15.8
   ftpconnect: ^2.0.10
   local_notifier: ^0.1.6
   file_selector: ^1.0.3

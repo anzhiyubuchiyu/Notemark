@@ -1601,22 +1601,6 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
               'carry out the work directly.',
             );
           }
-          final AssistantSubAgentRegistry? capacityRegistry = subAgentRegistry;
-          if (capacityRegistry != null) {
-            final String capacityConversationId = teamConversationId.isNotEmpty
-                ? teamConversationId
-                : conversationId ?? '';
-            final ({int running, int limit}) capacity = capacityRegistry
-                .capacity(
-                  AssistantSubAgentRegistry.rootIdFor(capacityConversationId),
-                );
-            if (capacity.running >= capacity.limit) {
-              return _subAgentError(
-                '子代理并发已达上限（${capacity.limit}），'
-                '先等待已有子代理结束再派发。',
-              );
-            }
-          }
           final Future<String> Function(
             String,
             Set<String>,
@@ -1633,17 +1617,21 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
               (args['fork_from'] as String?)?.trim().isEmpty ?? true
               ? null
               : (args['fork_from'] as String).trim();
-          final List<Map<String, dynamic>> tasks = action == 'run'
-              ? <Map<String, dynamic>>[args]
-              : <Map<String, dynamic>>[
-                  for (final Object? task
-                      in args['tasks'] as List? ?? <dynamic>[])
-                    if (task is Map) Map<String, dynamic>.from(task),
-                ];
-          if (tasks.isEmpty) return _subAgentError('子任务不能为空。');
+          final rawTasks = action == 'run' ? [args] : args['tasks'];
+          if (rawTasks is! List || rawTasks.isEmpty) {
+            return _subAgentError('子任务不能为空。');
+          }
+          if (rawTasks.any((task) => task is! Map<String, dynamic>)) {
+            return _subAgentError('tasks 中每项都必须是任务对象。');
+          }
+          final tasks = rawTasks.cast<Map<String, dynamic>>();
           for (final Map<String, dynamic> task in tasks) {
-            if (((task['task'] as String?) ?? '').trim().isEmpty) {
+            final body = task['task'];
+            if (body is! String || body.trim().isEmpty) {
               return _subAgentError('子任务内容不能为空。');
+            }
+            if (task['name'] != null && task['name'] is! String) {
+              return _subAgentError('子代理名称必须是字符串。');
             }
             final Object? rawAttachments =
                 task['attachments'] ?? args['attachments'];
@@ -1712,44 +1700,15 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
               'missing': missingAttachments,
             });
           }
-          // 单轮派发上限：模型在工具失败后会反复重试，若每次都新建子代理会话，
-          // 会话数会持续膨胀且永不收敛（曾出现单轮 11 个会话）。
           final AssistantSubAgentRegistry? dispatchRegistry = subAgentRegistry;
-          final String dispatchConversationId = conversationId ?? '';
+          final String dispatchConversationId = teamConversationId.isNotEmpty
+              ? teamConversationId
+              : conversationId ?? '';
           final String dispatchTurnId = turnId ?? '';
           // 去重与单轮上限依赖本轮标识；没有标识时（如外部直接调用执行器）
           // 不做统计，但仍允许派发，避免把合法调用误判为错误。
           final bool trackDispatches =
               dispatchRegistry != null && dispatchTurnId.isNotEmpty;
-          final List<String> existingIds = !trackDispatches
-              ? const <String>[]
-              : dispatchRegistry.idsFor(
-                  conversationId: dispatchConversationId,
-                  turnId: dispatchTurnId,
-                );
-          if (trackDispatches &&
-              existingIds.length + tasks.length >
-                  maxSubAgentDispatchesPerTurn) {
-            final int remaining =
-                (maxSubAgentDispatchesPerTurn - existingIds.length).clamp(
-                  0,
-                  maxSubAgentDispatchesPerTurn,
-                );
-            return jsonEncode(<String, dynamic>{
-              'ok': false,
-              'error': remaining == 0
-                  ? '本轮子代理派发额度已用尽'
-                        '（上限 $maxSubAgentDispatchesPerTurn 个）。'
-                        '请直接使用已有子代理的结果，不要再派发。'
-                  : '本轮剩余派发额度 $remaining 个，本次请求 ${tasks.length} 个超限。'
-                        '请减少单次派发数量，或使用已有子代理的结果。',
-              'retriable': false,
-              'remaining': remaining,
-              'already_dispatched': existingIds,
-            });
-          }
-          final List<String> ids = <String>[];
-          final List<String> reused = <String>[];
           // persistent 表示把这个子代理注册成常驻团队成员：它落进团队名册，
           // 名字可被 create_task / send_message 复用，运行结束后仍可再被唤醒。
           // 只允许单任务派发时设置，多任务各自归属会混淆。
@@ -1758,6 +1717,17 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
             return jsonEncode(<String, dynamic>{
               'ok': false,
               'error': 'persistent 只支持 action=run 的单任务派发。',
+              'code': 'invalid_persistent',
+              'retriable': false,
+            });
+          }
+          // 常驻成员由团队收件箱唤醒，使用自己的会话与团队权限。
+          if (persistent &&
+              (args['allowed_tools'] != null || forkFrom != null)) {
+            return jsonEncode(<String, dynamic>{
+              'ok': false,
+              'error':
+                  '常驻成员沿用团队权限和自己的会话。指定 allowed_tools 或 fork_from 时请用临时子代理。',
               'code': 'invalid_persistent',
               'retriable': false,
             });
@@ -1778,6 +1748,19 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
               'retriable': false,
             });
           }
+          // 先验证整批，区分在途复用、批内重复与真正的新运行，再统一检查额度。
+          final plan =
+              <
+                ({
+                  String body,
+                  String? name,
+                  Set<String> allowed,
+                  List<String> attachments,
+                  String? reusable,
+                  int? duplicate,
+                })
+              >[];
+          final firstIndex = <String, int>{};
           for (final Map<String, dynamic> task in tasks) {
             final String body = task['task'] as String;
             final Object? rawAllowed = task['allowed_tools'];
@@ -1816,22 +1799,100 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
                       const <dynamic>[])
                 if (item is String && item.trim().isNotEmpty) item.trim(),
             ];
-            final String? reusable = !trackDispatches
+            final String? reusable = !trackDispatches || persistent
                 ? null
                 : dispatchRegistry.findReusableRun(
                     conversationId: dispatchConversationId,
                     turnId: dispatchTurnId,
                     task: body,
+                    forkFrom: forkFrom,
                     allowedTools: allowed,
                     attachmentIds: attachmentIds,
                   );
+            final key = jsonEncode([
+              body.trim(),
+              allowed.toList()..sort(),
+              attachmentIds.toList()..sort(),
+            ]);
+            plan.add((
+              body: body,
+              name: (task['name'] as String?)?.trim(),
+              allowed: allowed,
+              attachments: attachmentIds,
+              reusable: reusable,
+              duplicate: trackDispatches ? firstIndex[key] : null,
+            ));
+            firstIndex[key] ??= plan.length - 1;
+          }
+          final newTasks = plan.where(
+            (item) => item.reusable == null && item.duplicate == null,
+          );
+          final newCount = newTasks.length;
+          if (trackDispatches && newCount > 0) {
+            final existingIds = [
+              ..._dispatchedMembers,
+              for (final id in dispatchRegistry.idsFor(
+                conversationId: dispatchConversationId,
+                turnId: dispatchTurnId,
+              ))
+                if (dispatchRegistry.kindOf(id) ==
+                    AssistantSubAgentKind.subAgent)
+                  id,
+            ];
+            final remaining = max(
+              0,
+              maxSubAgentDispatchesPerTurn - existingIds.length,
+            );
+            if (newCount > remaining) {
+              return jsonEncode(<String, dynamic>{
+                'ok': false,
+                'error': remaining == 0
+                    ? '本轮子代理派发额度已用尽'
+                          '（上限 $maxSubAgentDispatchesPerTurn 个）。'
+                          '请直接使用已有子代理的结果，不要再派发。'
+                    : '本轮剩余派发额度 $remaining 个，本次请求 $newCount 个超限。'
+                          '请减少单次派发数量，或使用已有子代理的结果。',
+                'retriable': false,
+                'remaining': remaining,
+                'already_dispatched': existingIds,
+              });
+            }
+          }
+          if (dispatchRegistry != null && newCount > 0) {
+            final rootId = AssistantSubAgentRegistry.rootIdFor(
+              dispatchConversationId,
+            );
+            if (!persistent) {
+              try {
+                dispatchRegistry.validateAgentNames(
+                  rootId,
+                  newTasks.map((item) => item.name),
+                );
+              } on FormatException catch (error) {
+                return _subAgentError(error.message);
+              }
+            }
+            final capacity = dispatchRegistry.capacity(rootId);
+            if (capacity.running + newCount > capacity.limit) {
+              return _subAgentError(
+                '子代理并发上限为 ${capacity.limit} 个，当前运行 ${capacity.running} 个，'
+                '本次需新增 $newCount 个。请减少派发数量或等待已有子代理结束。',
+              );
+            }
+          }
+          final ids = <String>[];
+          final reused = <String>[];
+          for (final item in plan) {
+            final reusable = item.duplicate == null
+                ? item.reusable
+                : ids[item.duplicate!];
             if (reusable != null) {
               reused.add(reusable);
               ids.add(reusable);
               continue;
             }
             try {
-              final String? requestedName = (task['name'] as String?)?.trim();
+              final requestedName = item.name;
               if (persistent) {
                 // 成员是子代理，不另起一套运行：这里只建名册并投一条消息，
                 // 由成员自己被消息唤醒。任务完成、状态与授权全部落在同一条
@@ -1844,19 +1905,20 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
                 final String memberId = '${member['id'] ?? ''}';
                 if (memberId.isEmpty) return _subAgentError(raw);
                 ids.add(memberId);
+                _dispatchedMembers.add(memberId);
                 await agentMessenger!(
                   memberId,
-                  body,
-                  attachmentIds,
+                  item.body,
+                  item.attachments,
                   AssistantTeamMessageKind.taskAssignment,
                 );
                 continue;
               }
               ids.add(
                 await starter(
-                  body,
-                  allowed,
-                  attachmentIds,
+                  item.body,
+                  item.allowed,
+                  item.attachments,
                   requestedName,
                   null,
                   forkFrom,

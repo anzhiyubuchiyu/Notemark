@@ -9,11 +9,36 @@ import 'scroll.dart';
 import 'selectable_text.dart';
 import 'selection.dart';
 import 'theme.dart';
+import 'theme_profile.dart';
 import 'tokens.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 页面骨架
 // ═══════════════════════════════════════════════════════════════════════════
+
+// 黑白两种前景与底色的对比度在相对亮度约 0.179 处相等。
+Color _contrastingInk(Color background) =>
+    background.computeLuminance() > 0.179 ? Colors.black : Colors.white;
+
+/// 工作台与新对话共用的问候标语。
+class NotemarkGreeting extends StatelessWidget {
+  const NotemarkGreeting(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Text(
+      text,
+      textAlign: TextAlign.center,
+      style: theme.textTheme.displayMedium?.copyWith(
+        fontWeight: FontWeight.w600,
+        height: 1.25,
+      ),
+    );
+  }
+}
 
 /// 页面容器：统一内容宽度、左右留白与页面前后间距。
 ///
@@ -74,9 +99,7 @@ class NotemarkPage extends StatelessWidget {
 
 /// 页面头部：报头式排布（上下文标签 → 大标题 → 说明 → 操作）。
 ///
-/// 标题使用 26px 粗体显示字体，收紧字距，与正文形成强对比；标题下方压一条
-/// 24px 的强调色短标，是「当前页」的书写记号。说明限制在 620px 的阅读宽度内，
-/// 细节交给正文。窗口变窄时操作整行下移，不挤压标题。
+/// 标题采用衬线字体，说明限制在 620px 内。窄窗口中操作可下移换行。
 class NotemarkPageHeader extends StatelessWidget {
   const NotemarkPageHeader({
     super.key,
@@ -107,7 +130,7 @@ class NotemarkPageHeader extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.labelSmall?.copyWith(
-              color: scheme.onSurfaceVariant,
+              color: scheme.primary,
               fontWeight: FontWeight.w600,
               letterSpacing: 0.08,
               height: 1.3,
@@ -127,20 +150,10 @@ class NotemarkPageHeader extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: theme.textTheme.headlineSmall?.copyWith(
             fontSize: 26,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.4,
-            height: 1.2,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.3,
+            height: 1.3,
             color: scheme.onSurface,
-          ),
-        ),
-        const SizedBox(height: AppSpacing.sm - 2),
-        // 「当前页」的书写记号：只在这一处使用强调色短标。
-        Container(
-          width: 24,
-          height: 2,
-          decoration: BoxDecoration(
-            color: scheme.primary,
-            borderRadius: BorderRadius.circular(1),
           ),
         ),
         if (description != null) ...<Widget>[
@@ -162,18 +175,11 @@ class NotemarkPageHeader extends StatelessWidget {
     );
     final bool hasActions = actions != null && actions!.isNotEmpty;
     final Widget? actionRow = hasActions
-        ? Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              for (
-                int index = 0;
-                index < actions!.length;
-                index += 1
-              ) ...<Widget>[
-                if (index > 0) const SizedBox(width: AppSpacing.sm),
-                actions![index],
-              ],
-            ],
+        ? Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: actions!,
           )
         : null;
 
@@ -311,7 +317,7 @@ class NotemarkReveal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (AppMotion.reduced(context)) {
+    if (order >= AppMotion.staggerMaxCount || AppMotion.reduced(context)) {
       return child;
     }
     return TweenAnimationBuilder<double>(
@@ -326,7 +332,7 @@ class NotemarkReveal extends StatelessWidget {
         return Opacity(
           opacity: value,
           child: Transform.translate(
-            offset: Offset(0, (1 - value) * 6),
+            offset: Offset(0, (1 - value) * 4),
             child: child,
           ),
         );
@@ -357,14 +363,29 @@ class NotemarkIconTile extends StatelessWidget {
   final AppTone tone;
   final double size;
 
-  /// 实心模式：整块填充色调色，图标为白色。用于强调项。
+  /// 实心模式使用高对比度的前景色。
   final bool filled;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final bool dark = theme.brightness == Brightness.dark;
-    final Color color = AppToneColor.of(tone, theme.brightness);
+    final Color fallback = AppToneColor.of(tone, theme.brightness);
+    final Color color = switch (tone) {
+      AppTone.blue => theme.colorScheme.primary,
+      AppTone.red => theme.colorScheme.error,
+      AppTone.gray => theme.colorScheme.onSurfaceVariant,
+      AppTone.green =>
+        context.themeProfile?.color(theme.brightness, 'success', fallback) ??
+            fallback,
+      AppTone.orange =>
+        context.themeProfile?.color(theme.brightness, 'warning', fallback) ??
+            fallback,
+      AppTone.purple =>
+        context.themeProfile?.color(theme.brightness, 'violet', fallback) ??
+            fallback,
+      _ => fallback,
+    };
     // 色调与强调态变化时，块底色跟着过渡，避免列表选中时整块瞬变。
     return AnimatedContainer(
       duration: AppMotion.of(context, AppDuration.fast),
@@ -379,7 +400,7 @@ class NotemarkIconTile extends StatelessWidget {
       child: Center(
         child: IconTheme(
           data: IconThemeData(
-            color: filled ? Colors.white : color,
+            color: filled ? _contrastingInk(color) : color,
             size: size * 0.5,
           ),
           child: icon,
@@ -416,6 +437,7 @@ class NotemarkPill extends StatelessWidget {
     final ColorScheme scheme = theme.colorScheme;
     final Color base =
         tone ?? (toned ? scheme.primary : scheme.onSurfaceVariant);
+    final Color foreground = solid ? _contrastingInk(base) : base;
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.sm,
@@ -430,7 +452,7 @@ class NotemarkPill extends StatelessWidget {
         children: <Widget>[
           if (icon != null) ...<Widget>[
             IconTheme(
-              data: IconThemeData(color: solid ? Colors.white : base, size: 11),
+              data: IconThemeData(color: foreground, size: 11),
               child: icon!,
             ),
             const SizedBox(width: 3),
@@ -438,7 +460,7 @@ class NotemarkPill extends StatelessWidget {
           Text(
             label,
             style: theme.textTheme.labelSmall?.copyWith(
-              color: solid ? Colors.white : base,
+              color: foreground,
               fontWeight: FontWeight.w600,
               letterSpacing: 0,
             ),
@@ -490,7 +512,7 @@ class NotemarkStatusDot extends StatelessWidget {
 
 /// 内容卡片：白面 + 细边 + 可选微阴影。
 ///
-/// 卡片落在冷灰画布上，靠表面明度差与背景分离；
+/// 卡片通过表面明度与画布区分层次，
 /// 不依赖彩色描边，保持界面安静。可点击时悬停加深描边并轻微抬升。
 class NotemarkCard extends StatefulWidget {
   const NotemarkCard({
@@ -507,7 +529,7 @@ class NotemarkCard extends StatefulWidget {
   final EdgeInsetsGeometry padding;
   final VoidCallback? onTap;
 
-  /// 强调态：实心蓝描边，用于当前选中的项目。
+  /// 强调态：主题强调色描边，用于当前选中的项目。
   final bool highlighted;
 
   /// 是否投射阴影。密集小卡片可以关闭。
@@ -531,10 +553,10 @@ class _NotemarkCardState extends State<NotemarkCard> {
 
     return NotemarkHoverRegion(
       cursor: interactive ? SystemMouseCursors.click : MouseCursor.defer,
-      onEnter: (_) => setState(() => _hovering = true),
-      onExit: (_) => setState(() => _hovering = false),
+      onEnter: interactive ? (_) => setState(() => _hovering = true) : null,
+      onExit: interactive ? (_) => setState(() => _hovering = false) : null,
       child: AnimatedContainer(
-        duration: AppMotion.of(context, AppDuration.normal),
+        duration: AppMotion.of(context, AppDuration.fast),
         curve: AppDuration.easeStandard,
         decoration: BoxDecoration(
           color: surfaces.raised,
@@ -543,7 +565,6 @@ class _NotemarkCardState extends State<NotemarkCard> {
             color: widget.highlighted
                 ? scheme.primary
                 : (_hovering && interactive ? scheme.outline : surfaces.line),
-            width: widget.highlighted ? 1.5 : 1,
           ),
           boxShadow: (widget.elevated || (_hovering && interactive))
               ? (_hovering && interactive
@@ -568,7 +589,7 @@ class _NotemarkCardState extends State<NotemarkCard> {
   }
 }
 
-/// 应用内分组容器：把若干设置行或列表行组织成一张白卡。
+/// 应用内分组容器：把若干设置行或列表行组织成一张卡片。
 class NotemarkPanel extends StatelessWidget {
   const NotemarkPanel({
     super.key,
@@ -1083,19 +1104,23 @@ class NotemarkEmptyState extends StatelessWidget {
     final ColorScheme scheme = theme.colorScheme;
     final Widget content = NotemarkReveal(
       child: Padding(
-        padding: EdgeInsets.all(compact ? AppSpacing.xl : AppSpacing.xxxl),
+        padding: EdgeInsets.all(compact ? AppSpacing.lg : AppSpacing.xxl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            NotemarkIconTile(icon: icon, tone: tone, size: compact ? 38 : 48),
+            NotemarkIconTile(icon: icon, tone: tone, size: compact ? 34 : 44),
             SizedBox(height: compact ? AppSpacing.md : AppSpacing.lg),
             Text(
               title,
               textAlign: TextAlign.center,
-              style: theme.textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: scheme.onSurface,
-              ),
+              style:
+                  (compact
+                          ? theme.textTheme.titleMedium
+                          : theme.textTheme.headlineSmall)
+                      ?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface,
+                      ),
             ),
             if (message != null) ...<Widget>[
               const SizedBox(height: AppSpacing.sm),
@@ -1144,11 +1169,83 @@ class NotemarkEmptyState extends StatelessWidget {
   }
 }
 
-/// 骨架块：加载态占位。
-///
-/// 用极浅的底色循环呼吸，不使用扫光条纹，避免与真实内容抢注意力；
-/// 系统开启「减少动态效果」时保持静止。
-class NotemarkSkeleton extends StatefulWidget {
+/// 未知布局的短等待。首个瞬间不闪出转圈，减少动态效果时显示静态图标。
+class NotemarkLoading extends StatelessWidget {
+  const NotemarkLoading({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final bool reduced = AppMotion.reduced(context);
+    return Semantics(
+      label: '正在加载',
+      child: SizedBox.square(
+        dimension: 22,
+        child: reduced
+            ? LucideIcon(
+                'loader-circle',
+                size: 22,
+                color: Theme.of(context).colorScheme.primary,
+              )
+            : TweenAnimationBuilder<double>(
+                duration: AppDuration.normal,
+                curve: const Interval(0.5, 1, curve: AppDuration.easeEnter),
+                tween: Tween(begin: 0.0, end: 1.0),
+                builder: (context, opacity, child) => opacity == 0
+                    ? const SizedBox.shrink()
+                    : Opacity(opacity: opacity, child: child),
+                child: const CircularProgressIndicator(
+                  strokeWidth: 2,
+                  strokeCap: StrokeCap.round,
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+/// 一组骨架条共享时钟，逐帧只更新合成层透明度。
+class NotemarkSkeletonGroup extends StatefulWidget {
+  const NotemarkSkeletonGroup({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<NotemarkSkeletonGroup> createState() => _NotemarkSkeletonGroupState();
+}
+
+class _NotemarkSkeletonGroupState extends State<NotemarkSkeletonGroup>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1000),
+  );
+  late final Animation<double> _opacity = _pulse
+      .drive(CurveTween(curve: Curves.easeInOut))
+      .drive(Tween<double>(begin: 0.92, end: 0.52));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppMotion.reduced(context) || !TickerMode.valuesOf(context).enabled) {
+      _pulse.value = 0;
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FadeTransition(opacity: _opacity, child: widget.child);
+}
+
+/// 静态占位条，由 [NotemarkSkeletonGroup] 统一驱动呼吸效果。
+class NotemarkSkeleton extends StatelessWidget {
   const NotemarkSkeleton({
     super.key,
     this.width,
@@ -1161,55 +1258,13 @@ class NotemarkSkeleton extends StatefulWidget {
   final double radius;
 
   @override
-  State<NotemarkSkeleton> createState() => _NotemarkSkeletonState();
-}
-
-class _NotemarkSkeletonState extends State<NotemarkSkeleton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1100),
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // 系统关闭动效时不启动循环，骨架保持静态色块。
-    if (AppMotion.reduced(context)) {
-      _controller.stop();
-    } else if (!_controller.isAnimating) {
-      _controller.repeat(reverse: true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final Color base = context.surfaces.sunken;
-    if (AppMotion.reduced(context)) {
-      return _block(base.withValues(alpha: 0.75));
-    }
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (BuildContext context, Widget? child) {
-        final double t = Curves.easeInOut.transform(_controller.value);
-        return _block(Color.lerp(base.withValues(alpha: 0.55), base, t)!);
-      },
-    );
-  }
-
-  Widget _block(Color color) {
     return Container(
-      width: widget.width,
-      height: widget.height,
+      width: width,
+      height: height,
       decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(widget.radius),
+        color: Color.lerp(context.surfaces.sunken, context.surfaces.line, 0.5),
+        borderRadius: BorderRadius.circular(radius),
       ),
     );
   }
@@ -1231,45 +1286,48 @@ class NotemarkSkeletonList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        for (int index = 0; index < rows; index += 1)
-          Padding(
-            padding: EdgeInsets.only(
-              left: (padding as EdgeInsets).left,
-              right: (padding as EdgeInsets).right,
-              top: AppSpacing.sm,
-              bottom: AppSpacing.sm,
-            ),
-            child: Row(
-              children: <Widget>[
-                const NotemarkSkeleton(
-                  width: 30,
-                  height: 30,
-                  radius: AppRadius.sm,
-                ),
-                const SizedBox(width: AppSpacing.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      NotemarkSkeleton(
-                        width: 120.0 + (index % 3) * 46,
-                        height: 11,
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      NotemarkSkeleton(
-                        width: 78.0 + (index % 2) * 52,
-                        height: 9,
-                      ),
-                    ],
+    final EdgeInsets insets = padding.resolve(Directionality.of(context));
+    return NotemarkSkeletonGroup(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (int index = 0; index < rows; index += 1)
+            Padding(
+              padding: EdgeInsets.only(
+                left: insets.left,
+                right: insets.right,
+                top: AppSpacing.sm,
+                bottom: AppSpacing.sm,
+              ),
+              child: Row(
+                children: <Widget>[
+                  const NotemarkSkeleton(
+                    width: 30,
+                    height: 30,
+                    radius: AppRadius.sm,
                   ),
-                ),
-              ],
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        NotemarkSkeleton(
+                          width: 120.0 + (index % 3) * 46,
+                          height: 11,
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        NotemarkSkeleton(
+                          width: 78.0 + (index % 2) * 52,
+                          height: 9,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -1280,18 +1338,20 @@ class NotemarkSkeletonStat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.all(AppSpacing.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          NotemarkSkeleton(width: 64, height: 10),
-          SizedBox(height: AppSpacing.md),
-          NotemarkSkeleton(width: 48, height: 26, radius: AppRadius.sm),
-          SizedBox(height: AppSpacing.sm),
-          NotemarkSkeleton(width: 92, height: 9),
-        ],
+    return const NotemarkSkeletonGroup(
+      child: Padding(
+        padding: EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            NotemarkSkeleton(width: 64, height: 10),
+            SizedBox(height: AppSpacing.md),
+            NotemarkSkeleton(width: 48, height: 26, radius: AppRadius.sm),
+            SizedBox(height: AppSpacing.sm),
+            NotemarkSkeleton(width: 92, height: 9),
+          ],
+        ),
       ),
     );
   }
@@ -1505,12 +1565,10 @@ class _ToastHostState extends State<_ToastHost>
     final ColorScheme scheme = theme.colorScheme;
     final bool dark = theme.brightness == Brightness.dark;
     final Color toneColor = switch (widget.tone) {
-      NotemarkTone.success =>
-        dark ? AppPalette.darkSuccess : AppPalette.lightSuccess,
-      NotemarkTone.warning =>
-        dark ? AppPalette.darkWarning : AppPalette.lightWarning,
-      NotemarkTone.danger => scheme.error,
-      _ => scheme.primary,
+      NotemarkTone.success => AppPalette.darkSuccess,
+      NotemarkTone.warning => AppPalette.darkWarning,
+      NotemarkTone.danger => AppPalette.darkDanger,
+      _ => dark ? scheme.primary : scheme.inversePrimary,
     };
     final Widget icon = switch (widget.tone) {
       NotemarkTone.success => const LucideIcon('circle-check'),
@@ -1552,9 +1610,9 @@ class _ToastHostState extends State<_ToastHost>
                     AppSpacing.sm + 2,
                   ),
                   decoration: BoxDecoration(
-                    color: dark
-                        ? const Color(0xFF323234)
-                        : const Color(0xFF1D1D1F),
+                    color:
+                        theme.snackBarTheme.backgroundColor ??
+                        scheme.inverseSurface,
                     borderRadius: BorderRadius.circular(AppRadius.pill),
                     boxShadow: AppElevation.popover,
                   ),
@@ -1572,7 +1630,9 @@ class _ToastHostState extends State<_ToastHost>
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: const Color(0xFFF5F5F7),
+                            color:
+                                theme.snackBarTheme.contentTextStyle?.color ??
+                                scheme.onInverseSurface,
                             height: 1.4,
                           ),
                         ),
@@ -1585,9 +1645,8 @@ class _ToastHostState extends State<_ToastHost>
                             _close();
                           },
                           style: TextButton.styleFrom(
-                            foregroundColor: dark
-                                ? scheme.primary
-                                : const Color(0xFF7CC0FF),
+                            foregroundColor:
+                                theme.snackBarTheme.actionTextColor,
                             minimumSize: const Size(0, 24),
                             padding: const EdgeInsets.symmetric(
                               horizontal: AppSpacing.sm,
@@ -1958,10 +2017,7 @@ class NotemarkBlueprintBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
-      color: Theme.of(context).colorScheme.surface,
-      child: child,
-    );
+    return ColoredBox(color: context.surfaces.canvas, child: child);
   }
 }
 

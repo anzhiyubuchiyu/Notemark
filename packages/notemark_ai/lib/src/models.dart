@@ -453,6 +453,7 @@ class ChatChunk {
     this.promptTokens = 0,
     this.completionTokens = 0,
     this.cachedTokens = 0,
+    this.cacheWriteTokens = 0,
     this.toolCalls = const <AssistantToolCall>[],
     this.toolName = '',
     this.toolCallId = '',
@@ -485,6 +486,9 @@ class ChatChunk {
 
   /// 本次请求中命中上游提示缓存的输入 token；供应商未上报时为 0。
   final int cachedTokens;
+
+  /// 本次请求中写入上游提示缓存的输入 token；供应商未上报时为 0。
+  final int cacheWriteTokens;
   final List<AssistantToolCall> toolCalls;
   final String toolName;
   final String toolCallId;

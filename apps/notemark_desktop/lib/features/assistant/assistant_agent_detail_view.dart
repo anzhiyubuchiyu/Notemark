@@ -115,8 +115,7 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
 
   void _onChange(String id) {
     if (!mounted || id != widget.runId) return;
-    // 及时取走有长度上限的事件，消息投影和气泡发布则合并到下一帧。
-    _drainEvents();
+    // 同一帧只取一次历史与增量；注册表在水位断档时提供完整未提交流。
     _syncFrame ??= WidgetsBinding.instance.scheduleFrameCallback((_) {
       _syncFrame = null;
       if (mounted) _sync();
@@ -163,20 +162,15 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
     _stream.value = const AssistantStreamSnapshot();
   }
 
-  void _drainEvents() {
-    final AssistantSubAgentRegistry registry = widget.service.subAgentRegistry;
-    if (registry.eventSequence(widget.runId) == _sequence) return;
-    final List<AssistantSubAgentEvent> incremental = registry.events(
-      widget.runId,
-      afterSequence: _sequence,
-    );
-    for (final AssistantSubAgentEvent event in incremental) {
-      _sequence = event.sequence;
+  void _drainEvents(List<AssistantMessage> messages, int roundStart) {
+    final registry = widget.service.subAgentRegistry;
+    final int sequence = registry.eventSequence(widget.runId);
+    if (sequence == _sequence) return;
+    final batch = registry.liveEvents(widget.runId, afterSequence: _sequence);
+    if (batch.reset) _timeline.clear();
+    for (final event in batch.events) {
       switch (event.kind) {
-        // 新一轮或上一条助手消息已提交：当前流尾清空，后续事件即为新流。
         case 'started':
-          _timeline.clear();
-          break;
         case 'assistant_committed':
           _timeline.clear();
           break;
@@ -184,7 +178,18 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
           _timeline.appendText(event.text);
           break;
         case 'replace':
-          _timeline.replaceText(event.textReplacement ?? '');
+          // Pi 回退的是整轮正文，已提交部分由历史或 _liveSteps 展示，不能再拼一次。
+          final text = event.textReplacement ?? '';
+          final committed = messages
+              .skip(roundStart)
+              .where((message) => message.role == AssistantRole.assistant)
+              .map((message) => message.content)
+              .join();
+          _timeline.replaceText(
+            text.startsWith(committed)
+                ? text.substring(committed.length)
+                : text,
+          );
           break;
         case 'reasoning':
           _timeline.appendThinking(event.text);
@@ -197,10 +202,10 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
           break;
       }
     }
+    _sequence = sequence;
   }
 
   void _sync() {
-    _drainEvents();
     final AssistantSubAgentRegistry registry = widget.service.subAgentRegistry;
     final AssistantSubAgentResult? result = registry.result(widget.runId);
     // 历史的权威来源是 registry.history；恢复的旧记录仍在 result.history 里兜底。
@@ -208,7 +213,7 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
     final List<AssistantMessage> messages = history.isNotEmpty
         ? history
         : (result?.history ?? history);
-    final Map<String, dynamic> activity = registry.activity(widget.runId);
+    final Map<String, dynamic> activity = registry.status(widget.runId);
     final int elapsedMs = activity['elapsedMs'] as int? ?? 0;
     final String? currentTool = registry.currentTool(widget.runId)?.toolName;
     final bool finished = result != null || activity['finished'] == true;
@@ -228,6 +233,7 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
           '${currentTool == null ? '正在生成…' : '正在调用 $currentTool'}$statusSuffix';
     }
     final int roundStart = activity['historyStart'] as int? ?? messages.length;
+    _drainEvents(messages, roundStart);
     if (!identical(messages, _history) ||
         !identical(_result, result) ||
         _roundStart != roundStart) {
@@ -267,7 +273,9 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
     );
     // 已由历史接手的工具卡写进时间线：主对话与只读详情走同一个扣减入口，
     // 同一张卡在两条路径上取舍一致。
-    _timeline.markCommittedTools(assistantCommittedToolIds(_history));
+    _timeline.markCommittedTools(
+      assistantCommittedToolIds(_history, roundStart: roundStart),
+    );
   }
 
   /// 工具事件投影成时间线条目：身份取自 toolCallId，参数与结果随事件带下，
@@ -278,18 +286,15 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
     final String id = event.toolCallId.isNotEmpty
         ? event.toolCallId
         : '${event.kind}:$name:${event.sequence}';
-    final bool done = event.toolStatus.startsWith('工具完成');
-    _timeline.upsertTool(
-      AssistantActivity(
-        toolName: name,
-        toolCallId: id,
-        argumentsJson: event.toolArguments,
-        result: event.toolResult,
-        status: event.toolStatus,
-        elapsedMs: event.elapsedMs,
-      ),
-      running: !done,
+    final activity = AssistantActivity(
+      toolName: name,
+      toolCallId: id,
+      argumentsJson: event.toolArguments,
+      result: event.toolResult,
+      status: event.toolStatus,
+      elapsedMs: event.elapsedMs,
     );
+    _timeline.upsertTool(activity, running: !activity.finished);
   }
 
   /// 运行中的当前流：事件流已按 started/assistant_committed 清尾，
@@ -304,6 +309,7 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
     if (_liveSteps.isEmpty) return tail;
     return AssistantStreamSnapshot(
       entries: <AssistantTimelineEntry>[..._liveSteps, ...tail.entries],
+      insertedIdentities: tail.insertedIdentities,
       status: tail.status,
       retrying: tail.retrying,
     );

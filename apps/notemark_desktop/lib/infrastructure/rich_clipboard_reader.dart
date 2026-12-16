@@ -3,8 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:nativeapi/nativeapi.dart'
-    show Clipboard, ClipboardData, Image;
+import 'package:nativeapi/nativeapi.dart' show Clipboard, ClipboardData, Image;
 import 'package:notemark_richtext/notemark_richtext.dart';
 
 /// 读取系统剪贴板的富内容：本地文件、图片、纯文本与 HTML。
@@ -20,37 +19,32 @@ class RichClipboardReader {
   final Clipboard clipboard;
 
   Future<RichClipboardData?> read() async {
-    ClipboardData? data = await _readClipboard();
-    // 合并读取丢单时，图片可能只存在于注册格式里。先按格式单独取回位图，
-    // 再合并原本能读到的文本，避免只复制了一张图时什么都读不到。
-    data = await _recoverRegisteredImage(data);
-    if (data == null) return null;
-
+    final ClipboardData? data = await _readClipboard();
+    // 文件优先。已有可用路径时，不等待无关的图片格式回调。
     final List<String> files = <String>[
-      for (final String path in data.filePaths)
+      for (final String path in data?.filePaths ?? const <String>[])
         if (File(path).existsSync()) path,
     ];
     if (files.isNotEmpty) {
       return RichClipboardData(
         filePaths: files,
-        text: data.text,
-        html: data.html,
+        text: data?.text,
+        html: data?.html,
       );
     }
 
-    final Image? image = data.image;
-    if (image != null) {
-      final Uint8List? bytes = _decodeBase64(image.toBase64());
-      if (bytes != null && bytes.isNotEmpty) {
-        final String? path = await importImage(bytes);
-        if (path == null) return null;
-        return RichClipboardData(
-          imageSource: path,
-          text: data.text,
-          html: data.html,
-        );
-      }
+    final Uint8List? bytes = await _readBitmap(data?.image);
+    if (bytes != null) {
+      final String? path = await importImage(bytes);
+      if (path == null) return null;
+      return RichClipboardData(
+        imageSource: path,
+        text: data?.text,
+        html: data?.html,
+      );
     }
+
+    if (data == null) return null;
 
     if ((data.text == null || data.text!.isEmpty) &&
         (data.html == null || data.html!.isEmpty)) {
@@ -66,11 +60,10 @@ class RichClipboardReader {
   /// 位图由平台解码（Windows 上 PNG、DIBV5 与 DIB 都认），统一转成 PNG 字节。
   /// 从资源管理器复制图片文件时剪贴板只有路径，没有位图，这里按扩展名读文件。
   Future<Uint8List?> readImageBytes() async {
-    ClipboardData? data = await _readClipboard();
-    data = await _recoverRegisteredImage(data);
+    final ClipboardData? data = await _readClipboard();
+    final Uint8List? bitmap = await _readBitmap(data?.image);
+    if (bitmap != null) return bitmap;
     if (data == null) return null;
-    final Uint8List? bitmap = _decodeBase64(data.image?.toBase64());
-    if (bitmap != null && bitmap.isNotEmpty) return bitmap;
     for (final String path in data.filePaths) {
       if (!_imageExtensions.contains(_extensionOf(path))) continue;
       final File file = File(path);
@@ -124,37 +117,36 @@ class RichClipboardReader {
     }
   }
 
-  static Uint8List? _decodeBase64(String? encoded) =>
-      decodeBase64Image(encoded);
-
-  /// 合并读取失败、但剪贴板里确实有注册格式位图时，把位图补回读取结果。
-  ///
-  /// 很多程序复制图片时只提供注册格式（Windows 上常见 `PNG`），不提供
-  /// nativeapi 合并读取认识的 `CF_HDROP` / `CF_DIB`；合并读取因此整单失败，
-  /// 但按格式单独读取仍能拿到图片字节。这里只补图片，文本单独读取的回落
-  /// 仍由调用方处理。
-  Future<ClipboardData?> _recoverRegisteredImage(
-    ClipboardData? data,
-  ) async {
-    final Uint8List? existing = _decodeBase64(data?.image?.toBase64());
-    if (existing != null && existing.isNotEmpty) return data;
+  /// 先用剪贴板返回的位图或注册格式 PNG，再从原生位图恢复缺失的 PNG。
+  Future<Uint8List?> _readBitmap(Image? image) async {
+    final Uint8List? existing = decodeBase64Image(image?.toBase64());
+    if (existing != null && existing.isNotEmpty) return existing;
     for (final String format in _bitmapFormats) {
-      final String? encoded = await _tryRead(
-        () => _readFormatBase64(format),
-      );
+      if (!_mayHave(() => clipboard.hasFormat(format))) continue;
+      final String? encoded = await _tryRead(() => _readFormatBase64(format));
       final Uint8List? bytes = decodeBase64Image(encoded);
-      if (bytes == null || bytes.isEmpty) continue;
-      if (!_looksLikeImage(bytes)) continue;
-      final Image image = _BytesImage(bytes);
-      return ClipboardData(
-        text: data?.text,
-        html: data?.html,
-        rtf: data?.rtf,
-        filePaths: data?.filePaths ?? const <String>[],
-        image: image,
-      );
+      if (bytes != null && _looksLikeImage(bytes)) return bytes;
     }
-    return data;
+    if (image == null || !Platform.isWindows) return null;
+    return _tryRead(() => _exportWindowsPng(image));
+  }
+
+  /// nativeapi 0.6.3 的 Windows Image.toBase64() 会截掉最后一个字符，
+  /// 丢失的可能是数据而非填充。仅有 DIB 时从同一位图直接导出 PNG。
+  static Future<Uint8List?> _exportWindowsPng(Image image) async {
+    final directory = await Directory.systemTemp.createTemp('notemark-clip-');
+    try {
+      final file = File('${directory.path}/bitmap.png');
+      if (!image.saveToFile(file.path)) return null;
+      final bytes = await file.readAsBytes();
+      return _looksLikeImage(bytes) ? bytes : null;
+    } finally {
+      try {
+        await directory.delete(recursive: true);
+      } on FileSystemException {
+        // 临时文件清理失败不丢弃已读取的图片。
+      }
+    }
   }
 
   /// nativeapi 只提供回调式读取，这里包装成 Future。
@@ -165,7 +157,8 @@ class RichClipboardReader {
         completer.complete(ok ? value : null);
       }
     });
-    return completer.future;
+    // 个别格式可能没有回调，不能让输入框一直处于粘贴中。
+    return completer.future.timeout(const Duration(seconds: 1));
   }
 
   /// 按优先级尝试的位图剪贴板格式。
@@ -194,8 +187,7 @@ class RichClipboardReader {
     0x0a,
   ];
 
-  /// 剪贴板被占用或正在延迟生成内容时，给系统一次短暂的重试机会。
-  /// 所有读取共用超时，原生库不可用时直接返回。
+  /// 合并与分格式读取共用超时，原生库不可用时直接返回。
   Future<ClipboardData?> _readClipboard() async {
     try {
       if (!clipboard.isSupported()) return null;
@@ -206,50 +198,70 @@ class RichClipboardReader {
   }
 
   Future<ClipboardData?> _readAvailable() async {
+    ClipboardData? textData;
     for (int attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0) {
         await Future<void>.delayed(const Duration(milliseconds: 35));
       }
       final ClipboardData? data = await _tryRead(clipboard.readAsync);
-      if (data != null &&
-          (data.filePaths.isNotEmpty ||
-              data.image != null ||
-              (data.text?.isNotEmpty ?? false) ||
-              (data.html?.isNotEmpty ?? false))) {
-        return data;
+      if (data == null) continue;
+      if (data.filePaths.isNotEmpty || data.image != null) return data;
+      if ((data.text?.isNotEmpty ?? false) ||
+          (data.html?.isNotEmpty ?? false)) {
+        // 合并读取可能只拿到文本表示，不能据此判定剪贴板没有附件。
+        if (!_mayHave(() => clipboard.hasFilePaths() || clipboard.hasImage())) {
+          return data;
+        }
+        textData = data;
+        break;
       }
     }
 
-    // Windows 合并读取会因单个格式解码失败丢弃整个结果，按粘贴优先级单独取回。
-    final List<String>? paths = await _tryRead(clipboard.readFilePathsAsync);
-    if (paths != null && paths.isNotEmpty) {
-      return ClipboardData(filePaths: paths);
+    final List<String> paths =
+        await _tryRead(clipboard.readFilePathsAsync, retryBusy: true) ??
+        const <String>[];
+    final Image? image = paths.isEmpty
+        ? await _tryRead(clipboard.readImageAsync, retryBusy: true)
+        : null;
+    if (paths.isNotEmpty || image != null) {
+      return ClipboardData(
+        filePaths: paths,
+        image: image,
+        text: textData?.text,
+        html: textData?.html,
+        rtf: textData?.rtf,
+      );
     }
-    final Image? image = await _tryRead(clipboard.readImageAsync);
-    if (image != null) return ClipboardData(image: image);
+    if (textData != null) return textData;
     final String? text = await _tryRead(clipboard.readTextAsync);
     return text == null || text.isEmpty ? null : ClipboardData(text: text);
   }
 
-  static Future<T?> _tryRead<T>(Future<T?> Function() read) async {
+  static bool _mayHave(bool Function() probe) {
     try {
-      return await read();
+      return probe();
     } on Object {
-      return null;
+      // 后端无法探测格式时，仍允许按格式读取。
+      return true;
     }
   }
-}
 
-/// 把已经解码的字节包装成 nativeapi 的 [Image]，供 [RichClipboardReader]
-/// 内部复用同一套 `toBase64()` 解码路径。
-class _BytesImage implements Image {
-  const _BytesImage(this.bytes);
-
-  final Uint8List bytes;
-
-  @override
-  String toBase64() => 'data:image/png;base64,${base64Encode(bytes)}';
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+  static Future<T?> _tryRead<T>(
+    Future<T?> Function() read, {
+    bool retryBusy = false,
+  }) async {
+    // nativeapi 在 Windows 打不开剪贴板时抛 StateError。只重试失败的格式，
+    // 成功返回的空列表或 null 表示没有该格式，不必等待。
+    const List<int> delays = <int>[80, 160];
+    for (int attempt = 0; ; attempt++) {
+      try {
+        return await read();
+      } on StateError {
+        if (!retryBusy || attempt >= delays.length) return null;
+        await Future<void>.delayed(Duration(milliseconds: delays[attempt]));
+      } on Object {
+        return null;
+      }
+    }
+  }
 }

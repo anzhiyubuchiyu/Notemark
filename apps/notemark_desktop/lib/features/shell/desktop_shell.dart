@@ -9,6 +9,7 @@ import 'package:notemark_application/notemark_application.dart';
 import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
+import '../search/search_page.dart';
 import '../../shared/desktop_window_frame.dart';
 import '../documents/documents_page.dart';
 import '../assistant/assistant_navigation_pane.dart';
@@ -307,6 +308,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.keyK, control: true):
             _openCommandPalette,
+        const SingleActivator(
+          LogicalKeyboardKey.keyF,
+          control: true,
+          shift: true,
+        ): () =>
+            unawaited(showNotemarkSearchDialog(context)),
         const SingleActivator(LogicalKeyboardKey.keyW, control: true): () =>
             unawaited(_closeActiveTab()),
         const SingleActivator(LogicalKeyboardKey.tab, control: true): () =>
@@ -924,11 +931,7 @@ class _ActivityItem extends StatelessWidget {
   }
 }
 
-/// 活动栏图标的可视层：底色、图标色、按住缩放、焦点环与选中指示条。
-///
-/// 悬停与按住的进度来自 [NotemarkInteractive]，选中变化由
-/// [TweenAnimationBuilder] 与 [AnimatedContainer] 补上 120ms 过渡；
-/// 指示条高度随选中状态伸缩，不改变图标的命中位置。
+/// 活动栏用色块和图标色标记当前区域，键盘焦点另有描边。
 class _RailEntrySurface extends StatelessWidget {
   const _RailEntrySurface({
     required this.icon,
@@ -947,95 +950,50 @@ class _RailEntrySurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    // 选中底色：品牌色浅淡叠层；表面色只差一档时，图标条窄得几乎看不出选中。
     final Color selectedBackground =
         context.surfaces.railSelected ??
         AppSelectionStyle.rowBackground(context);
     final Color hoverBackground = AppSelectionStyle.hoverBackground(context);
-    final Duration motion = AppMotion.of(context, AppDuration.fast);
-    final bool active = selected || hover > 0 || press > 0;
-    return Transform.scale(
-      scale: 1 - 0.04 * press,
-      child: AnimatedContainer(
-        duration: motion,
-        curve: AppDuration.easeStandard,
-        height: AppControlHeight.sidebarRow + 16,
-        margin: const EdgeInsets.symmetric(vertical: 1, horizontal: 6),
-        decoration: BoxDecoration(
-          color: selected
-              ? selectedBackground
-              : active
-              ? hoverBackground
-              : Colors.transparent,
-          // 选中项额外描一圈品牌色边框：图标条本身没有文字，只靠底色时
-          // 与悬停态差异很小；描边把「当前分区」的边界画出来。
-          // 键盘焦点与指针悬停分开表达：焦点用一圈弱强调描边。
-          border: Border.all(
-            color: focused
-                ? scheme.primary.withValues(alpha: 0.55)
-                : selected
-                ? AppSelectionStyle.rowBorder(context)
-                : Colors.transparent,
-          ),
-          borderRadius: BorderRadius.circular(AppRadius.md),
-        ),
-        child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            Align(
-              alignment: Alignment.centerLeft,
-              child: AnimatedContainer(
-                duration: motion,
-                curve: AppDuration.easeStandard,
-                width: 3,
-                height: selected ? 18 : 6,
-                decoration: BoxDecoration(
-                  color: scheme.primary.withValues(alpha: selected ? 1 : 0),
-                  borderRadius: const BorderRadius.horizontal(
-                    right: Radius.circular(1.5),
-                  ),
+    final bool reduced = AppMotion.reduced(context);
+    // 悬停和按下由交互层逐帧驱动，只有选中变化需要独立插值。
+    return TweenAnimationBuilder<double>(
+      duration: AppMotion.of(context, AppDuration.fast),
+      curve: AppDuration.easeStandard,
+      tween: Tween<double>(end: selected ? 1 : 0),
+      child: icon,
+      builder: (context, selectedTone, child) {
+        final highlight = Color.lerp(
+          Colors.transparent,
+          hoverBackground,
+          hover,
+        );
+        return Transform.scale(
+          scale: reduced ? 1 : 1 - 0.035 * press,
+          child: Container(
+            height: AppControlHeight.sidebarRow + 16,
+            margin: const EdgeInsets.symmetric(vertical: 1, horizontal: 6),
+            decoration: BoxDecoration(
+              color: Color.lerp(highlight, selectedBackground, selectedTone),
+              border: Border.all(
+                color: focused ? scheme.primary : Colors.transparent,
+              ),
+              borderRadius: BorderRadius.circular(AppRadius.md),
+            ),
+            alignment: Alignment.center,
+            child: IconTheme(
+              data: IconThemeData(
+                size: 20,
+                color: Color.lerp(
+                  Color.lerp(scheme.onSurfaceVariant, scheme.onSurface, hover),
+                  scheme.primary,
+                  selectedTone,
                 ),
               ),
+              child: child!,
             ),
-            Center(
-              child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(begin: 0, end: selected ? 1 : 0),
-                duration: motion,
-                curve: AppDuration.easeStandard,
-                builder:
-                    (
-                      BuildContext context,
-                      double selectedTone,
-                      Widget? iconChild,
-                    ) {
-                      // 悬停用中性提亮，只有选中才用品牌色。两者若都用主色，
-                      // 悬停中的入口会跟当前选中入口一样亮，用户分不清哪个
-                      // 才是真正激活的分区。悬停只提亮到中性前景色的一半，
-                      // 保证它弱于选中态的品牌色强调。
-                      final Color hovered = Color.lerp(
-                        scheme.onSurfaceVariant,
-                        scheme.onSurface,
-                        selected ? 0.0 : hover * 0.6,
-                      )!;
-                      final Color color = Color.lerp(
-                        hovered,
-                        scheme.primary,
-                        selectedTone,
-                      )!;
-                      return Transform.scale(
-                        scale: 1 + 0.06 * selectedTone,
-                        child: IconTheme(
-                          data: IconThemeData(size: 20, color: color),
-                          child: iconChild ?? const SizedBox.shrink(),
-                        ),
-                      );
-                    },
-                child: icon,
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }

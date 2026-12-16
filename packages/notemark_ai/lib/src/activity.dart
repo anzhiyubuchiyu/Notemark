@@ -16,7 +16,14 @@ class AssistantActivity {
   final String status;
   final int elapsedMs;
 
-  bool get finished => result.isNotEmpty || status.startsWith('工具完成');
+  static bool isTerminalStatus(String status) =>
+      status.startsWith('工具完成') ||
+      status.startsWith('工具失败') ||
+      status.startsWith('工具退出码') ||
+      status.startsWith('工具取消') ||
+      status.startsWith('工具中止');
+
+  bool get finished => result.isNotEmpty || isTerminalStatus(status);
 
   AssistantActivity copyWith({
     String? toolName,

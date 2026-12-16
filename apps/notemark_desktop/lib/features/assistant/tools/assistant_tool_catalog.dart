@@ -796,7 +796,8 @@ final _collaborationTools = [
   ),
   _tool(
     'sub_agent',
-    'run 传 task，delegate 传独立任务数组 tasks。省略 allowed_tools 时继承可派工具，附件用 id。',
+    'run 传 task，delegate 传独立任务数组 tasks。省略 allowed_tools 时继承可派工具，附件用 id。'
+        'persistent 仅用于 run，常驻成员沿用团队权限和自己的会话，不接受 allowed_tools 或 fork_from。',
     fields: {
       'action': _choice(['run', 'delegate']),
       ..._agentTask,
@@ -818,7 +819,8 @@ final _collaborationTools = [
   ),
   _tool(
     'wait_agent',
-    '等待代理交付或出现进展。未指定代理时等待任一后台运行。',
+    '按名称、路径或标识等待代理，省略时等待任一运行。settled 在结束或收到新汇报时返回，'
+        '请看 finished 判断是否结束。progress 等待任意进展。',
     fields: {
       'agent_id': _text,
       'until': _choice(['settled', 'progress']),

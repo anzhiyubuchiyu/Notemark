@@ -973,7 +973,7 @@ class _NoteGraphPageState extends ConsumerState<NoteGraphPage>
     List<NoteGraphEdge> visibleEdges,
   ) {
     if (_loading && _nodes.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: NotemarkLoading());
     }
     if (_error != null) {
       return NotemarkEmptyState(

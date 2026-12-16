@@ -375,7 +375,7 @@ class _DocumentEditorPageState extends ConsumerState<DocumentEditorPage> {
     _rich?.readOnly = readOnly;
     final NotemarkRichTextController? rich = _rich;
     if (rich == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: NotemarkLoading());
     }
 
     final ContentEntity? content = state.content;
@@ -488,8 +488,7 @@ class _DocumentEditorPageState extends ConsumerState<DocumentEditorPage> {
                         ),
                       )
                     : null,
-                onPressed:
-                    state.dirty && !state.saving && !readOnly
+                onPressed: state.dirty && !state.saving && !readOnly
                     ? () => unawaited(_save())
                     : null,
                 icon: state.saving
@@ -1126,9 +1125,8 @@ class _DocumentEditorPageState extends ConsumerState<DocumentEditorPage> {
     if (!mounted) {
       return;
     }
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _rename() async {
@@ -1319,19 +1317,21 @@ class _EditorSkeleton extends StatelessWidget {
                 AppSpacing.xxl,
                 AppSpacing.md,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  const NotemarkSkeleton(width: 280, height: 22),
-                  const SizedBox(height: AppSpacing.lg),
-                  for (int index = 0; index < 7; index += 1) ...<Widget>[
-                    NotemarkSkeleton(
-                      width: index % 3 == 2 ? 420 : 620,
-                      height: 11,
-                    ),
-                    const SizedBox(height: AppSpacing.md),
+              child: NotemarkSkeletonGroup(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const NotemarkSkeleton(width: 280, height: 22),
+                    const SizedBox(height: AppSpacing.lg),
+                    for (int index = 0; index < 7; index += 1) ...<Widget>[
+                      NotemarkSkeleton(
+                        width: index % 3 == 2 ? 420 : 620,
+                        height: 11,
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

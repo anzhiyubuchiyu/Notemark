@@ -2,11 +2,47 @@ import 'dart:io';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
 /// 动效组件的状态与「减少动态效果」回归。
 void main() {
+  testWidgets('短加载不闪转圈，减少动态效果时占位与按键保持可用', (tester) async {
+    int taps = 0;
+    Widget harness(bool reduced) => MaterialApp(
+      theme: NotemarkTheme.light(),
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: reduced),
+        child: Scaffold(
+          body: Column(
+            children: [
+              const NotemarkLoading(),
+              const NotemarkSkeletonList(rows: 2),
+              NotemarkPressScale(onTap: () => taps++, child: const Text('打开')),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(harness(false));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.pump(AppDuration.normal);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(NotemarkSkeletonGroup), findsOneWidget);
+    expect(find.byType(NotemarkSkeleton), findsNWidgets(6));
+    await tester.pumpWidget(harness(true));
+    await tester.pumpAndSettle();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(taps, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   Widget host(Widget child, {bool reduced = false}) {
     return MaterialApp(
       theme: NotemarkTheme.light(),

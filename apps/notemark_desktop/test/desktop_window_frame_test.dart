@@ -14,7 +14,7 @@ void main() {
     await _pumpFrame(tester, window: window);
     final Finder bar = find.byKey(const ValueKey<String>('desktop-title-bar'));
     expect(tester.getSize(bar).height, 34);
-    expect(tester.widget<Material>(bar).color, const Color(0xFFE8F0FE));
+    expect(tester.widget<Material>(bar).color, AppPalette.lightTitleBar);
     for (final String menu in <String>['文件', '数据', '编辑', '视图', '窗口', '帮助']) {
       expect(find.text(menu), findsOneWidget);
       expect(
@@ -24,7 +24,10 @@ void main() {
     }
     window.setFocused(false);
     await tester.pump();
-    expect(tester.widget<Material>(bar).color, const Color(0xFFDDE3E9));
+    expect(
+      tester.widget<Material>(bar).color,
+      AppPalette.lightTitleBarInactive,
+    );
     final ProviderContainer container = ProviderScope.containerOf(
       tester.element(find.byType(DesktopWindowFrame)),
     );
@@ -32,10 +35,10 @@ void main() {
         .read(appSettingsProvider.notifier)
         .setThemePreference(ThemePreference.dark);
     await tester.pumpAndSettle();
-    expect(tester.widget<Material>(bar).color, const Color(0xFF292A2D));
+    expect(tester.widget<Material>(bar).color, AppPalette.darkTitleBarInactive);
     window.setFocused(true);
     await tester.pump();
-    expect(tester.widget<Material>(bar).color, const Color(0xFF141617));
+    expect(tester.widget<Material>(bar).color, AppPalette.darkTitleBar);
   });
 
   testWidgets('原生按钮和拖动区只调用可注入窗口接口', (WidgetTester tester) async {

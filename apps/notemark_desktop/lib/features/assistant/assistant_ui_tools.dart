@@ -141,7 +141,7 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
         <String, dynamic>{
           'schemaVersion': 1,
           'id': defaultThemeId,
-          'name': '默认主题',
+          'name': defaultThemeName,
           'colors': <String, dynamic>{
             'light': <String, dynamic>{},
             'dark': <String, dynamic>{},
@@ -220,7 +220,7 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
     final Map<String, dynamic> current = Map<String, dynamic>.from(
       snapshot['theme'] as Map,
     );
-    final bool needsCopy = create || current['id'] == defaultThemeId;
+    final bool needsCopy = create || isBuiltInTheme(current['id']);
     final Map<String, dynamic> data = _merge(current, patch);
     if (needsCopy) {
       data['id'] = 'custom-${DateTime.now().microsecondsSinceEpoch}';
@@ -229,7 +229,7 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
       final String name = (args['name'] as String? ?? '').trim();
       if (name.isEmpty) throw const FormatException('主题名称不能为空。');
       data['name'] = name;
-    } else if (needsCopy && data['name'] == '默认主题') {
+    } else if (needsCopy && data['name'] == current['name']) {
       data['name'] = '自定义主题';
     }
     final NotemarkThemeProfile profile = NotemarkThemeProfile.fromJson(data);

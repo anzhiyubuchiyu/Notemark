@@ -495,8 +495,10 @@ class NotemarkInteractionState {
   bool get active => hover > 0 || press > 0;
 }
 
-typedef NotemarkInteractionBuilder =
-    Widget Function(BuildContext context, NotemarkInteractionState state);
+typedef NotemarkInteractionBuilder = Widget Function(
+  BuildContext context,
+  NotemarkInteractionState state,
+);
 
 /// 自绘交互区：把悬停与按住翻译成 0→1 的过渡值，供底色、描边、缩放插值。
 ///
@@ -559,8 +561,10 @@ class _NotemarkInteractiveState extends State<NotemarkInteractive>
     final bool reduced = AppMotion.reduced(context);
     _hover.duration = reduced ? Duration.zero : widget.hoverDuration;
     _press.duration = reduced ? Duration.zero : widget.pressDuration;
-    if (!widget.enabled) {
+    if (!widget.enabled && oldWidget.enabled) {
+      _hover.value = 0;
       _press.value = 0;
+      _focused = false;
     }
   }
 
@@ -679,23 +683,14 @@ class NotemarkPressScale extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (AppMotion.reduced(context)) {
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: enabled ? onTap : null,
-        onSecondaryTapDown: onSecondaryTapDown,
-        child: NotemarkHoverRegion(
-          cursor: enabled ? cursor : MouseCursor.defer,
-          child: child,
-        ),
-      );
-    }
+    final bool reduced = AppMotion.reduced(context);
     return NotemarkInteractive(
       onTap: onTap,
       onSecondaryTapDown: onSecondaryTapDown,
       cursor: cursor,
       enabled: enabled,
       builder: (BuildContext context, NotemarkInteractionState state) {
+        if (reduced) return child;
         return Transform.scale(
           scale: 1 - (1 - scale) * state.press,
           child: child,

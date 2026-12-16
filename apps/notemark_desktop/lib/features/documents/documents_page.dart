@@ -434,7 +434,7 @@ class _DocumentsPageState extends ConsumerState<DocumentsPage> {
     _scheduleReveal();
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: context.surfaces.raised,
+        color: context.surfaces.chrome,
         border: Border(right: BorderSide(color: context.surfaces.line)),
       ),
       child: Column(

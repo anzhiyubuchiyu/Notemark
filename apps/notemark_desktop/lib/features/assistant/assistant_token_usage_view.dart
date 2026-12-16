@@ -167,7 +167,7 @@ class _UsageHero extends StatelessWidget {
             runSpacing: AppSpacing.sm,
             children: <Widget>[
               _UsageLegend(
-                color: AppToneColor.of(AppTone.blue, theme.brightness),
+                color: theme.colorScheme.primary,
                 label: '输入',
                 value: _compactNumber(total.promptTokens),
                 share: _percent(promptShare),
@@ -203,7 +203,7 @@ class _CompositionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final Color promptColor = AppToneColor.of(AppTone.blue, theme.brightness);
+    final Color promptColor = theme.colorScheme.primary;
     final Color completionColor = AppToneColor.of(
       AppTone.green,
       theme.brightness,

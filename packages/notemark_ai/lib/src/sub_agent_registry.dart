@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:collection';
 
+import 'activity.dart';
 import 'agent_runtime.dart';
 import 'attachment.dart';
 import 'cancellation.dart';
@@ -21,13 +23,6 @@ enum AssistantSubAgentKind {
 
 /// 子代理名称：1–32 位小写字母、数字与连字符，且必须字母开头。
 final RegExp _agentNamePattern = RegExp(r'^[a-z][a-z0-9-]{0,31}$');
-
-bool _isTerminalToolStatus(String status) =>
-    status.startsWith('工具完成') ||
-    status.startsWith('工具失败') ||
-    status.startsWith('工具退出码') ||
-    status.startsWith('工具取消') ||
-    status.startsWith('工具中止');
 
 /// 子代理增量运行事件：供面板只读消费，不改动既有字段语义。
 ///
@@ -153,12 +148,26 @@ class AssistantSubAgentRegistry {
   ///
   /// 名称只在创建者的子级之间唯一；启动前先占位，避免并发派发拿到同名。
   String claimAgentName({required String parentId, String? requested}) {
-    final Set<String> pending = _claims.putIfAbsent(parentId, () => <String>{});
-    final Set<String> takenNames = <String>{
-      for (final _SubAgentRun run in _runs.values)
-        if (run.parentId == parentId) run.agentName,
-      ...pending,
-    };
+    final name = _nextAgentName(_takenNames(parentId), requested);
+    _claims.putIfAbsent(parentId, () => <String>{}).add(name);
+    return name;
+  }
+
+  /// 在同一份名称快照上按启动顺序试分配，批内错误不占用实际名称。
+  void validateAgentNames(String parentId, Iterable<String?> requested) {
+    final taken = _takenNames(parentId);
+    for (final name in requested) {
+      taken.add(_nextAgentName(taken, name));
+    }
+  }
+
+  Set<String> _takenNames(String parentId) => {
+    for (final run in _runs.values)
+      if (run.parentId == parentId) run.agentName,
+    ...?_claims[parentId],
+  };
+
+  String _nextAgentName(Set<String> takenNames, String? requested) {
     final String trimmed = requested?.trim() ?? '';
     if (trimmed.isNotEmpty) {
       if (!isAgentName(trimmed)) {
@@ -170,16 +179,13 @@ class AssistantSubAgentRegistry {
       if (takenNames.contains(trimmed)) {
         throw FormatException('子代理名称「$trimmed」已被同级子代理使用。');
       }
-      pending.add(trimmed);
       return trimmed;
     }
     var ordinal = 1;
     while (takenNames.contains('agent-$ordinal')) {
       ordinal += 1;
     }
-    final String name = 'agent-$ordinal';
-    pending.add(name);
-    return name;
+    return 'agent-$ordinal';
   }
 
   /// 占位未落成时的回退：启动失败时把名字还给同级。
@@ -306,6 +312,7 @@ class AssistantSubAgentRegistry {
     AssistantSubAgentKind kind = AssistantSubAgentKind.subAgent,
     AssistantRunCancellation? cancellation,
     String task = '',
+    String? forkFrom,
     String name = '',
     String agentName = '',
     String parentId = '',
@@ -323,6 +330,7 @@ class AssistantSubAgentRegistry {
         ..conversationId = conversationId
         ..turnId = turnId
         ..task = task
+        ..forkFrom = forkFrom?.trim() ?? ''
         ..name = name.isEmpty ? existing.name : name
         ..agentName = agentName.isEmpty ? existing.agentName : agentName
         ..parentId = parentId.isEmpty ? existing.parentId : parentId
@@ -342,7 +350,7 @@ class AssistantSubAgentRegistry {
         ..awaitingParent = false
         ..read = false;
       _appendEvent(existing, 'started');
-      _notify(existing);
+      _notify(id);
       return;
     }
     _runs[id] =
@@ -353,6 +361,7 @@ class AssistantSubAgentRegistry {
             kind,
           )
           ..task = task
+          ..forkFrom = forkFrom?.trim() ?? ''
           ..name = name
           ..agentName = agentName
           ..parentId = parentId
@@ -360,12 +369,12 @@ class AssistantSubAgentRegistry {
           ..allowedTools = <String>{...allowedTools}
           ..attachmentIds = <String>[...attachmentIds];
     _appendEvent(_runs[id]!, 'started');
-    _notify(_runs[id]!);
+    _notify(id);
   }
 
   bool contains(String id) => _runs.containsKey(id);
 
-  /// 同一会话同一轮内、任务文本、工具授权与随任务附件都相同的**进行中**运行。
+  /// 同一会话同一轮内，任务、上下文来源、工具授权与附件均相同的在途运行。
   ///
   /// 用于派发侧去重：模型在工具失败后会反复重试，若每次都新建子代理会话，
   /// 会话数会持续膨胀且永不收敛。已结束的运行不参与复用，避免模型拿到
@@ -374,6 +383,7 @@ class AssistantSubAgentRegistry {
     required String conversationId,
     required String turnId,
     required String task,
+    String? forkFrom,
     required Set<String> allowedTools,
     List<String> attachmentIds = const <String>[],
   }) {
@@ -388,6 +398,7 @@ class AssistantSubAgentRegistry {
       if (run.turnId != turnId) continue;
       if (run.result != null || run.cancellation.isCancelled) continue;
       if (run.task.trim() != normalized) continue;
+      if (run.forkFrom != (forkFrom?.trim() ?? '')) continue;
       if (_toolsKey(run.allowedTools) != toolsKey) continue;
       if (_idsKey(run.attachmentIds) != attachmentsKey) continue;
       return entry.key;
@@ -438,6 +449,28 @@ class AssistantSubAgentRegistry {
           if (event.sequence > afterSequence) event,
       ];
 
+  /// 详情页的增量读取。打开较晚或通知积压时，水位可能已落在事件窗口之外；
+  /// 此时用当前未提交响应完整重建流尾，避免重复拼接已消费过的前缀。
+  ({bool reset, List<AssistantSubAgentEvent> events}) liveEvents(
+    String id, {
+    required int afterSequence,
+  }) {
+    final run = _runs[id];
+    if (run == null ||
+        run.events.isEmpty ||
+        run.events.first.sequence <= afterSequence + 1) {
+      return (reset: false, events: events(id, afterSequence: afterSequence));
+    }
+    return (
+      reset: true,
+      events: [
+        for (final part in run.livePrefix) part.snapshot(),
+        for (final event in run.events)
+          if (event.sequence > run.liveBoundary) event,
+      ],
+    );
+  }
+
   /// 当前正在调用的工具（模型已发起、尚未收到完成事件）；无进行中调用时返回 null。
   AssistantSubAgentEvent? currentTool(String id) => _runs[id]?.currentTool;
 
@@ -475,12 +508,17 @@ class AssistantSubAgentRegistry {
         error: error,
       ),
     );
-    // 只保留最近 N 条，避免长 run 的密集流式事件长期占用内存；
-    // eventSequence 累计递增，丢弃不影响面板的增量水位。
-    if (run.events.length > eventHistoryLimit) {
-      run.events.removeRange(0, run.events.length - eventHistoryLimit);
+    if (kind == 'started' ||
+        kind == 'assistant_committed' ||
+        run.result != null) {
+      run.liveBoundary = sequence;
+      run.livePrefix.clear();
     }
-    // 消费者（UI 刷新）应自行节流：每条 run 事件都会通知一次等待者。
+    // 原始事件和持久化快照仍只保留最近 N 条；未提交的展示前缀按段合并。
+    while (run.events.length > eventHistoryLimit) {
+      final evicted = run.events.removeFirst();
+      if (evicted.sequence > run.liveBoundary) run.keepLivePart(evicted);
+    }
   }
 
   void registerResult(AssistantSubAgentResult result) {
@@ -514,7 +552,7 @@ class AssistantSubAgentRegistry {
     for (final _SubAgentMessage message in run.messages) {
       if (message.state == 'pending') message.state = 'undelivered';
     }
-    _notify(run);
+    _notify(result.id);
   }
 
   void recordEvent(String id, AssistantRunEvent event) {
@@ -538,9 +576,15 @@ class AssistantSubAgentRegistry {
         : event.text.isNotEmpty
         ? 'response'
         : 'usage';
+    final summaryChanged =
+        hasToolCall ||
+        run.lastEvent != kind ||
+        (kind != 'response' && kind != 'reasoning' && kind != 'usage');
     run.lastEvent = kind;
     run.lastEventAtMs = DateTime.now().millisecondsSinceEpoch;
-    final bool toolFinished = _isTerminalToolStatus(event.toolStatus);
+    final bool toolFinished = AssistantActivity.isTerminalStatus(
+      event.toolStatus,
+    );
     if (hasToolCall && !toolFinished) {
       // 一次工具的完整投影保留在事件里：面板据 toolCallId 稳定识别同一张卡，
       // 参数与结果和落库后的工具步骤完全一致。
@@ -581,7 +625,7 @@ class AssistantSubAgentRegistry {
       elapsedMs: event.elapsedMs,
       error: event.error,
     );
-    _notify(run);
+    _notify(id, summary: summaryChanged);
   }
 
   void recordMessage(String id, AssistantMessage message) {
@@ -592,7 +636,7 @@ class AssistantSubAgentRegistry {
     if (message.role == AssistantRole.assistant) {
       _appendEvent(run, 'assistant_committed');
     }
-    _notify(run);
+    _notify(id);
   }
 
   /// 标记/清除「已向会话根发消息，等根表态」的状态。
@@ -603,7 +647,7 @@ class AssistantSubAgentRegistry {
     final _SubAgentRun? run = _runs[id];
     if (run == null || run.awaitingParent == value) return;
     run.awaitingParent = value;
-    _notify(run);
+    _notify(id);
   }
 
   /// 同一段历史共用不可变快照，只有追加消息才需要重新复制。
@@ -695,7 +739,7 @@ class AssistantSubAgentRegistry {
       history: List<AssistantMessage>.of(run.history),
     );
     _runs[id] = run;
-    _notify(run);
+    _notify(id);
   }
 
   void recordModelRequest(String id) {
@@ -705,7 +749,7 @@ class AssistantSubAgentRegistry {
     run.lastEvent = 'request';
     run.lastEventAtMs = DateTime.now().millisecondsSinceEpoch;
     _appendEvent(run, 'request');
-    _notify(run);
+    _notify(id);
   }
 
   /// 追加一条消息；[images] 与文本同属一条 user 消息，用于跨代理传图。
@@ -723,7 +767,7 @@ class AssistantSubAgentRegistry {
         images,
       ),
     );
-    _notify(run);
+    _notify(id);
   }
 
   List<String> messages(String id) => <String>[
@@ -761,7 +805,7 @@ class AssistantSubAgentRegistry {
         run.messages[index].state = 'delivered';
       }
     }
-    _notify(run);
+    _notify(id);
   }
 
   void cancel(String id) {
@@ -794,7 +838,7 @@ class AssistantSubAgentRegistry {
       removed.add(entry.key);
     }
     for (final String id in removed) {
-      if (!_changes.isClosed) _changes.add(id);
+      _notify(id);
     }
   }
 
@@ -807,17 +851,21 @@ class AssistantSubAgentRegistry {
   final StreamController<String> _changes =
       StreamController<String>.broadcast();
 
-  /// 关闭广播流；由拥有者（服务）在销毁时调用。
+  /// 任务树和状态栏只关注阶段、工具与收件状态，同一阶段的正文增量由详情消费。
+  final _summaries = StreamController<String>.broadcast();
+  Stream<String> get summaryChanges => _summaries.stream;
+
+  String? conversationOf(String id) => _runs[id]?.conversationId;
+
   void dispose() {
     if (!_changes.isClosed) _changes.close();
+    if (!_summaries.isClosed) _summaries.close();
   }
 
-  void _notify(_SubAgentRun run) {
-    if (!_changes.isClosed) {
-      final String id = _runs.entries
-          .firstWhere((entry) => identical(entry.value, run))
-          .key;
-      _changes.add(id);
+  void _notify(String id, {bool summary = true}) {
+    if (!_changes.isClosed && _changes.hasListener) _changes.add(id);
+    if (summary && !_summaries.isClosed && _summaries.hasListener) {
+      _summaries.add(id);
     }
   }
 
@@ -835,10 +883,26 @@ class AssistantSubAgentRegistry {
     for (final _SubAgentMessage message in run.messages) {
       delivery[message.state] = delivery[message.state]! + 1;
     }
-    final List<int> fullText = run.result?.text.runes.toList() ?? <int>[];
-    final List<int> excerpt = textLimit <= 0
-        ? fullText
-        : fullText.take(textLimit).toList();
+    final text = run.result?.text ?? '';
+    final length = text.runes.length;
+    final truncated = textLimit > 0 && length > textLimit;
+    return {
+      ...status(id),
+      'taskPreview': _preview(run.task, activityTaskPreviewLength),
+      'message_delivery': delivery,
+      'messageDelivery': delivery,
+      'text': truncated
+          ? String.fromCharCodes(text.runes.take(textLimit))
+          : text,
+      'textTruncated': truncated,
+      'totalCharacters': length,
+    };
+  }
+
+  /// 供列表、流式详情和等待条件读取，避免逐帧遍历完整任务、结果和消息队列。
+  Map<String, dynamic> status(String id) {
+    final run = _runs[id];
+    if (run == null) return {'id': id, 'exists': false};
     return <String, dynamic>{
       'id': id,
       'kind': run.kind.wireName,
@@ -849,7 +913,6 @@ class AssistantSubAgentRegistry {
       'path': pathOf(id),
       'parentId': parentOf(id),
       'depth': run.depth,
-      'taskPreview': _preview(run.task, activityTaskPreviewLength),
       'conversationId': run.conversationId,
       'turnId': run.turnId,
       'startedAtMs': run.startedAtMs,
@@ -869,21 +932,16 @@ class AssistantSubAgentRegistry {
       'cancelled': run.result?.cancelled ?? run.cancellation.isCancelled,
       'error': run.result?.error,
       'stopReason': run.result?.stopReason ?? '',
-      'message_delivery': delivery,
-      'messageDelivery': delivery,
       'unread': run.result != null && !run.read,
       // 本次运行是否送过消息给会话根：根代理据此知道它在等自己表态。
       'awaitingParent': run.awaitingParent,
-      'text': String.fromCharCodes(excerpt),
-      'textTruncated': excerpt.length < fullText.length,
-      'totalCharacters': fullText.length,
     };
   }
 
   /// 按字符（rune）截断，超出时补省略号；[limit] 为 0 表示不截断。
   static String _preview(String text, int limit) {
     if (limit <= 0) return text;
-    final List<int> runes = text.runes.toList();
+    final List<int> runes = text.runes.take(limit + 1).toList();
     if (runes.length <= limit) return text;
     return '${String.fromCharCodes(runes.take(limit))}…';
   }
@@ -895,6 +953,7 @@ class _SubAgentRun {
 
   /// 本次子任务的原始任务文本，用于派发侧去重。
   String task = '';
+  String forkFrom = '';
   String name = '';
 
   /// 子代理树里的名字段；团队成员也可能用它，与显示名 [name] 互不影响。
@@ -927,11 +986,46 @@ class _SubAgentRun {
   AssistantSubAgentResult? result;
   int? finishedAtMs;
   int lastEventAtMs = 0, toolCalls = 0, conversations = 0, eventSequence = -1;
-  List<AssistantSubAgentEvent> events = <AssistantSubAgentEvent>[];
+  final events = ListQueue<AssistantSubAgentEvent>();
   AssistantSubAgentEvent? currentTool;
   final Set<String> countedToolCalls = <String>{};
   String lastEvent = 'started';
   bool read = false;
+
+  int liveBoundary = -1;
+  final List<_LivePart> livePrefix = [];
+
+  void keepLivePart(AssistantSubAgentEvent event) {
+    switch (event.kind) {
+      case 'reasoning':
+      case 'response':
+        if (livePrefix.isNotEmpty && livePrefix.last.first.kind == event.kind) {
+          livePrefix.last.text!.write(event.text);
+        } else {
+          livePrefix.add(_LivePart(event, StringBuffer(event.text)));
+        }
+      case 'replace':
+      case 'tool_start':
+      case 'tool':
+        livePrefix.add(_LivePart(event, null));
+    }
+  }
+}
+
+/// 被挤出事件窗口的一个连续文本段或独立动作，仅在需要重放时拼接文本。
+class _LivePart {
+  _LivePart(this.first, this.text);
+  final AssistantSubAgentEvent first;
+  final StringBuffer? text;
+
+  AssistantSubAgentEvent snapshot() => text == null
+      ? first
+      : AssistantSubAgentEvent(
+          sequence: first.sequence,
+          atMs: first.atMs,
+          kind: first.kind,
+          text: text.toString(),
+        );
 }
 
 class _SubAgentMessage {

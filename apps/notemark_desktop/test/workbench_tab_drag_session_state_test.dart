@@ -371,8 +371,21 @@ void main() {
     final WorkbenchTabsController tabs = harness.container.read(
       workbenchTabsProvider.notifier,
     );
+    Future<void> verifyTransition() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      final opacities = tester
+          .widgetList<NotemarkRetainedPage>(find.byType(NotemarkRetainedPage))
+          .where((page) => page.visible)
+          .map((page) => page.child)
+          .whereType<FadeTransition>()
+          .map((fade) => fade.opacity.value);
+      expect(opacities, contains(1.0), reason: '过渡中底层保持不透明');
+      expect(opacities, contains(inExclusiveRange(0, 1)));
+    }
+
     tabs.activateTab(dashboardTabId);
-    // 标签切换是 120ms 的交叉淡化：等过渡结束旧页转回 offstage 再断言。
+    await verifyTransition();
     await settle(tester, steps: 8);
     expect(find.byType(AssistantPage), findsNothing);
     final Finder retained = find.byType(AssistantPage, skipOffstage: false);
@@ -384,6 +397,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     tabs.activateTab(conversationTabId);
+    await verifyTransition();
     await settle(tester, steps: 6);
     expect(tester.state(find.byType(AssistantPage)), same(page));
     expect(draftOf(tester), '窗口缩放期间的草稿');

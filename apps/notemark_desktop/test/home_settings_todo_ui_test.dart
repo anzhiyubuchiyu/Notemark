@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -199,6 +200,21 @@ void main() {
     expect(find.byType(SettingsPage), findsNothing);
     expect(find.text('全局搜索'), findsWidgets);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('工作台提示的搜索快捷键可直接打开全局搜索', (tester) async {
+    await pumpApp(tester);
+    expect(find.text('Ctrl + Shift + F'), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('全局搜索'), findsWidgets);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('全局搜索'), findsNothing);
   });
 
   testWidgets('首页：纯导航入口只切左侧导航域，不新增标签也不替换编辑区', (WidgetTester tester) async {

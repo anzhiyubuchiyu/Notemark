@@ -271,6 +271,46 @@ void main() {
     expect(find.textContaining('已停用；开启后'), findsOneWidget, reason: '状态行标出停用');
   });
 
+  testWidgets('MCP 操作反馈走底部浮起的轻提示，不占列表位置', (WidgetTester tester) async {
+    final AssistantService service = _service();
+    await service.saveMcpServers(<AssistantMcpServer>[
+      const AssistantMcpServer(
+        id: 'mcp-toast',
+        name: 'duckduckgo',
+        transport: AssistantMcpTransportKind.http,
+        baseUrl: 'https://mcp.example.test/mcp',
+        fullAccess: true,
+      ),
+    ]);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: AssistantMcpSettingsView(service: service)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 切换工具可达方式：反馈通过浮起的轻提示呈现。
+    final Finder picker = find.byKey(
+      const ValueKey<String>('mcp-exposure-mcp-toast'),
+    );
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('按需检索').last);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('duckduckgo：按需检索'),
+      findsOneWidget,
+      reason: '反馈文案不丢',
+    );
+    expect(
+      find.byType(NotemarkBanner),
+      findsNothing,
+      reason: '不再在服务清单上方插入行内提示条',
+    );
+  });
+
   testWidgets('MCP 服务行渲染名称、状态与紧凑操作', (WidgetTester tester) async {
     final AssistantService service = _service();
     await service.saveMcpServers(<AssistantMcpServer>[

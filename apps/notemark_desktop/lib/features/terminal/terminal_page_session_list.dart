@@ -19,6 +19,7 @@ class TerminalSessionList extends StatelessWidget {
     required this.onNew,
     this.savedHosts = const <SshHost>[],
     this.onConnectHost,
+    this.onDeleteHost,
     this.activeId,
   });
 
@@ -32,6 +33,9 @@ class TerminalSessionList extends StatelessWidget {
   /// 已保存的 SSH 主机：点击直接用保存的连接新建会话。
   final List<SshHost> savedHosts;
   final ValueChanged<SshHost>? onConnectHost;
+
+  /// 删除一条已保存主机；为空时不显示删除入口。
+  final ValueChanged<SshHost>? onDeleteHost;
 
   @override
   Widget build(BuildContext context) {
@@ -105,7 +109,11 @@ class TerminalSessionList extends StatelessWidget {
         ),
         if (savedHosts.isNotEmpty) ...<Widget>[
           Divider(height: 1, color: context.surfaces.line),
-          _SavedHostSection(hosts: savedHosts, onConnect: onConnectHost),
+          _SavedHostSection(
+            hosts: savedHosts,
+            onConnect: onConnectHost,
+            onDelete: onDeleteHost,
+          ),
         ],
       ],
     );
@@ -157,10 +165,15 @@ class TerminalSessionList extends StatelessWidget {
 ///
 /// 主机配置与口令都已落盘，这里不占会话，因此重启应用后依然可见。
 class _SavedHostSection extends StatelessWidget {
-  const _SavedHostSection({required this.hosts, required this.onConnect});
+  const _SavedHostSection({
+    required this.hosts,
+    required this.onConnect,
+    required this.onDelete,
+  });
 
   final List<SshHost> hosts;
   final ValueChanged<SshHost>? onConnect;
+  final ValueChanged<SshHost>? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -205,6 +218,9 @@ class _SavedHostSection extends StatelessWidget {
                   onConnect: onConnect == null
                       ? null
                       : () => onConnect!.call(host),
+                  onDelete: onDelete == null
+                      ? null
+                      : () => onDelete!.call(host),
                 );
               },
             ),
@@ -216,10 +232,15 @@ class _SavedHostSection extends StatelessWidget {
 }
 
 class _SavedHostRow extends StatelessWidget {
-  const _SavedHostRow({required this.host, required this.onConnect});
+  const _SavedHostRow({
+    required this.host,
+    required this.onConnect,
+    required this.onDelete,
+  });
 
   final SshHost host;
   final VoidCallback? onConnect;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -290,25 +311,51 @@ class _SavedHostRow extends StatelessWidget {
                   ],
                 ),
               ),
-              // 右侧箭头占固定宽度：淡入与滑动都不改变行布局。
-              SizedBox(
-                width: 18,
-                child: AnimatedOpacity(
-                  opacity: hover,
-                  duration: AppMotion.of(context, AppDuration.fast),
-                  curve: AppDuration.easeStandard,
-                  child: Transform.translate(
-                    offset: Offset(3 * (1 - hover), 0),
-                    child: IconTheme(
-                      data: IconThemeData(
-                        size: 13,
-                        color: scheme.onSurfaceVariant,
+              // 右侧固定槽位：有删除入口时悬停淡入垃圾桶，否则显示连接箭头。
+              // 固定宽高让淡入淡出不改变行宽与行高。
+              if (onDelete != null)
+                SizedBox(
+                  width: 26,
+                  height: 26,
+                  child: AnimatedOpacity(
+                    opacity: hover > 0.35 ? 1 : 0,
+                    duration: AppMotion.of(context, AppDuration.fast),
+                    curve: AppDuration.easeStandard,
+                    child: IgnorePointer(
+                      ignoring: hover <= 0.35,
+                      child: IconButton(
+                        tooltip: '删除连接',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 26,
+                          height: 26,
+                        ),
+                        onPressed: onDelete,
+                        icon: const LucideIcon('trash-2', size: 14),
                       ),
-                      child: const LucideIcon('chevron-right'),
+                    ),
+                  ),
+                )
+              else
+                SizedBox(
+                  width: 18,
+                  child: AnimatedOpacity(
+                    opacity: hover,
+                    duration: AppMotion.of(context, AppDuration.fast),
+                    curve: AppDuration.easeStandard,
+                    child: Transform.translate(
+                      offset: Offset(3 * (1 - hover), 0),
+                      child: IconTheme(
+                        data: IconThemeData(
+                          size: 13,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        child: const LucideIcon('chevron-right'),
+                      ),
                     ),
                   ),
                 ),
-              ),
             ],
           ),
         );

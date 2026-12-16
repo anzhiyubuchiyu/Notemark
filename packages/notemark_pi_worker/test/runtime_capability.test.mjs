@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { SessionHost } from '../src/runtime.mjs';
 import { startFixtureProvider, makeWorkspace, createHostRecorder, usageFixture } from './fixtures/provider.mjs';
 
@@ -130,6 +131,53 @@ test('工具集合变化在下一次用户请求通知一次，并在首个模�
     assert.equal(thirdUsers.filter(text => text.includes('工具已更新')).length, 0);
     await host.dispose();
   } finally {
+    await provider.close();
+    await workspace.cleanup();
+  }
+});
+
+test('首轮等待超时后才就绪的 MCP 工具在续轮可用且不误报更新', async () => {
+  const workspace = await makeWorkspace();
+  const host = new SessionHost();
+  const recorder = createHostRecorder();
+  const provider = await startFixtureProvider(() => ({ text: '好。', usage: usageFixture }));
+  const server = {
+    name: 'slow',
+    config: {
+      command: process.execPath,
+      args: [fileURLToPath(new URL('./fixtures/mcp_server_resources.mjs', import.meta.url))],
+      exposure: 'direct',
+    },
+  };
+  const payload = {
+    conversationId: 'slow-mcp',
+    agentDir: workspace.dir,
+    config: configFor(provider.baseUrl),
+    request: requestFor([tool('lookup')]),
+    input: { text: '第一轮', images: [] },
+    mcp: { servers: [server], startupWaitMs: 0 },
+    maxTurns: 2,
+  };
+  try {
+    await runTurn(host, payload, recorder);
+    const names = index => provider.requests[index].body.tools.map(t => t.function.name);
+    assert.ok(!names(0).includes('mcp__slow__echo'));
+    const { session } = host.conversations.get(payload.conversationId);
+    const deadline = Date.now() + 10000;
+    while (!session.getActiveToolNames().includes('mcp__slow__echo')) {
+      assert.ok(Date.now() < deadline, '测试服务未就绪');
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    const next = await runTurn(host, {
+      ...payload, input: { text: '继续', images: [] },
+    }, recorder);
+    assert.ok(names(1).includes('mcp__slow__echo'));
+    assert.ok(names(1).includes('read_mcp_resource'));
+    assert.deepEqual(capabilityEvents(next), []);
+    const removed = await runTurn(host, { ...payload, mcp: { servers: [] } }, recorder);
+    assert.ok(capabilityEvents(removed)[0].value.capability.removed.includes('mcp__slow__echo'));
+  } finally {
+    await host.dispose();
     await provider.close();
     await workspace.cleanup();
   }

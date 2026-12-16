@@ -242,7 +242,7 @@ class WorkbenchColumnView extends ConsumerWidget {
       // 焦点指示：活动分栏四周描边高亮、非活动分栏降噪压暗；
       // 切换活动分栏时脉冲一次，提示“焦点落到这里”。
       child: _ColumnFocus(
-        active: active,
+        active: active && session.columns.length > 1,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
@@ -292,7 +292,7 @@ class _ColumnFocus extends StatelessWidget {
             decoration: BoxDecoration(
               border: Border.all(
                 color: active
-                    ? scheme.primary.withValues(alpha: 0.5)
+                    ? scheme.primary.withValues(alpha: 0.42)
                     : Colors.transparent,
                 width: 1.5,
               ),
@@ -345,7 +345,7 @@ class _TabPagesState extends ConsumerState<_TabPages>
   /// 新页的透明度：0 → 1。
   late final Animation<double> _incoming = _curve;
 
-  /// 旧页的透明度：1 → 0；与 [_incoming] 互补，合成是严格的交叉淡化。
+  /// 只对位于上层的页面做透明度插值，底层保持不透明，避免过渡中露出背景。
   late final Animation<double> _outgoing = ReverseAnimation(_curve);
 
   /// 正在淡出的标签 id；为空表示没有进行中的切换。
@@ -406,7 +406,9 @@ class _TabPagesState extends ConsumerState<_TabPages>
     final WorkbenchPageKeys keys = ref.watch(workbenchPageKeysProvider);
     // 活动标签下标失效（会话尚未规整）时改为显示第一个标签。
     final int visibleIndex = widget.activeIndex < 0 ? 0 : widget.activeIndex;
-    final bool animating = _outgoingTabId != null;
+    final int outgoingIndex = _outgoingTabId == null
+        ? -1
+        : widget.column.tabs.indexWhere((tab) => tab.id == _outgoingTabId);
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
@@ -417,7 +419,7 @@ class _TabPagesState extends ConsumerState<_TabPages>
               tab: widget.column.tabs[index],
               index: index,
               visibleIndex: visibleIndex,
-              animating: animating,
+              outgoingIndex: outgoingIndex,
             ),
           ),
       ],
@@ -428,15 +430,15 @@ class _TabPagesState extends ConsumerState<_TabPages>
     required WorkbenchTab tab,
     required int index,
     required int visibleIndex,
-    required bool animating,
+    required int outgoingIndex,
   }) {
     final bool active = index == visibleIndex;
-    final bool outgoing = animating && !active && tab.id == _outgoingTabId;
+    final bool outgoing = !active && index == outgoingIndex;
     // 透明度包装层常驻，过渡结束只换动画值：增删包装层会重建页面子树，
     // 输入焦点与滚动位置会跟着丢。
-    final Animation<double> opacity = active && animating
+    final Animation<double> opacity = active && outgoingIndex >= 0 && index > outgoingIndex
         ? _incoming
-        : outgoing
+        : outgoing && index > visibleIndex
         ? _outgoing
         : const AlwaysStoppedAnimation<double>(1);
     final Widget page = WorkbenchPageRegistry.build(
@@ -453,7 +455,13 @@ class _TabPagesState extends ConsumerState<_TabPages>
             excluding: !active,
             // 只有当前活动标签接收外部拖放：隐藏标签仍挂在树上，平台广播的
             // 拖入事件会照常命中它们，文件就会落进看不见的笔记页。
-            child: NotemarkDropAcceptance(accepted: active, child: page),
+            child: ExcludeFocus(
+              excluding: !active,
+              child: ColoredBox(
+                color: context.surfaces.canvas,
+                child: NotemarkDropAcceptance(accepted: active, child: page),
+              ),
+            ),
           ),
         ),
       ),

@@ -20,6 +20,7 @@ import { fromPi, toPi, textOf, thinkingOf, usageFields } from './messages.mjs';
 import { CommandTracker } from './commands.mjs';
 import { WorkspaceGuard, fileGuardEnabledOf } from './concurrency.mjs';
 import { extensionFactoriesOf, extensionToolNamesOf, mcpServersOf } from './extensions.mjs';
+import { sanitizeProviderPayload } from './provider_schema.mjs';
 import {
   applySkillPolicies, configureHostGroups, configureSkillCatalog, directMcpSection, skillPolicy, TurnSkillMentions,
 } from './capability_discovery.mjs';
@@ -129,7 +130,6 @@ export function capabilityNoticeText({ added = [], removed = [], skillsAdded = [
 }
 
 const TURN_LIMIT_ERROR = '达到运行轮次上限，已停止。';
-const REPEAT_LIMIT_REASON = '重复调用保护已阻止执行。';
 /**
  * 空回复失败码：模型以正常完成态收尾，却连一个内容块都没有。
  *
@@ -445,7 +445,7 @@ class ConversationRuntime {
     this.toolWireNames = new Map();
     this.toolOriginalNames = new Map();
     this.stopError = undefined;
-    // 本轮还没做能力比较：比较等到首个模型请求前（那时 MCP 扩展已连接完毕）。
+    // 每轮只在首个模型请求前比较，慢连接的 MCP 工具随后补入同一会话基线。
     this.capabilityChecked = false;
     // 提前收尾的原因（轮次上限、重复调用保护）：不是失败，本轮已产出的回答仍然有效。
     this.stopInfo = undefined;
@@ -608,8 +608,10 @@ export class SessionHost {
         runtime.requestStarted = true;
         runtime.requestReceived = false;
         runtime.run.emit('model_started', { conversationId: runtime.conversationId });
+        const payload = sanitizeProviderPayload(event.payload ?? {});
+        event.payload = payload;
         let body = '';
-        try { body = JSON.stringify(event.payload ?? {}); } catch (_) { body = ''; }
+        try { body = JSON.stringify(payload); } catch (_) { body = ''; }
         // 报文副本会落盘，先去掉本轮的来源标记，再做截断。
         if (runtime.run?.fileNotes?.size) {
           body = body.replace(/\[File(?:State: last_modified_by|Conflict: modified_by)=[^\]"\\]*\](?:\\n)?/g, '');
@@ -620,6 +622,7 @@ export class SessionHost {
           requestHeaders: {},
           requestBody: truncateWireBody(body),
         };
+        return payload;
       });
       pi.on('after_provider_response', async event => {
         const wire = runtime.pendingWire;
@@ -716,7 +719,10 @@ export class SessionHost {
     const hasArguments = args !== undefined && args !== null
       && (typeof args !== 'object' || Object.keys(args).length > 0);
     const action = args && typeof args === 'object' ? String(args.action ?? '') : '';
-    if (!hasArguments || REPEAT_EXEMPT_TOOLS.has(event.toolName)
+    // include_instructions 只控制返回的说明，不指定批次。带 batch_id 等参数仍按签名计数。
+    const claimNextBatch = event.toolName === 'aoci_maintain'
+      && typeof args?.include_instructions === 'boolean' && Object.keys(args).length === 1;
+    if (!hasArguments || claimNextBatch || REPEAT_EXEMPT_TOOLS.has(event.toolName)
       || REPEAT_EXEMPT_ACTIONS.has(action)) {
       return;
     }
@@ -727,15 +733,16 @@ export class SessionHost {
     const count = (runtime.toolCallCounts.get(signature) ?? 0) + 1;
     runtime.toolCallCounts.set(signature, count);
     if (count > runtime.maxRepeats) {
+      const reason = `重复调用保护已拦截 ${event.toolName} 本轮第 ${count} 次相同参数调用（上限 ${runtime.maxRepeats} 次）`;
       // 首次越界只拒绝这一次调用：把原因回给模型，让它把已有结论写完，
       // 而不是把整轮打断成运行错误。
       if (count <= runtime.maxRepeats + REPEAT_GUARD_GRACE) {
-        return { block: true, reason: REPEAT_LIMIT_REASON };
+        return { block: true, reason: `${reason}。等待不会重置计数，请使用已有结果，继续重复将提前结束本轮。` };
       }
       // 同一签名继续越界：整轮截断，但按「提前收尾」上报，不判失败。
-      runtime.stopError = REPEAT_LIMIT_REASON;
-      runtime.stopInfo = { kind: 'repeat-guard', reason: REPEAT_LIMIT_REASON };
-      return { block: true, reason: REPEAT_LIMIT_REASON, terminate: true };
+      runtime.stopError = reason;
+      runtime.stopInfo = { kind: 'repeat-guard', reason };
+      return { block: true, reason, terminate: true };
     }
   }
 
@@ -767,7 +774,10 @@ export class SessionHost {
           if (replyText) { runtime.committedText = (runtime.committedText || '') + replyText; }
           runtime.attemptText = '';
           const usage = usageFields(message.usage);
-          if (usage.totalTokens > 0 || usage.input > 0 || usage.output > 0) {
+          // 每次模型请求都上报用量，整段命中缓存时 input/output 可能为 0，
+          // 此时靠 cacheRead/cacheWrite 也要让侧栏得到这次请求的用量。
+          if (usage.totalTokens > 0 || usage.input > 0 || usage.output > 0 ||
+              usage.cacheRead > 0 || usage.cacheWrite > 0) {
             run.emit('event', {
               usage,
               promptTokens: usage.input,
@@ -963,16 +973,17 @@ export class SessionHost {
     }
     const items = Array.isArray(result?.inject) ? result.inject : [];
     const piOf = item => toPi(item, runtime.session.model);
+    // 一次性注入分两类：用户正文（如带图片的引导）保持 user 通道；
+    // 上下文读数（时间、代理通知等）以 system 注入，避免模型误认为是用户发出的。
     const injected = items
-      .filter(item => item && typeof item === 'object' && item.role === 'user')
+      .filter(item => item && typeof item === 'object' &&
+        (item.role === 'user' || item.role === 'system'))
       .map(piOf);
     if (run.mentions && !runtime.revokedTools.has('skill')) {
       const content = await run.mentions.context();
       if (content) injected.push(piOf({ role: 'user', content, createdMs: Date.now() }));
     }
-    // 能力变更说明只在本次用户请求的首个模型请求注入一次：
-    // 设置变更在保存时不下发，下一次用户请求重新装配后才在这里告知模型。
-    // 比较也放在这里：MCP 扩展在首个模型请求前已连接完毕，工具表是完整的。
+    // 每轮仅在第一次请求前比较，稍后就绪的 MCP 工具由当前会话补入基线。
     if (runtime.session) { this.notifyCapabilityChange(runtime, runtime.session, runtime.run.emit); }
     if (!runtime.capabilityNoticeInFlight && runtime.pendingCapabilityNotice) {
       runtime.capabilityNoticeInFlight = runtime.pendingCapabilityNotice;
@@ -991,9 +1002,7 @@ export class SessionHost {
    * 在首个模型请求前执行一次（每轮只一次）：设置改动不打断进行中的轮次；
    * 下一次用户请求重新装配后，差异随事件回给宿主落库，并在同一处注入给模型。
    *
-   * 不能在 start 帧同步比较：MCP 扩展在 session_start 之后异步连接服务器，
-   * 那一刻工具表里还没有 `mcp__*`。拿这样的空基线去比，下一次请求就会把
-   * 已经连上的 MCP 工具全部报成「新增」。
+   * MCP 连接等待有时限，超时后异步注册的工具仍属于本次装配。
    */
   notifyCapabilityChange(runtime, session, emit) {
     if (runtime.capabilityChecked) { return; }
@@ -1017,6 +1026,7 @@ export class SessionHost {
     const previousTools = runtime.lastToolNames;
     const previousSkills = runtime.lastSkillNames;
     runtime.lastToolNames = new Set(toolNames);
+    runtime.piTools.trackMcpTools(runtime.lastToolNames);
     runtime.lastSkillNames = new Set(skillNames);
     // 首次建立基线不通知：没有上一次用户请求可比较。
     if (!previousTools || !previousSkills) { return; }

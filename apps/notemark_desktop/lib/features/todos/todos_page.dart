@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import '../knowledge/knowledge_providers.dart';
+
 import 'package:notemark_application/notemark_application.dart';
 import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
@@ -154,6 +156,14 @@ class _TodosPageState extends ConsumerState<TodosPage> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
                     DropdownButton<String>(
+                      icon: const Padding(
+                        padding: EdgeInsets.only(left: AppSpacing.xs),
+                        child: LucideIcon('chevron-down', size: 14),
+                      ),
+                      isDense: true,
+                      underline: const SizedBox.shrink(),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      style: Theme.of(context).textTheme.bodySmall,
                       value: selectedProjectId ?? '',
                       hint: const Text('全部项目'),
                       items: <DropdownMenuItem<String>>[
@@ -196,6 +206,14 @@ class _TodosPageState extends ConsumerState<TodosPage> {
                       ),
                     if (knowledge != null)
                       DropdownButton<String>(
+                        icon: const Padding(
+                          padding: EdgeInsets.only(left: AppSpacing.xs),
+                          child: LucideIcon('chevron-down', size: 14),
+                        ),
+                        isDense: true,
+                        underline: const SizedBox.shrink(),
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        style: Theme.of(context).textTheme.bodySmall,
                         value: selectedTagId ?? '',
                         items: <DropdownMenuItem<String>>[
                           const DropdownMenuItem(
@@ -341,7 +359,7 @@ class _TodosPageState extends ConsumerState<TodosPage> {
     final ColorScheme scheme = theme.colorScheme;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: context.surfaces.raised,
+        color: context.surfaces.chrome,
         border: Border(right: BorderSide(color: context.surfaces.line)),
       ),
       child: Column(
@@ -1135,7 +1153,7 @@ class _CheckCircleState extends State<_CheckCircle> {
               ),
             ),
             child: widget.completed
-                ? const LucideIcon('check', size: 11, color: Colors.white)
+                ? LucideIcon('check', size: 11, color: scheme.onPrimary)
                 : null,
           ),
         ),

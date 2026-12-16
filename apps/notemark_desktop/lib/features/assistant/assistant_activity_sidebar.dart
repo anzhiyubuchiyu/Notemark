@@ -122,10 +122,16 @@ class _AssistantActivitySidebarState
     super.initState();
     _load();
     // 监听运行状态与团队变更。事件密集时去抖合并，不做逐事件重读与周期轮询。
-    _sub = widget.service.subAgentRegistry.changes.listen((_) {
+    _sub = widget.service.subAgentRegistry.summaryChanges.listen((id) {
+      final owner = widget.service.subAgentRegistry.conversationOf(id);
+      if (owner != null && owner != widget.conversationId) return;
       _scheduleReload();
     });
-    _teamSub = widget.service.teamChanges.listen((_) {
+    _teamSub = widget.service.teamChanges.listen((change) {
+      if (change.spaceId != widget.spaceId ||
+          change.conversationId != widget.conversationId) {
+        return;
+      }
       _scheduleReload();
     });
     // 后台命令单独成流：命令开始/结束/停止时只刷新命令区，不重读目标与团队。

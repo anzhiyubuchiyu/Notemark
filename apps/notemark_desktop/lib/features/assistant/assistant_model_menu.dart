@@ -10,39 +10,9 @@ String assistantReasoningLevelLabel(String level) => level.trim();
 /// 输入胶囊里模型入口的显示宽度上限：超出后先省略模型名。
 const double assistantModelPillMaxWidth = 200;
 
-/// 模型入口里与文字宽度无关的固定装饰宽度：左右内边距、文字与箭头的间距、
-/// 下拉箭头。
-const double assistantModelPillChrome = AppSpacing.xs * 2 + AppSpacing.xxs + 14;
-
 /// 模型入口的完整文案：模型名与档位用间隔号连成一条，档位为空时只留模型名。
 String assistantModelPillText(String modelLabel, String reasoningLabel) =>
     reasoningLabel.isEmpty ? modelLabel : '$modelLabel · $reasoningLabel';
-
-/// 模型入口的实际显示宽度：按文案量出文字宽度，再加上固定装饰宽度，
-/// 并以 [assistantModelPillMaxWidth] 封顶。
-///
-/// 输入胶囊用它算单行内联时被工具行占掉的宽度，两者必须用同一套算法，
-/// 否则正文会在还放得下的时候提前换行。
-double assistantModelPillWidth({
-  required String modelLabel,
-  required String reasoningLabel,
-  required TextStyle? style,
-  required TextScaler textScaler,
-}) {
-  final TextPainter painter = TextPainter(
-    text: TextSpan(
-      text: assistantModelPillText(modelLabel, reasoningLabel),
-      style: style,
-    ),
-    textDirection: TextDirection.ltr,
-    textScaler: textScaler,
-    maxLines: 1,
-  )..layout();
-  return math.min(
-    assistantModelPillMaxWidth,
-    painter.width + assistantModelPillChrome,
-  );
-}
 
 /// 输入区模型弹层的开关状态。
 ///
@@ -112,6 +82,11 @@ class _AssistantModelMenuAnchorState extends State<AssistantModelMenuAnchor>
     vsync: this,
     duration: AppDuration.normal,
   );
+  late final _curve = CurvedAnimation(
+    parent: _reveal,
+    curve: AppDuration.easeEnter,
+    reverseCurve: AppDuration.easeExit,
+  );
 
   @override
   void initState() {
@@ -146,6 +121,7 @@ class _AssistantModelMenuAnchorState extends State<AssistantModelMenuAnchor>
   void dispose() {
     widget.controller.removeListener(_sync);
     _reveal.removeStatusListener(_onRevealStatus);
+    _curve.dispose();
     _reveal.dispose();
     super.dispose();
   }
@@ -187,32 +163,15 @@ class _AssistantModelMenuAnchorState extends State<AssistantModelMenuAnchor>
               groupId: widget.controller.tapGroup,
               onTapOutside: (PointerDownEvent event) =>
                   widget.controller.close(),
-              child: AnimatedBuilder(
-                animation: _reveal,
-                builder: (BuildContext context, Widget? child) {
-                  final Animation<double> curved = CurvedAnimation(
-                    parent: _reveal,
-                    curve: AppDuration.easeEnter,
-                    reverseCurve: AppDuration.easeExit,
-                  );
-                  return FadeTransition(
-                    opacity: curved,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, 0.04),
-                        end: Offset.zero,
-                      ).animate(curved),
-                      child: ScaleTransition(
-                        scale: Tween<double>(
-                          begin: 0.98,
-                          end: 1,
-                        ).animate(curved),
-                        child: child,
-                      ),
-                    ),
-                  );
-                },
-                child: widget.menuBuilder(overlayContext),
+              child: FadeTransition(
+                opacity: _curve,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: const Offset(0, 0.025),
+                    end: Offset.zero,
+                  ).animate(_curve),
+                  child: widget.menuBuilder(overlayContext),
+                ),
               ),
             ),
           ),

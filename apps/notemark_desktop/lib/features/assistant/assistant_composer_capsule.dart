@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
 import 'assistant_composer_input.dart';
-import 'assistant_model_menu.dart';
 import 'assistant_slash_menu.dart';
 
 /// 输入胶囊里主操作按钮的边长。
@@ -10,35 +9,10 @@ const double _primaryButtonSize = 34;
 
 /// 图标在其方形热区里的水平留白：(热区 − 图标边长) / 2。
 ///
-/// 工具栏下沉时正文以它作为左内边距，首字正好落在「+」图标的左边线上，
-/// 而不是落在热区边缘（热区比图标宽，直接对齐会看起来偏左 6px）。
+/// 正文首字与工具栏「+」图标的左缘对齐。
 const double _iconGlyphInset = (AppControlHeight.iconButton - 18) / 2;
 
-/// 单行内联时正文右侧的滚动条余量：正文紧邻模型入口，文字不能压到控件上。
-const double _inlineTextRightGap = AppScrollbar.gap;
-
-/// 换行判定的安全余量：TextPainter 的断行预测与 TextField 的真实排版在临界宽度
-/// 上会有几像素偏差，多留一点余量让判定偏保守——宁可早一点切到工具栏下沉，
-/// 也不要停在「正文已折行、工具栏仍内联」的第三态。
-const double _wrapDecisionSafetyPx = 12;
-
-/// 排版状态的滞回带宽：下沉态退回内联需要额外富余这么多宽度才触发。
-/// 进入下沉与退回内联用不同阈值，拖动经过临界宽度时不会来回翻转。
-const double _stackExitHysteresisPx = 24;
-
-/// 正文的上下内边距：两种排版一致，切换时文字基线与卡片高度都不跳。
-const double _textVerticalPadding = 8;
-
-/// 对话输入胶囊：输入框与工具行的容器。
-///
-/// 一块实心填充色加大圆角构成输入区：不描边、不投影，靠底色与画布的明度差
-/// 把输入区从正文里分出来。悬停与聚焦两种状态都在同一层底色上过渡，聚焦时
-/// 另加一圈极淡的强调色内描边，让「正在输入」一眼可见；过渡不改变布局占位，
-/// 卡片不会在指针进出时跳动。
-///
-/// 只有两种排版：单行时「+」、输入、模型胶囊与发送同处一行，正文物理强制
-/// 单行；需要换行时正文占满整条卡片宽度，工具栏（「+」与模型、发送）下沉到
-/// 下一行。内联态不会折行，因此不会出现「正文折行但工具栏仍内联」的中间态。
+/// 正文、附件与工具栏使用同一个表面，输入换行时工具栏保持在底部。
 class AssistantComposerCapsule extends StatefulWidget {
   const AssistantComposerCapsule({
     super.key,
@@ -48,8 +22,9 @@ class AssistantComposerCapsule extends StatefulWidget {
     required this.onAlternateSubmit,
     required this.onPickAttachments,
     required this.model,
-    required this.modelLabel,
-    required this.reasoningLabel,
+    this.attachments,
+    this.controls,
+    this.dragging = false,
     required this.send,
     this.slashController,
     this.onSlashQuery,
@@ -68,11 +43,9 @@ class AssistantComposerCapsule extends StatefulWidget {
   /// 模型胶囊；由调用方组合展开态与点击行为。
   final Widget model;
 
-  /// 模型名，用于在换行判断里量出工具行的固定宽度。
-  final String modelLabel;
-
-  /// 当前思考档位标签；为空表示不显示档位。
-  final String reasoningLabel;
+  final Widget? attachments;
+  final Widget? controls;
+  final bool dragging;
 
   /// 主操作按钮（发送或停止），由调用方按运行态组合。
   final Widget send;
@@ -89,22 +62,6 @@ class AssistantComposerCapsule extends StatefulWidget {
 
 class _AssistantComposerCapsuleState extends State<AssistantComposerCapsule>
     with TickerProviderStateMixin {
-  /// 输入框子树的身份：单行内联与双行工具栏之间切换时保住同一个 State，
-  /// 否则重建会丢焦点与输入法组字状态，正在打字时一换行就再也打不进去。
-  final GlobalKey _inputKey = GlobalKey();
-
-  /// 当前排版状态：true 为工具栏下沉的多行态，false 为单行内联态。
-  ///
-  /// 不每次 build 从宽度重算：滞回判定只在阈值真正越过时才翻转，拖动窗口时再
-  /// 结合 [_freezeWhileDragging] 冻结，避免在临界宽度上反复横跳。
-  bool _stacked = false;
-
-  /// 拖动窗口期间保持上一次排版，松手后再按新宽度判定一次。
-  bool get _freezeWhileDragging => NotemarkDragSession.isDragging;
-
-  /// 监听拖拽会话：松手时刷新一次，让冻结期间的宽度变化得到判定。
-  late final VoidCallback _unsubscribeDrag;
-
   /// 输入框焦点：胶囊据此把「正在输入」反映到底色与内描边上。
   final FocusNode _focusNode = FocusNode(debugLabel: 'assistant-composer');
 
@@ -129,11 +86,6 @@ class _AssistantComposerCapsuleState extends State<AssistantComposerCapsule>
   void initState() {
     super.initState();
     _focusNode.addListener(_onFocusChanged);
-    _unsubscribeDrag = NotemarkDragSession.addListener(_onDragEnded);
-  }
-
-  void _onDragEnded() {
-    if (!NotemarkDragSession.isDragging && mounted) setState(() {});
   }
 
   @override
@@ -148,7 +100,6 @@ class _AssistantComposerCapsuleState extends State<AssistantComposerCapsule>
   @override
   void dispose() {
     _focusNode.removeListener(_onFocusChanged);
-    _unsubscribeDrag();
     _focusNode.dispose();
     _hover.dispose();
     _focus.dispose();
@@ -163,243 +114,187 @@ class _AssistantComposerCapsuleState extends State<AssistantComposerCapsule>
     }
   }
 
-  /// 单行内联布局里，正文之外被固定控件占掉的宽度。
+  /// 指针在胶囊任意位置按下：把焦点交给输入框。
   ///
-  /// 「+」、两处间距、模型胶囊与发送按钮；模型胶囊按与 [AssistantModelPill]
-  /// 相同的算法量出宽度，两者不会各自算一套。正文右侧还要留出
-  /// [_inlineTextRightGap]，否则判定「放得下」而真实渲染会多折一行。
-  double _inlineReservedWidth(ThemeData theme, TextScaler textScaler) {
-    return AppControlHeight.iconButton +
-        AppSpacing.sm +
-        AppSpacing.xs +
-        assistantModelPillWidth(
-          modelLabel: widget.modelLabel,
-          reasoningLabel: widget.reasoningLabel,
-          style: theme.textTheme.bodySmall,
-          textScaler: textScaler,
-        ) +
-        AppSpacing.xs +
-        _primaryButtonSize +
-        _inlineTextRightGap;
-  }
-
-  /// 正文在给定可用宽度下是否超过一行。
-  bool _textOverflows({
-    required String text,
-    required double available,
-    required ThemeData theme,
-    required TextScaler textScaler,
-  }) {
-    if (text.isEmpty || available <= 0) return available <= 0 && text.isNotEmpty;
-    if (text.contains('\n')) return true;
-    final TextPainter painter = TextPainter(
-      text: TextSpan(text: text, style: theme.textTheme.bodyMedium),
-      textDirection: TextDirection.ltr,
-      textScaler: textScaler,
-    )..layout(maxWidth: available);
-    return painter.computeLineMetrics().length > 1;
-  }
-
-  /// 按当前宽度与文本计算目标排版状态，带滞回：
-  ///
-  /// 内联态只有在「正文确实放不进内联宽度」时才切到下沉；下沉态只有在
-  /// 「正文放进内联宽度还富余 [_stackExitHysteresisPx]」时才退回内联。两个方向
-  /// 用不同阈值，形成缓冲带，拖动窗口经过临界宽度时不会来回翻转。
-  bool _targetStacked({
-    required String text,
-    required double contentWidth,
-    required ThemeData theme,
-    required TextScaler textScaler,
-  }) {
-    final double reserved = _inlineReservedWidth(theme, textScaler);
-    final double inlineAvailable = contentWidth - reserved - _wrapDecisionSafetyPx;
-    if (_stacked) {
-      // 下沉态退回内联：内联宽度要能富余放下才算真的够宽。
-      final double exitAvailable = inlineAvailable - _stackExitHysteresisPx;
-      return _textOverflows(
-        text: text,
-        available: exitAvailable,
-        theme: theme,
-        textScaler: textScaler,
-      );
-    }
-    return _textOverflows(
-      text: text,
-      available: inlineAvailable,
-      theme: theme,
-      textScaler: textScaler,
-    );
-  }
-
-  /// 在帧回调里提交排版状态，避免 build 期间 setState。
-  /// 拖动期间冻结：保持当前状态，松手后由下一帧重新判定。
-  void _commitStacked(bool target) {
-    if (_freezeWhileDragging) return;
-    if (target == _stacked) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_freezeWhileDragging && target != _stacked) {
-        setState(() => _stacked = target);
-      }
-    });
+  /// 落在正文里时文本框自己的手势会把光标放到落点，这里只在尚未聚焦时补一次
+  /// 请求，不抢定位权；落在工具栏留白或附件条上时，这一次按下就能直接开始输入。
+  void _focusAt() {
+    if (_focusNode.hasFocus) return;
+    _focusNode.requestFocus();
   }
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final bool dark = theme.brightness == Brightness.dark;
-    // 卡片底色：画布取 surfaceContainerLowest，浅色往下压一档、深色往上提
-    // 一档，两边都用同一层极淡前景叠层，深浅主题的层次方向一致。
-    final Color base = Color.alphaBlend(
-      scheme.onSurface.withValues(alpha: dark ? 0.07 : 0.05),
-      scheme.surfaceContainerLowest,
+    final scheme = Theme.of(context).colorScheme;
+    final base = Theme.of(context).brightness == Brightness.dark
+        ? Color.alphaBlend(
+            scheme.onSurface.withValues(alpha: 0.055),
+            context.surfaces.raised,
+          )
+        : context.surfaces.raised;
+    final radius = BorderRadius.circular(AppRadius.xl);
+    final input = AssistantComposerInput(
+      // 稳定身份：附件条件插入/移除或加载期密集 setState 时，避免输入框
+      // 被同位置的其他子树替换而 dispose，保住焦点与输入法组字状态。
+      key: const ValueKey<String>('assistant-composer-input-field'),
+      controller: widget.controller,
+      focusNode: _focusNode,
+      enabled: widget.enabled,
+      hintText: widget.hintText,
+      onSubmit: widget.onSubmit,
+      onAlternateSubmit: widget.onAlternateSubmit,
+      slashController: widget.slashController,
+      onSlashQuery: widget.onSlashQuery,
+      onPasteClipboard: widget.onPasteClipboard,
+      contentPadding: const EdgeInsets.fromLTRB(_iconGlyphInset, 5, 0, 7),
+      rightGap: 0,
+      maxLines: 6,
     );
-    final Color hovered = Color.alphaBlend(
-      scheme.onSurface.withValues(alpha: dark ? 0.035 : 0.025),
-      base,
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 三块区域各自带稳定 Key：附件是条件插入的头部节点，若三者都无 Key，
+        // 插入/移除附件会让同类型的 TextFieldTapRegion 按位置错位复用，
+        // 承载输入框的 Element 被 dispose 重建，正在输入的焦点与输入法组字状态随
+        // 之丢失（表现为粘贴附件后必须再点一次才能继续输入）。
+        if (widget.attachments != null) ...[
+          TextFieldTapRegion(
+            key: const ValueKey<String>('assistant-composer-attachments'),
+            child: widget.attachments!,
+          ),
+        ],
+        TextFieldTapRegion(
+          key: const ValueKey<String>('assistant-composer-input'),
+          child: input,
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        TextFieldTapRegion(
+          key: const ValueKey<String>('assistant-composer-toolbar'),
+          child: SizedBox(
+            height: _primaryButtonSize,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return Row(
+                  children: [
+                    AssistantComposerIconAction(
+                      tooltip: '添加附件',
+                      icon: 'plus',
+                      onPressed: widget.onPickAttachments,
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    Expanded(child: widget.controls ?? const SizedBox.shrink()),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: (constraints.maxWidth - 126).clamp(
+                          0.0,
+                          constraints.maxWidth * 0.48,
+                        ),
+                      ),
+                      child: widget.model,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    widget.send,
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ],
     );
-    final Color focused = Color.alphaBlend(
-      scheme.primary.withValues(alpha: dark ? 0.07 : 0.05),
-      base,
-    );
-    final Widget inner = ValueListenableBuilder<TextEditingValue>(
-      valueListenable: widget.controller,
-      builder: (BuildContext context, TextEditingValue textValue, Widget? _) {
-        return LayoutBuilder(
-          builder: (BuildContext context, BoxConstraints constraints) {
-            final TextScaler textScaler = MediaQuery.textScalerOf(context);
-            // 计算目标状态并在帧回调提交；当前帧仍用已提交状态，拖动期间冻结。
-            final bool target = _targetStacked(
-              text: textValue.text,
-              contentWidth: constraints.maxWidth,
-              theme: theme,
-              textScaler: textScaler,
-            );
-            _commitStacked(target);
-            final bool stacked = _stacked;
-            final Widget input = AssistantComposerInput(
-              key: _inputKey,
-              controller: widget.controller,
-              focusNode: _focusNode,
-              enabled: widget.enabled,
-              hintText: widget.hintText,
-              onSubmit: widget.onSubmit,
-              onAlternateSubmit: widget.onAlternateSubmit,
-              slashController: widget.slashController,
-              onSlashQuery: widget.onSlashQuery,
-              onPasteClipboard: widget.onPasteClipboard,
-              // 两种排版共用同一套上下内边距，切换时文字基线不跳。
-              // 下沉后左内边距取图标在热区里的留白，首字落在「+」的左边线上。
-              contentPadding: EdgeInsets.fromLTRB(
-                stacked ? _iconGlyphInset : 0,
-                _textVerticalPadding,
-                0,
-                _textVerticalPadding,
-              ),
-              // 下沉后正文占满卡片宽度且允许多行；内联时物理强制单行，
-              // 即便宽度判定有临界偏差也不会出现「正文折行+工具栏内联」。
-              rightGap: stacked ? 0 : _inlineTextRightGap,
-              maxLines: stacked ? 6 : 1,
-            );
-            final Widget leading = AssistantComposerIconAction(
-              tooltip: '添加附件',
-              icon: 'plus',
-              onPressed: widget.onPickAttachments,
-            );
-            if (!stacked) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: <Widget>[
-                  leading,
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(child: input),
-                  const SizedBox(width: AppSpacing.xs),
-                  widget.model,
-                  const SizedBox(width: AppSpacing.xs),
-                  widget.send,
-                ],
-              );
-            }
-            // 工具栏下沉：「+」贴左内缘、模型与发送贴右内缘，与上一行正文
-            // 的首尾对齐；行高取图标热区，与单行时的一致。
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                input,
-                const SizedBox(height: AppSpacing.sm),
-                SizedBox(
-                  height: _primaryButtonSize,
-                  child: Row(
-                    children: <Widget>[
-                      leading,
-                      const Spacer(),
-                      widget.model,
-                      const SizedBox(width: AppSpacing.xs),
-                      widget.send,
-                    ],
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-    // 减少动态效果时不用 AnimatedSize：零时长会在自身 performLayout 里反复标脏。
-    final Widget content = AppMotion.reduced(context)
-        ? inner
-        : AnimatedSize(
-            duration: AppDuration.normal,
-            curve: AppDuration.easeStandard,
-            alignment: Alignment.topCenter,
-            child: inner,
-          );
     return NotemarkHoverRegion(
       onEnter: (_) => _hover.forward(),
       onExit: (_) => _hover.reverse(),
-      child: GestureDetector(
+      // 按下的瞬间就接管焦点：胶囊整个表面都是输入区，包括工具栏之间的留白
+      // 与内边距。用 [Listener] 而不是 [GestureDetector.onTap]——点击要等抬手
+      // 并在手势竞技场里胜出，内层文本框的点击识别器会把第一次按下吃掉，
+      // 于是要先点一次拿到焦点、再点一次才落光标。
+      child: Listener(
         behavior: HitTestBehavior.opaque,
-        onTap: widget.enabled ? () => _focusNode.requestFocus() : null,
+        onPointerDown: widget.enabled
+            ? (PointerDownEvent _) => _focusAt()
+            : null,
         child: AnimatedBuilder(
           animation: _surface,
           builder: (BuildContext context, Widget? child) {
-            Color color = base;
-            if (_hover.value > 0) {
-              color = Color.lerp(color, hovered, _hover.value)!;
-            }
-            if (_focus.value > 0) {
-              color = Color.lerp(color, focused, _focus.value)!;
-            }
+            final highlight = widget.dragging ? 1.0 : _focus.value;
+            final color = Color.alphaBlend(
+              scheme.primary.withValues(alpha: highlight * 0.016),
+              base,
+            );
             return Container(
               key: const ValueKey<String>('assistant-composer-capsule'),
               clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
                 color: color,
-                borderRadius: BorderRadius.circular(AppRadius.capsule),
+                borderRadius: radius,
+                border: Border.all(
+                  color: Color.lerp(
+                    scheme.outlineVariant,
+                    scheme.outline,
+                    _hover.value * 0.32,
+                  )!,
+                ),
               ),
-              // 聚焦的内描边走前景层：不改变卡片的填充与描边令牌，
-              // 也不会因为多一圈边框把内容挤出原有内边距。
-              foregroundDecoration: _focus.value <= 0
-                  ? null
-                  : BoxDecoration(
-                      borderRadius: BorderRadius.circular(AppRadius.capsule),
-                      border: Border.all(
+              // 固定前景层，避免聚焦动画在按下和松开之间重建编辑器、断开输入法。
+              foregroundDecoration: BoxDecoration(
+                borderRadius: radius,
+                border: highlight == 0
+                    ? null
+                    : Border.all(
                         color: scheme.primary.withValues(
-                          alpha: 0.32 * _focus.value,
+                          alpha: highlight * 0.68,
+                        ),
+                      ),
+              ),
+              child: Stack(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+                    child: child,
+                  ),
+                  if (widget.dragging)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: ColoredBox(
+                          color: Color.alphaBlend(
+                            scheme.primary.withValues(alpha: 0.07),
+                            base,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              LucideIcon(
+                                'upload',
+                                size: 18,
+                                color: scheme.primary,
+                              ),
+                              const SizedBox(width: AppSpacing.sm),
+                              Flexible(
+                                child: Text(
+                                  '松开以添加附件',
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(color: scheme.primary),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.sm + 2,
-                AppSpacing.sm + 2,
-                AppSpacing.sm,
-                AppSpacing.sm + 2,
+                ],
               ),
-              child: child,
             );
           },
-          child: content,
+          child: AppMotion.reduced(context)
+              ? content
+              : AnimatedSize(
+                  duration: AppDuration.fast,
+                  alignment: Alignment.bottomCenter,
+                  curve: AppDuration.easeStandard,
+                  child: content,
+                ),
         ),
       ),
     );
@@ -486,7 +381,7 @@ class AssistantComposerPrimaryButton extends StatelessWidget {
 
   final String tooltip;
   final String icon;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   /// 是否填充底色；空输入时为 false，只留图标。
   final bool filled;
@@ -507,7 +402,7 @@ class AssistantComposerPrimaryButton extends StatelessWidget {
               ? scheme.onPrimary
               : scheme.onSurfaceVariant.withValues(alpha: 0.55));
     final Color hover = danger || filled
-        ? Colors.white.withValues(alpha: 0.12)
+        ? foreground.withValues(alpha: 0.12)
         : scheme.onSurface.withValues(alpha: 0.06);
     return Tooltip(
       message: tooltip,

@@ -6,9 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:notemark_desktop/features/assistant/assistant_composer_capsule.dart';
+import 'package:notemark_desktop/features/assistant/assistant_composer_input.dart';
 import 'package:notemark_desktop/features/assistant/assistant_model_menu.dart';
 
-/// 可运行时改宽度的输入胶囊夹具：用于验证拖动窗口时排版状态的滞回与冻结。
+/// 可运行时改宽度的输入区夹具。
 class _ResizableComposer extends StatefulWidget {
   const _ResizableComposer({
     required this.controller,
@@ -78,8 +79,6 @@ class _ResizableComposerState extends State<_ResizableComposer> {
                 modelLabel: 'deepseek-v4.1-flash',
                 reasoningLabel: assistantReasoningLevelLabel('high'),
               ),
-              modelLabel: 'deepseek-v4.1-flash',
-              reasoningLabel: assistantReasoningLevelLabel('high'),
               send: AssistantComposerPrimaryButton(
                 tooltip: '发送',
                 icon: 'arrow-up',
@@ -142,8 +141,6 @@ Widget _composerHarness({
                 modelLabel: model,
                 reasoningLabel: assistantReasoningLevelLabel(effort),
               ),
-              modelLabel: model,
-              reasoningLabel: assistantReasoningLevelLabel(effort),
               send: AssistantComposerPrimaryButton(
                 tooltip: sending ? '停止生成' : '发送',
                 icon: sending ? 'square' : 'arrow-up',
@@ -159,13 +156,265 @@ Widget _composerHarness({
   );
   if (textScale == 1) return app;
   return MediaQuery(
-    data: MediaQueryData.fromView(WidgetsBinding.instance.platformDispatcher.views.first)
-        .copyWith(textScaler: TextScaler.linear(textScale)),
+    data: MediaQueryData.fromView(
+      WidgetsBinding.instance.platformDispatcher.views.first,
+    ).copyWith(textScaler: TextScaler.linear(textScale)),
     child: app,
   );
 }
 
 void main() {
+  testWidgets('粘贴附件后输入框不被重建，保持焦点可直接继续输入', (WidgetTester tester) async {
+    tester.view.physicalSize = const ui.Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final TextEditingController controller = TextEditingController();
+    final AssistantModelMenuController menu = AssistantModelMenuController();
+    addTearDown(controller.dispose);
+    addTearDown(menu.dispose);
+
+    bool showAttachment = false;
+    StateSetter? setter;
+    Widget capsule(Widget? attachment) => AssistantComposerCapsule(
+          controller: controller,
+          hintText: '输入消息…',
+          onSubmit: () {},
+          onAlternateSubmit: () {},
+          onPickAttachments: () {},
+          onPasteClipboard: () async => setter!(() => showAttachment = true),
+          model: AssistantModelPill(
+            controller: menu,
+            modelLabel: 'hy4flash-free',
+            reasoningLabel: 'max',
+          ),
+          send: AssistantComposerPrimaryButton(
+            tooltip: '发送',
+            icon: 'arrow-up',
+            onPressed: () {},
+          ),
+          attachments: attachment,
+        );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotemarkTheme.dark(),
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: SizedBox(
+              width: 640,
+              child: StatefulBuilder(
+                builder: (BuildContext context, StateSetter setS) {
+                  setter = setS;
+                  return capsule(
+                    showAttachment
+                        ? const SizedBox(key: ValueKey<String>('att'), height: 50)
+                        : null,
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final Finder field = find.byType(TextField);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    final Element before = tester.element(find.byType(AssistantComposerInput));
+    final FocusNode node = tester.widget<EditableText>(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    ).focusNode;
+    expect(node.hasFocus, isTrue);
+
+    // Ctrl+V 走真实 setState 路径插入附件：输入框 Element 必须保持稳定。
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(
+      identical(before, tester.element(find.byType(AssistantComposerInput))),
+      isTrue,
+      reason: '粘贴附件后输入框 Element 不被重建，保住焦点与输入法组字状态',
+    );
+    expect(node.hasFocus, isTrue, reason: '粘贴附件后仍保持聚焦');
+    await tester.enterText(field, '继续输入');
+    await tester.pumpAndSettle();
+    expect(controller.text, '继续输入', reason: '粘贴附件后无需再点一次即可继续输入');
+  });
+
+  testWidgets('点击输入框后可立即键入，加载外层不抢焦点', (WidgetTester tester) async {
+    final TextEditingController controller = TextEditingController();
+    final AssistantModelMenuController menu = AssistantModelMenuController();
+    addTearDown(controller.dispose);
+    addTearDown(menu.dispose);
+    await tester.pumpWidget(
+      _composerHarness(controller: controller, menu: menu),
+    );
+
+    final Finder field = find.byType(TextField);
+    await tester.tap(field);
+    await tester.pump();
+    final EditableText editable = tester.widget<EditableText>(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    );
+    expect(editable.focusNode.hasFocus, isTrue);
+
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '可输入',
+        selection: TextSelection.collapsed(offset: 3),
+      ),
+    );
+    await tester.pump();
+    expect(controller.text, '可输入');
+  });
+
+  testWidgets('已有会话加载完成后点击输入框可立即键入', (WidgetTester tester) async {
+    tester.view.physicalSize = const ui.Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final TextEditingController controller = TextEditingController();
+    final AssistantModelMenuController menu = AssistantModelMenuController();
+    addTearDown(controller.dispose);
+    addTearDown(menu.dispose);
+    await tester.pumpWidget(
+      _composerHarness(controller: controller, menu: menu),
+    );
+    await tester.pumpAndSettle();
+
+    final Finder field = find.byType(TextField);
+    await tester.tap(field);
+    await tester.pump();
+    final EditableText editable = tester.widget<EditableText>(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    );
+    expect(editable.focusNode.hasFocus, isTrue);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '已有会话输入',
+        selection: TextSelection.collapsed(offset: 6),
+      ),
+    );
+    await tester.pump();
+    expect(controller.text, '已有会话输入');
+  });
+
+  testWidgets('焦点在别处时单击一次正文即聚焦并把光标放到落点', (
+    WidgetTester tester,
+  ) async {
+    final TextEditingController controller = TextEditingController(
+      text: 'abcdefghijklmnopqrstuvwxyz',
+    )..selection = const TextSelection.collapsed(offset: 26);
+    final AssistantModelMenuController menu = AssistantModelMenuController();
+    final TextEditingController other = TextEditingController();
+    addTearDown(controller.dispose);
+    addTearDown(other.dispose);
+    addTearDown(menu.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotemarkTheme.dark(),
+        home: Scaffold(
+          body: Column(
+            children: <Widget>[
+              TextField(controller: other),
+              const Spacer(),
+              SizedBox(
+                width: 640,
+                child: AssistantModelMenuAnchor(
+                  controller: menu,
+                  menuBuilder: (BuildContext context) =>
+                      const SizedBox.shrink(),
+                  child: AssistantComposerCapsule(
+                    controller: controller,
+                    hintText: '输入消息…',
+                    onSubmit: () {},
+                    onAlternateSubmit: () {},
+                    onPickAttachments: () {},
+                    model: const SizedBox(width: 80, height: 30),
+                    send: AssistantComposerPrimaryButton(
+                      tooltip: '发送',
+                      icon: 'arrow-up',
+                      onPressed: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 先把焦点放到胶囊之外的输入框：真实的「光标不在对话输入框」状态。
+    await tester.tap(find.byType(TextField).first);
+    await tester.pumpAndSettle();
+
+    final Finder field = find.byType(TextField).last;
+    final Rect rect = tester.getRect(field);
+    await tester.tapAt(Offset(rect.left + 22, rect.center.dy));
+    await tester.pumpAndSettle();
+    final EditableText editable = tester.widget<EditableText>(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    );
+    expect(editable.focusNode.hasFocus, isTrue, reason: '一次点击即拿到焦点');
+    expect(
+      controller.selection.baseOffset,
+      lessThan(10),
+      reason: '焦点与光标位置在同一次点击里落地，不需要再点一次',
+    );
+  });
+
+  testWidgets('鼠标单击跨过聚焦动画帧后仍能直接输入，失焦再点也生效', (tester) async {
+    final controller = TextEditingController();
+    final menu = AssistantModelMenuController();
+    addTearDown(controller.dispose);
+    addTearDown(menu.dispose);
+    await tester.pumpWidget(
+      _composerHarness(controller: controller, menu: menu),
+    );
+    await tester.pumpAndSettle();
+    final field = find.byType(EditableText);
+    final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    final point = tester.getCenter(field);
+    await mouse.addPointer(location: point);
+    await tester.pumpAndSettle();
+    for (final draft in ['一', '一次']) {
+      final before = tester.state<EditableTextState>(field);
+      await mouse.down(point);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 64));
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<EditableText>(field).focusNode.hasPrimaryFocus,
+        isTrue,
+      );
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      expect(tester.state<EditableTextState>(field), same(before));
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: draft,
+          selection: TextSelection.collapsed(offset: draft.length),
+        ),
+      );
+      await tester.pump();
+      expect(controller.text, draft);
+      await mouse.down(const Offset(10, 10));
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isFalse);
+    }
+  });
+
   testWidgets('点击输入胶囊留白后 Ctrl+V 交给附件粘贴，单行和多行均生效', (WidgetTester tester) async {
     final controller = TextEditingController();
     final menu = AssistantModelMenuController();
@@ -408,7 +657,7 @@ void main() {
     );
   });
 
-  testWidgets('临界宽度不会停在「正文已折行、工具栏仍内联」的错误排版', (WidgetTester tester) async {
+  testWidgets('正文折行时工具栏始终保持在输入框下方', (WidgetTester tester) async {
     tester.view.physicalSize = const ui.Size(1000, 700);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -436,7 +685,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 40));
     final double singleLineHeight = tester.getRect(field).height;
 
-    // 逐字加长：正文折行后工具栏必须整行下沉。
+    // 逐字加长：正文折行后工具栏必须仍位于输入框下方。
     for (int length = 1; length <= 120; length++) {
       await tester.enterText(field, 'a' * length);
       await tester.pump(const Duration(milliseconds: 40));
@@ -454,15 +703,12 @@ void main() {
       expect(
         !textWrapped || toolBelow,
         isTrue,
-        reason:
-            '长度 $length：正文已折行但工具栏未整行下沉，说明换行判定与真实排版不一致',
+        reason: '长度 $length：正文已折行但工具栏未整行下沉，说明换行判定与真实排版不一致',
       );
     }
   });
 
-  testWidgets('放大字号后正文折行时工具栏仍整行下沉，不出现内联中间态', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('放大字号后正文折行时工具栏仍在输入框下方', (WidgetTester tester) async {
     tester.view.physicalSize = const ui.Size(1400, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -498,7 +744,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 40));
     final double singleLineHeight = tester.getRect(field).height;
 
-    // 逐字符加长：正文折行后工具栏必须整行下沉，不能出现「正文两行 + 工具栏内联」。
+    // 逐字符加长：正文折行后工具栏必须仍位于输入框下方。
     for (int length = 1; length <= 140; length++) {
       await tester.enterText(field, 'a' * length);
       await tester.pump(const Duration(milliseconds: 30));
@@ -523,7 +769,7 @@ void main() {
     }
   });
 
-  testWidgets('工具栏下沉时正文首字对齐「+」图标左缘、末字对齐右内缘', (WidgetTester tester) async {
+  testWidgets('正文首字对齐「+」图标左缘、末字对齐右内缘', (WidgetTester tester) async {
     tester.view.physicalSize = const ui.Size(1000, 700);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -539,7 +785,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 足够长：确定进入工具栏下沉排版。
+    // 足够长：确定正文已经折行。
     await tester.enterText(find.byType(TextField), 'a' * 110);
     await tester.pumpAndSettle();
 
@@ -559,9 +805,7 @@ void main() {
     expect(text.right, closeTo(send.right, 0.5), reason: '末字与工具行右缘对齐');
   });
 
-  testWidgets('拖动窗口期间冻结排版状态，松手后再按新宽度判定', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('拖动窗口改变正文宽度时工具栏锚定底部，输入焦点保持不变', (WidgetTester tester) async {
     tester.view.physicalSize = const ui.Size(1400, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -575,29 +819,30 @@ void main() {
     addTearDown(width.dispose);
 
     await tester.pumpWidget(
-      _ResizableComposer(
-        controller: controller,
-        menu: menu,
-        width: width,
-      ),
+      _ResizableComposer(controller: controller, menu: menu, width: width),
     );
-    // 长文本 + 宽窗口：先稳定在单行内联态。
     await tester.enterText(find.byType(TextField), 'a' * 30);
     await tester.pumpAndSettle();
     final Finder plus = find.byTooltip('添加附件');
     final Finder field = find.byType(TextField);
-    bool stacked() => tester.getRect(plus).top >= tester.getRect(field).bottom - 0.5;
-    expect(stacked(), isFalse, reason: '宽窗口下应为单行内联');
+    bool stacked() =>
+        tester.getRect(plus).top >= tester.getRect(field).bottom - 0.5;
+    expect(stacked(), isTrue);
+    final y = tester.getCenter(plus).dy;
+    final focus = tester
+        .widget<EditableText>(find.byType(EditableText))
+        .focusNode;
 
-    // 拖动中把窗口收窄到足以折行：状态被冻结，仍保持内联。
     NotemarkDragSession.beginDrag();
     width.value = 420;
     await tester.pumpAndSettle();
-    expect(stacked(), isFalse, reason: '拖动期间排版状态必须冻结，不随宽度变化');
+    expect(stacked(), isTrue);
+    expect(tester.getCenter(plus).dy, y);
 
-    // 松手后重新判定：窄窗口下切到下沉态。
     NotemarkDragSession.endDrag();
     await tester.pumpAndSettle();
-    expect(stacked(), isTrue, reason: '松手后按新宽度判定，应切到下沉态');
+    expect(stacked(), isTrue);
+    expect(focus.hasFocus, isTrue);
+    expect(tester.getCenter(plus).dy, y);
   });
 }

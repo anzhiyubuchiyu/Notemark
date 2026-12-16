@@ -50,8 +50,8 @@ class TerminalPalette {
     final ThemeData theme = Theme.of(context);
     final bool dark = theme.brightness == Brightness.dark;
     final Color fallbackBackground = dark
-        ? const Color(0xFF0B0D0E)
-        : const Color(0xFFFCFCFD);
+        ? AppPalette.darkSunken
+        : AppPalette.lightCanvas;
     final Color background =
         context.themeProfile?.color(
           theme.brightness,

@@ -21,12 +21,12 @@ import '../shell/desktop_navigation_controller.dart';
 /// 版面自上而下收敛：居中的问候语建立方向，
 /// 一条搜索框承接「我要找什么」，六格快捷开始承接「我要做什么」，
 /// 最近打开与待办速览承接「我刚才在做什么」，
-/// 末尾是概况数字与运行环境，便于一屏掌握当前空间。
+/// 末尾展示空间概况，运行环境按需展开。
 class DashboardPage extends ConsumerStatefulWidget {
   const DashboardPage({super.key});
 
   /// 首页内容宽度：宽屏居中，不随窗口无限拉宽。
-  static const double contentMaxWidth = 960;
+  static const double contentMaxWidth = 880;
 
   @override
   ConsumerState<DashboardPage> createState() => _DashboardPageState();
@@ -66,16 +66,27 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final List<ContentEntity> documentsValue =
         documents.value ?? const <ContentEntity>[];
     final SpaceDescriptor? activeSpace = spaces.value?.active;
-    final bool loading = documents.isLoading || spaces.isLoading;
-    final List<TodoItem> pendingTodos = <TodoItem>[
-      for (final TodoItem item in todos.value ?? const <TodoItem>[])
-        if (!item.completed) item,
-    ].take(4).toList();
-    final List<ContentEntity> opened = _recentlyOpened(
-      knowledge.value,
-      documentsValue,
+    final bool loading =
+        (documents.isLoading && !documents.hasValue) ||
+        (spaces.isLoading && !spaces.hasValue);
+    final List<TodoItem> pendingTodos = (todos.value ?? const <TodoItem>[])
+        .where((item) => !item.completed)
+        .take(4)
+        .toList();
+    final List<ContentEntity> opened = ref.watch(_recentItems);
+    final Widget recent = _RecentOpenedCard(
+      key: _recentCardKey,
+      items: opened,
+      loading: opened.isEmpty && knowledge.isLoading && !knowledge.hasValue,
+      onOpen: (item) => _openOpened(context, ref, item),
     );
-
+    final Widget pending = _PendingTodosCard(
+      items: pendingTodos,
+      loading: todos.isLoading && !todos.hasValue,
+      total: activeTodos.value ?? pendingTodos.length,
+      onToggle: (id) => ref.read(todosProvider.notifier).toggle(id),
+      onOpenAll: () => _selectOnly(ref, AppRoutes.todos),
+    );
     return NotemarkPage(
       scrollable: true,
       maxWidth: _contentMaxWidth,
@@ -90,7 +101,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
         children: <Widget>[
           _WelcomeHeader(spaceName: activeSpace?.name),
           const SizedBox(height: AppSpacing.xl),
-          _SearchEntry(),
+          const _SearchEntry(),
           const SizedBox(height: AppSpacing.xxl),
           Text(
             '快捷开始',
@@ -104,23 +115,29 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
           // 「最近打开」tile 滚动到本页卡片，不切换导航域、不打开整页列表。
           _QuickStartGrid(onScrollToRecent: () => _scrollToRecent(context)),
           const SizedBox(height: AppSpacing.xxl),
-          KeyedSubtree(
-            key: _recentCardKey,
-            child: _RecentOpenedCard(
-              items: opened,
-              loading: knowledge.isLoading,
-              onOpen: (ContentEntity item) => _openOpened(context, ref, item),
-            ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 720) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    recent,
+                    const SizedBox(height: AppSpacing.lg),
+                    pending,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: recent),
+                  const SizedBox(width: AppSpacing.lg),
+                  Expanded(child: pending),
+                ],
+              );
+            },
           ),
-          const SizedBox(height: AppSpacing.lg),
-          _PendingTodosCard(
-            items: pendingTodos,
-            total: activeTodos.value ?? 0,
-            onToggle: (String id) =>
-                ref.read(todosProvider.notifier).toggle(id),
-            onOpenAll: () => _selectOnly(ref, AppRoutes.todos),
-          ),
-          const SizedBox(height: AppSpacing.xxl),
+          const SizedBox(height: AppSpacing.xl),
           _SummaryStrip(
             loading: loading,
             documentCount: documentsValue.length,
@@ -161,6 +178,14 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     context.go(AppRoutes.document(item.id));
   }
 
+  static final _recentItems = Provider.autoDispose<List<ContentEntity>>((ref) {
+    final snapshot = ref.watch(
+      knowledgeSnapshotProvider.select((v) => v.value),
+    );
+    final documents = ref.watch(documentsProvider.select((v) => v.value));
+    return _recentlyOpened(snapshot, documents ?? const <ContentEntity>[]);
+  });
+
   /// 最近打开优先取「最近打开」记录，未记录过的按修改时间补齐。
   ///
   /// `documentsProvider` 只包含文档，笔记不在其中；因此把知识快照里的
@@ -179,18 +204,13 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
       if (!_isOpenableKind(item.kind) || item.isDeleted) continue;
       merged[item.id] = item;
     }
-    final List<ContentEntity> candidates = merged.values.toList();
-    candidates.sort((ContentEntity a, ContentEntity b) {
-      final int ai = recentIds.indexOf(a.id);
-      final int bi = recentIds.indexOf(b.id);
-      if (ai >= 0 || bi >= 0) {
-        return (ai < 0 ? recentIds.length : ai).compareTo(
-          bi < 0 ? recentIds.length : bi,
-        );
-      }
-      return b.updatedMs.compareTo(a.updatedMs);
-    });
-    return candidates;
+    // 按访问顺序取出已打开的条目，只有余下部分需要按修改时间排序。
+    final List<ContentEntity> recent = [
+      for (final String id in recentIds) ?merged.remove(id),
+    ];
+    final remaining = merged.values.toList()
+      ..sort((a, b) => b.updatedMs.compareTo(a.updatedMs));
+    return recent..addAll(remaining);
   }
 
   /// 可在编辑器里打开的内容类型：知识库与笔记。
@@ -212,17 +232,8 @@ class _WelcomeHeader extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: <Widget>[
-        Text(
-          greetingFor(now.hour),
-          textAlign: TextAlign.center,
-          style: theme.textTheme.displayLarge?.copyWith(
-            fontSize: 26,
-            fontWeight: FontWeight.w600,
-            height: 1.3,
-            color: scheme.onSurface,
-          ),
-        ),
-        const SizedBox(height: AppSpacing.sm + 2),
+        NotemarkGreeting(greetingFor(now.hour)),
+        const SizedBox(height: AppSpacing.md),
         Wrap(
           alignment: WrapAlignment.center,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -242,7 +253,7 @@ class _WelcomeHeader extends StatelessWidget {
               ),
             ),
             Text(
-              spaceName == null ? '工作台已就绪，所有内容保存在本地' : '$spaceName · 所有内容保存在本地',
+              spaceName ?? '本地工作台',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
@@ -280,73 +291,85 @@ String dateLine(DateTime now) {
 }
 
 /// 统一搜索入口：可聚焦、回车或空格激活，打开全局检索浮层。
-class _SearchEntry extends StatefulWidget {
+class _SearchEntry extends StatelessWidget {
   const _SearchEntry();
-
-  @override
-  State<_SearchEntry> createState() => _SearchEntryState();
-}
-
-class _SearchEntryState extends State<_SearchEntry> {
-  bool _hovering = false;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final NotemarkSurfaces surfaces = context.surfaces;
-    return Material(
-      color: surfaces.raised,
-      borderRadius: BorderRadius.circular(AppRadius.lg),
-      child: InkWell(
-        onTap: () => unawaited(showNotemarkSearchDialog(context)),
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        hoverColor: Colors.transparent,
-        focusColor: scheme.primary.withValues(alpha: 0.06),
-        splashColor: Colors.transparent,
-        highlightColor: Colors.transparent,
-        onHover: (bool value) => setState(() => _hovering = value),
-        child: AnimatedContainer(
-          duration: AppMotion.of(context, AppDuration.fast),
-          curve: AppDuration.easeStandard,
-          height: 52,
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+    final surfaces = context.surfaces;
+    return NotemarkInteractive(
+      onTap: () => unawaited(showNotemarkSearchDialog(context)),
+      builder: (context, state) {
+        final double t = state.focused ? 1 : state.hover;
+        return Container(
+          constraints: const BoxConstraints(minHeight: 58),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.lg,
+            vertical: AppSpacing.sm,
+          ),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppRadius.lg),
+            color: Color.lerp(surfaces.raised, surfaces.subtle, state.press),
+            borderRadius: BorderRadius.circular(AppRadius.xl),
             border: Border.all(
-              color: _hovering
-                  ? scheme.primary.withValues(alpha: 0.55)
-                  : surfaces.line,
+              color: Color.lerp(
+                scheme.outline,
+                state.focused
+                    ? scheme.primary
+                    : scheme.primary.withValues(alpha: 0.58),
+                t,
+              )!,
+            ),
+            boxShadow: BoxShadow.lerpList(
+              surfaces.cardShadow,
+              surfaces.cardHoverShadow,
+              t,
             ),
           ),
-          child: Row(
-            children: <Widget>[
-              // 悬停时放大镜颜色插值，不瞬切。
-              TweenAnimationBuilder<Color?>(
-                tween: ColorTween(
-                  end: _hovering ? scheme.primary : scheme.onSurfaceVariant,
+          child: LayoutBuilder(
+            builder: (context, constraints) => Row(
+              children: [
+                LucideIcon(
+                  'search',
+                  size: 20,
+                  color: Color.lerp(scheme.onSurfaceVariant, scheme.primary, t),
                 ),
-                duration: AppMotion.of(context, AppDuration.fast),
-                curve: AppDuration.easeStandard,
-                builder: (BuildContext context, Color? color, Widget? _) =>
-                    LucideIcon('search', size: 19, color: color),
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Text(
-                  '搜索笔记、文档…',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontSize: AppTextSize.cardTitle,
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.85),
+                const SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: Text(
+                    '搜索笔记、文档…',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontSize: AppTextSize.cardTitle,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
-              ),
-            ],
+                if (constraints.maxWidth >= 360)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: surfaces.subtle,
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      border: Border.all(color: surfaces.line),
+                    ),
+                    child: Text(
+                      'Ctrl + Shift + F',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -359,14 +382,12 @@ class _QuickAction {
     required this.label,
     required this.hint,
     required this.icon,
-    required this.tone,
     required this.kind,
   });
 
   final String label;
   final String hint;
   final String icon;
-  final AppTone tone;
   final QuickStartKind kind;
 }
 
@@ -382,42 +403,36 @@ class _QuickStartGrid extends ConsumerWidget {
       label: '新建笔记',
       hint: '随手记录想法',
       icon: 'square-pen',
-      tone: AppTone.blue,
       kind: QuickStartKind.newNote,
     ),
     _QuickAction(
       label: '最近打开',
       hint: '继续上次的内容',
       icon: 'history',
-      tone: AppTone.purple,
       kind: QuickStartKind.recent,
     ),
     _QuickAction(
       label: '新建待办',
       hint: '记下要做的事情',
       icon: 'list-checks',
-      tone: AppTone.green,
       kind: QuickStartKind.newTodo,
     ),
     _QuickAction(
       label: 'AI 对话',
       hint: '提问、总结、生成说明',
       icon: 'message-circle',
-      tone: AppTone.blue,
       kind: QuickStartKind.assistant,
     ),
     _QuickAction(
       label: '知识库',
       hint: '全部文档与文件夹',
       icon: 'library',
-      tone: AppTone.orange,
       kind: QuickStartKind.knowledge,
     ),
     _QuickAction(
       label: '本地文件',
       hint: '浏览与编辑磁盘文件',
       icon: 'folder-open',
-      tone: AppTone.gray,
       kind: QuickStartKind.files,
     ),
   ];
@@ -522,85 +537,124 @@ class _QuickActionTile extends StatefulWidget {
 
   final _QuickAction action;
   final int order;
-  final VoidCallback onTap;
+  final Future<void> Function() onTap;
 
   @override
   State<_QuickActionTile> createState() => _QuickActionTileState();
 }
 
 class _QuickActionTileState extends State<_QuickActionTile> {
-  bool _hovering = false;
+  bool _busy = false;
+  bool _showProgress = false;
+
+  Future<void> _activate() async {
+    if (_busy) return;
+    _busy = true;
+    final timer = Timer(AppDuration.normal, () {
+      if (mounted) setState(() => _showProgress = true);
+    });
+    try {
+      await widget.onTap();
+    } finally {
+      timer.cancel();
+      _busy = false;
+      if (mounted && _showProgress) setState(() => _showProgress = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final NotemarkSurfaces surfaces = context.surfaces;
-    return NotemarkReveal(
-      order: widget.order,
-      child: Material(
-        color: surfaces.raised,
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        child: InkWell(
-          onTap: widget.onTap,
-          borderRadius: BorderRadius.circular(AppRadius.lg),
-          hoverColor: Colors.transparent,
-          focusColor: scheme.primary.withValues(alpha: 0.06),
-          splashColor: Colors.transparent,
-          highlightColor: Colors.transparent,
-          onHover: (bool value) => setState(() => _hovering = value),
-          child: AnimatedContainer(
-            duration: AppMotion.of(context, AppDuration.fast),
-            curve: AppDuration.easeStandard,
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md + 2,
-              vertical: AppSpacing.md + 2,
-            ),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppRadius.lg),
-              border: Border.all(
-                color: _hovering ? scheme.outline : surfaces.line,
-              ),
-            ),
-            child: Row(
-              children: <Widget>[
-                NotemarkIconTile(
-                  icon: LucideIcon(widget.action.icon),
-                  tone: widget.action.tone,
-                  size: 36,
-                ),
-                const SizedBox(width: AppSpacing.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        widget.action.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontSize: AppTextSize.cardTitle,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.onSurface,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        widget.action.hint,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final surfaces = context.surfaces;
+    final labels = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          widget.action.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w600,
           ),
         ),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          widget.action.hint,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+    return NotemarkReveal(
+      order: widget.order,
+      child: NotemarkInteractive(
+        enabled: !_showProgress,
+        onTap: _activate,
+        builder: (context, state) {
+          final double t = state.focused ? 1 : state.hover;
+          return Transform.scale(
+            scale: AppMotion.reduced(context) ? 1 : 1 - 0.012 * state.press,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.lg,
+                vertical: AppSpacing.lg,
+              ),
+              decoration: BoxDecoration(
+                color: Color.lerp(
+                  surfaces.raised,
+                  surfaces.subtle,
+                  state.press,
+                ),
+                border: Border.all(
+                  color: state.focused
+                      ? scheme.primary
+                      : Color.lerp(surfaces.line, scheme.outline, t)!,
+                ),
+                borderRadius: BorderRadius.circular(AppRadius.lg),
+                boxShadow: BoxShadow.lerpList(null, surfaces.cardShadow, t),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: Color.lerp(
+                        surfaces.subtle,
+                        scheme.primaryContainer,
+                        t,
+                      ),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                    ),
+                    child: _showProgress
+                        ? const Center(
+                            child: SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          )
+                        : LucideIcon(
+                            widget.action.icon,
+                            size: 19,
+                            color: Color.lerp(
+                              scheme.onSurface,
+                              scheme.primary,
+                              t,
+                            ),
+                          ),
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(child: labels),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -612,6 +666,7 @@ class _QuickActionTileState extends State<_QuickActionTile> {
 /// 不跳转整页列表、不新增侧栏形态。
 class _RecentOpenedCard extends StatefulWidget {
   const _RecentOpenedCard({
+    super.key,
     required this.items,
     required this.loading,
     required this.onOpen,
@@ -685,7 +740,7 @@ class _RecentOpenedCardState extends State<_RecentOpenedCard> {
                     child: NotemarkEmptyState(
                       icon: const LucideIcon('history'),
                       title: '还没有打开过内容',
-                      message: '打开任何笔记或文档后，会按时间出现在这里。',
+                      message: '打开笔记或文档后，会按时间显示在这里。',
                       compact: true,
                     ),
                   )
@@ -739,12 +794,14 @@ class _PendingTodosCard extends StatelessWidget {
   const _PendingTodosCard({
     required this.items,
     required this.total,
+    required this.loading,
     required this.onToggle,
     required this.onOpenAll,
   });
 
   final List<TodoItem> items;
   final int total;
+  final bool loading;
   final ValueChanged<String> onToggle;
   final VoidCallback onOpenAll;
 
@@ -752,17 +809,30 @@ class _PendingTodosCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return _HomeCard(
       title: '待办',
-      subtitle: total == 0 ? '全部完成' : '$total 项未完成',
+      subtitle: loading
+          ? null
+          : total == 0
+          ? '全部完成'
+          : '$total 项未完成',
       trailing: TextButton(onPressed: onOpenAll, child: const Text('全部')),
-      child: items.isEmpty
-          ? NotemarkListRow(
-              icon: const LucideIcon('list-checks'),
-              tone: AppTone.green,
-              title: '没有未完成的待办',
-              subtitle: '添加一件事，从今天开始',
-              dense: true,
-              showChevron: true,
-              onTap: onOpenAll,
+      child: loading
+          ? const NotemarkSkeletonList(rows: 3)
+          : items.isEmpty
+          ? Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: onOpenAll,
+                child: const Padding(
+                  padding: EdgeInsets.only(bottom: AppSpacing.sm),
+                  child: NotemarkEmptyState(
+                    icon: LucideIcon('list-checks'),
+                    tone: AppTone.green,
+                    title: '没有未完成的待办',
+                    message: '添加一件事，从今天开始',
+                    compact: true,
+                  ),
+                ),
+              ),
             )
           : Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -960,32 +1030,37 @@ class _HomeCard extends StatelessWidget {
               AppSpacing.sm,
               0,
             ),
-            child: Row(
-              children: <Widget>[
-                Text(
-                  title,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontSize: AppTextSize.cardTitle,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurface,
-                  ),
-                ),
-                if (subtitle != null) ...<Widget>[
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: AppControlHeight.listRow,
+              ),
+              child: Row(
+                children: <Widget>[
+                  Text(
+                    title,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontSize: AppTextSize.cardTitle,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface,
                     ),
                   ),
-                ] else
-                  const Spacer(),
-                ?trailing,
-              ],
+                  if (subtitle != null) ...<Widget>[
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ] else
+                    const Spacer(),
+                  ?trailing,
+                ],
+              ),
             ),
           ),
           child,
@@ -1020,122 +1095,61 @@ class _SummaryStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (loading) {
-      return const NotemarkSkeleton(height: 56, radius: AppRadius.md);
+      return const NotemarkSkeleton(height: 32, radius: AppRadius.md);
     }
-    return Row(
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: AppSpacing.md,
+      runSpacing: AppSpacing.xs,
       children: <Widget>[
-        Expanded(
-          child: _SummaryChip(
-            icon: const LucideIcon('file-text'),
-            tone: AppTone.blue,
-            value: '$documentCount',
-            label: '篇内容',
-            onTap: onOpenDocuments,
-          ),
+        _SummaryChip(
+          icon: const LucideIcon('file-text', size: 15),
+          value: '$documentCount',
+          label: '篇内容',
+          onTap: onOpenDocuments,
         ),
-        const SizedBox(width: AppSpacing.md),
-        Expanded(
-          child: _SummaryChip(
-            icon: const LucideIcon('circle-check'),
-            tone: AppTone.green,
-            value: '$todoCount',
-            label: '项待办',
-            onTap: onOpenTodos,
-          ),
+        _SummaryChip(
+          icon: const LucideIcon('circle-check', size: 15),
+          value: '$todoCount',
+          label: '项待办',
+          onTap: onOpenTodos,
         ),
-        const SizedBox(width: AppSpacing.md),
-        Expanded(
-          child: _SummaryChip(
-            icon: const LucideIcon('layout-grid'),
-            tone: AppTone.indigo,
-            value: '$spaceCount',
-            label: spaceName ?? '个空间',
-            onTap: onOpenSpaces,
-          ),
+        _SummaryChip(
+          icon: const LucideIcon('layout-grid', size: 15),
+          value: '$spaceCount',
+          label: spaceName ?? '个空间',
+          onTap: onOpenSpaces,
         ),
       ],
     );
   }
 }
 
-class _SummaryChip extends StatefulWidget {
+class _SummaryChip extends StatelessWidget {
   const _SummaryChip({
     required this.icon,
-    required this.tone,
     required this.value,
     required this.label,
     required this.onTap,
   });
 
   final Widget icon;
-  final AppTone tone;
   final String value;
   final String label;
   final VoidCallback onTap;
 
   @override
-  State<_SummaryChip> createState() => _SummaryChipState();
-}
-
-class _SummaryChipState extends State<_SummaryChip> {
-  bool _hovering = false;
-
-  @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final NotemarkSurfaces surfaces = context.surfaces;
-    return Material(
-      color: surfaces.raised,
-      borderRadius: BorderRadius.circular(AppRadius.md),
-      child: InkWell(
-        onTap: widget.onTap,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-        hoverColor: Colors.transparent,
-        focusColor: scheme.primary.withValues(alpha: 0.06),
-        splashColor: Colors.transparent,
-        highlightColor: Colors.transparent,
-        onHover: (bool value) => setState(() => _hovering = value),
-        child: AnimatedContainer(
-          duration: AppMotion.of(context, AppDuration.fast),
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm + 2,
-          ),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppRadius.md),
-            border: Border.all(
-              color: _hovering ? scheme.outline : surfaces.line,
-            ),
-          ),
-          child: Row(
-            children: <Widget>[
-              NotemarkIconTile(icon: widget.icon, tone: widget.tone, size: 24),
-              const SizedBox(width: AppSpacing.sm + 2),
-              Text(
-                widget.value,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontSize: AppTextSize.cardTitle,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.onSurface,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
-                  ],
-                ),
-              ),
-              const SizedBox(width: AppSpacing.xs + 2),
-              Expanded(
-                child: Text(
-                  widget.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-          ),
+    final theme = Theme.of(context);
+    return TextButton.icon(
+      onPressed: onTap,
+      icon: icon,
+      label: Text(
+        '$value $label',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
         ),
       ),
     );
@@ -1151,9 +1165,11 @@ class _EnvironmentCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return NotemarkPanel(
-      divider: false,
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+    return ExpansionTile(
+      title: Text('运行环境', style: Theme.of(context).textTheme.bodySmall),
+      leading: const LucideIcon('monitor', size: 16),
+      shape: const Border(),
+      dense: true,
       children: <Widget>[
         NotemarkKeyValueRow(
           label: '版本',

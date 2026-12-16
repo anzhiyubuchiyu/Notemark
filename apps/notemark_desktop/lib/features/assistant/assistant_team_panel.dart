@@ -328,7 +328,7 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
             ),
             Expanded(
               child: _loading
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const Center(child: NotemarkLoading())
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
@@ -795,7 +795,7 @@ class _MemberRowState extends State<_MemberRow>
     final Color statusColor = failed
         ? scheme.error
         : busy
-        ? AppToneColor.of(AppTone.blue, theme.brightness)
+        ? theme.colorScheme.primary
         : Colors.green.shade600;
     final bool tappable = widget.detailAvailable && !widget.current;
     final Widget content = Padding(

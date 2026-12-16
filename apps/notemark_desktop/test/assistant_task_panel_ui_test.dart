@@ -816,6 +816,178 @@ void main() {
     expect(find.byTooltip('发送'), findsNothing);
   });
 
+  testWidgets('子代理增量超过事件窗口，丢帧和重新打开都能还原分析块且不重复', (tester) async {
+    final service = _service();
+    final registry = service.subAgentRegistry;
+    const id = 'live-overflow';
+    registry.registerStart(id, conversationId: 'conv-1');
+    Widget page() => MaterialApp(
+      home: Scaffold(
+        body: AssistantAgentDetailView(
+          service: service,
+          conversationId: 'conv-1',
+          runId: id,
+        ),
+      ),
+    );
+    await tester.pumpWidget(page());
+    registry.recordEvent(id, const AssistantRunEvent(reasoning: '开头'));
+    await tester.pump();
+    await tester.pump();
+    registry.recordEvent(id, const AssistantRunEvent(reasoning: '续段'));
+    registry.recordEvent(id, const AssistantRunEvent(text: '正文'));
+    registry.recordEvent(id, const AssistantRunEvent(reasoning: '第二步'));
+    const count = AssistantSubAgentRegistry.eventHistoryLimit + 5;
+    for (int i = 0; i < count; i++) {
+      registry.recordEvent(id, const AssistantRunEvent(text: '字'));
+    }
+    await tester.pump();
+    await tester.pump();
+    expect(
+      registry.events(id),
+      hasLength(AssistantSubAgentRegistry.eventHistoryLimit),
+    );
+    void checkLive() {
+      final blocks = tester.widgetList<AssistantAnalysisBlock>(
+        find.byType(AssistantAnalysisBlock),
+      );
+      expect(blocks.map((block) => block.steps.single.reasoning), [
+        '开头续段',
+        '第二步',
+      ]);
+      expect(find.text('正文'), findsOneWidget);
+      expect(find.text('字' * count), findsOneWidget);
+    }
+
+    checkLive();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(page());
+    await tester.pump();
+    checkLive();
+
+    registry.recordMessage(
+      id,
+      const AssistantMessage(
+        role: AssistantRole.assistant,
+        content: '最终结果',
+        reasoning: '完整分析',
+      ),
+    );
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(page());
+    await tester.pump();
+    expect(
+      tester
+          .widget<AssistantAnalysisBlock>(find.byType(AssistantAnalysisBlock))
+          .steps
+          .single
+          .reasoning,
+      '完整分析',
+    );
+    expect(find.text('最终结果'), findsOneWidget);
+    expect(find.text('正文'), findsNothing);
+  });
+
+  testWidgets('子代理重试不重放已提交正文，工具与新分析仍在原位', (tester) async {
+    final service = _service();
+    const id = 'live-retry';
+    service.subAgentRegistry
+      ..registerStart(id, conversationId: 'conv-1')
+      ..recordMessage(
+        id,
+        const AssistantMessage(
+          role: AssistantRole.assistant,
+          content: '说明',
+          toolCalls: [
+            AssistantToolCall(id: 'read-1', name: 'read', argumentsJson: '{}'),
+          ],
+        ),
+      )
+      ..recordEvent(
+        id,
+        const AssistantRunEvent(
+          toolName: 'read',
+          toolCallId: 'read-1',
+          toolStatus: '工具完成：read',
+        ),
+      )
+      ..recordEvent(id, const AssistantRunEvent(reasoning: '继续分析'))
+      ..recordEvent(id, const AssistantRunEvent(text: '草稿'))
+      ..recordEvent(id, const AssistantRunEvent(textReplacement: '说明'))
+      ..recordEvent(id, const AssistantRunEvent(text: '结论'));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AssistantAgentDetailView(
+            service: service,
+            conversationId: 'conv-1',
+            runId: id,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final block = tester.widget<AssistantAnalysisBlock>(
+      find.byType(AssistantAnalysisBlock),
+    );
+    expect(block.steps, hasLength(2));
+    expect(block.steps.first.activity?.toolCallId, 'read-1');
+    expect(block.steps.last.reasoning, '继续分析');
+    expect(find.text('说明'), findsOneWidget);
+    expect(find.text('草稿'), findsNothing);
+    expect(find.text('结论'), findsOneWidget);
+  });
+
+  testWidgets('重新唤醒子代理时旧轮工具标识不能吞掉本轮分析块', (tester) async {
+    final service = _service();
+    const id = 'reused-tool';
+    service.subAgentRegistry
+      ..registerStart(id, conversationId: 'conv-1')
+      ..recordMessage(
+        id,
+        const AssistantMessage(
+          role: AssistantRole.assistant,
+          content: '',
+          toolCalls: [
+            AssistantToolCall(id: 'call', name: 'read', argumentsJson: '{}'),
+          ],
+        ),
+      )
+      ..registerStart(id, conversationId: 'conv-1')
+      ..recordMessage(
+        id,
+        const AssistantMessage(role: AssistantRole.user, content: '新任务'),
+      )
+      ..recordEvent(
+        id,
+        const AssistantRunEvent(
+          toolName: 'read',
+          toolCallId: 'call',
+          toolStatus: '正在调用工具：read',
+        ),
+      );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AssistantAgentDetailView(
+            service: service,
+            conversationId: 'conv-1',
+            runId: id,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(AssistantAnalysisBlock), findsNWidgets(2));
+    expect(
+      find.descendant(
+        of: find.byType(AssistantStreamingBubble),
+        matching: find.text('已搜索代码并读取文件'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('子代理连续追加正文和思考只更新气泡，历史提交时刷新列表', (WidgetTester tester) async {
     final AssistantService service = _service();
     final AssistantSubAgentRegistry registry = service.subAgentRegistry;

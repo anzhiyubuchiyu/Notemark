@@ -111,6 +111,7 @@ class AssistantRunEvent {
     this.usage,
     this.conversationId = '',
     this.compacted = false,
+    this.autoCompacted = false,
     this.compactionReason,
     this.tokensBefore = 0,
     this.tokensAfter = 0,
@@ -153,11 +154,28 @@ class AssistantRunEvent {
   /// 事件所属 Pi 会话标识。
   final String conversationId;
 
-  /// 是否完成了一次压缩。
+  /// 是否完成了一次压缩（手动 compact 命令返回）。
   final bool compacted;
+
+  /// 是否由 Pi 在运行中自动完成了一次压缩（compaction_end 事件）。
+  ///
+  /// 与 [compacted] 分开：手动压缩走 compact 命令回执，自动压缩由会话事件
+  /// 上报，两者都要在界面留下可见回执，但来源与处理路径不同。
+  final bool autoCompacted;
   final String? compactionReason;
   final int tokensBefore;
   final int tokensAfter;
+
+  /// 判断 worker 的 compaction 子对象是否表示一次完成的自动压缩。
+  ///
+  /// 与手动 compact 回执分开：自动压缩由 compaction_end 事件上报，未中止且
+  /// 给出了压缩后占用才算完成。集中在此便于解析与测试口径一致。
+  static bool isAutoCompactionEnd(Map<String, dynamic>? compaction) {
+    if (compaction == null || compaction['type'] != 'end') return false;
+    if (compaction['aborted'] == true) return false;
+    final Object? after = compaction['tokensAfter'];
+    return after is num && after > 0;
+  }
 
   /// Pi 的自动重试进度；0 表示本次事件不带重试信息。
   final int retryAttempt;

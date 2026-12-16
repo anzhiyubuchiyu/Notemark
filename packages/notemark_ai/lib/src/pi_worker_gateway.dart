@@ -647,6 +647,8 @@ class PiWorkerGateway
       usage: usage,
       conversationId: (event['conversationId'] as String?) ?? conversationId,
       compacted: event['compacted'] == true,
+      // Pi 运行中自动压缩：compaction_end 且未中止；手动压缩走上面的 compacted。
+      autoCompacted: AssistantRunEvent.isAutoCompactionEnd(compaction),
       compactionReason: compaction?['reason'] as String?,
       // 顶层 tokensBefore/tokensAfter 是 compact 事件的直接字段，compaction 子对象为补充说明。
       tokensBefore: whole(event['tokensBefore']) != 0
@@ -1148,6 +1150,7 @@ class PiWorkerGateway
           promptTokens: event.promptTokens,
           completionTokens: event.completionTokens,
           cachedTokens: event.cachedTokens,
+          cacheWriteTokens: event.usage?.cacheWrite ?? 0,
           retryAttempt: event.retryAttempt,
           retryMaxAttempts: event.retryMaxAttempts,
           retryDelayMs: event.retryDelayMs,

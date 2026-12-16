@@ -55,6 +55,13 @@ void main() {
           ),
         ))
         .load();
+    final File headings = File('C:/Windows/Fonts/simsun.ttc');
+    if (headings.existsSync()) {
+      await (FontLoader(NotemarkTheme.editorialFont)..addFont(
+            headings.readAsBytes().then((bytes) => ByteData.sublistView(bytes)),
+          ))
+          .load();
+    }
     final FontLoader body = FontLoader(NotemarkTheme.bodyFont)
       ..addFont(
         rootBundle.load(
@@ -70,9 +77,9 @@ void main() {
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     final FontLoader mono = FontLoader(NotemarkTheme.monoFont)
       ..addFont(
-        File(
-          'C:/Windows/Fonts/CascadiaMono.ttf',
-        ).readAsBytes().then((bytes) => ByteData.sublistView(bytes)),
+        File('C:/Windows/Fonts/CascadiaMono.ttf')
+            .readAsBytes()
+            .then((bytes) => ByteData.sublistView(bytes)),
       );
     await Future.wait<void>(<Future<void>>[
       _withRealTimeout('加载 NotoSansSC Regular/Bold', body.load),
@@ -128,9 +135,8 @@ void main() {
         reason: '二级导航面板的展开状态独立于一级图标条',
       );
       expect(
-        Theme.of(
-          tester.element(find.byType(DocumentEditorPage).first),
-        ).brightness,
+        Theme.of(tester.element(find.byType(DocumentEditorPage).first))
+            .brightness,
         scene.brightness,
       );
       expect(
@@ -1053,9 +1059,8 @@ Future<void> _capture(
 Directory _findWorkspace() {
   Directory directory = Directory.current;
   for (int index = 0; index < 7; index++) {
-    if (File(
-      p.join(directory.path, 'apps', 'notemark_desktop', 'pubspec.yaml'),
-    ).existsSync()) {
+    if (File(p.join(directory.path, 'apps', 'notemark_desktop', 'pubspec.yaml'))
+        .existsSync()) {
       return directory;
     }
     directory = directory.parent;

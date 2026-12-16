@@ -116,12 +116,12 @@ class _AssistantWorklistCardState extends State<AssistantWorklistCard> {
             button: true,
             expanded: _expanded,
             child: InkWell(
-              borderRadius: BorderRadius.circular(AppRadius.lg),
+              borderRadius: BorderRadius.circular(AppRadius.sm),
               onTap: () => setState(() => _expanded = !_expanded),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.md,
-                  vertical: AppSpacing.sm,
+                  vertical: 5,
                 ),
                 child: Row(
                   children: [
@@ -219,12 +219,12 @@ class _AssistantWorklistCardState extends State<AssistantWorklistCard> {
 
     return SelectionContainer.disabled(
       child: Padding(
-        padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+        padding: const EdgeInsets.fromLTRB(3, 0, 3, 4),
         child: Material(
-          color: scheme.onSurface.withValues(alpha: 0.032),
-          borderRadius: BorderRadius.circular(AppRadius.xl),
+          color: _expanded ? context.surfaces.subtle : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadius.md),
           child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.xs),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -286,12 +286,12 @@ class _ProgressRing extends StatelessWidget {
           curve: AppDuration.easeStandard,
           tween: Tween<double>(end: done / total),
           builder: (context, value, child) => value == 1
-              ? LucideIcon('circle-check', size: 16, color: scheme.onSurface)
+              ? LucideIcon('circle-check', size: 16, color: scheme.tertiary)
               : CircularProgressIndicator(
                   value: value,
                   strokeWidth: 2,
                   strokeCap: StrokeCap.round,
-                  color: scheme.onSurface,
+                  color: scheme.primary,
                   backgroundColor: scheme.onSurface.withValues(alpha: 0.16),
                   padding: const EdgeInsets.all(1.5),
                 ),

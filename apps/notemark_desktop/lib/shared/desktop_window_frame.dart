@@ -392,6 +392,7 @@ class _DesktopWindowFrameState extends ConsumerState<DesktopWindowFrame> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
+                _ShortcutRow('全局搜索', 'Ctrl+Shift+F'),
                 _ShortcutRow('新建文档', 'Ctrl+N'),
                 _ShortcutRow('保存', 'Ctrl+S'),
 
@@ -649,10 +650,10 @@ class _DesktopWindowFrameState extends ConsumerState<DesktopWindowFrame> {
                 final ThemeData theme = Theme.of(context);
                 final bool dark = theme.brightness == Brightness.dark;
                 final Color fallbackBackground = window.focused
-                    ? (dark ? const Color(0xFF141617) : const Color(0xFFE8F0FE))
+                    ? (dark ? AppPalette.darkTitleBar : AppPalette.lightTitleBar)
                     : (dark
-                          ? const Color(0xFF292A2D)
-                          : const Color(0xFFDDE3E9));
+                          ? AppPalette.darkTitleBarInactive
+                          : AppPalette.lightTitleBarInactive);
                 final Color background =
                     context.themeProfile?.color(
                       theme.brightness,

@@ -12,6 +12,14 @@ abstract final class NotemarkTheme {
   static const String displayFont =
       'packages/notemark_design_system/NotoSansSC';
   static const String bodyFont = displayFont;
+  // 大标题优先使用系统衬线字体，缺字时回退到随包中文字体。
+  static const String editorialFont = 'SimSun';
+  static const List<String> editorialFallback = <String>[
+    'Songti SC',
+    'Georgia',
+    displayFont,
+    ...displayFallback,
+  ];
   static const String monoFont = 'Cascadia Mono';
 
   static const List<String> displayFallback = <String>[
@@ -21,6 +29,7 @@ abstract final class NotemarkTheme {
     'sans-serif',
   ];
   static const List<String> bodyFallback = displayFallback;
+
   /// 等宽字体栈：终端、路径与代码片段共用。
   ///
   /// 末尾补上 [displayFont]（包内字体的真实家族名是
@@ -82,12 +91,19 @@ abstract final class NotemarkTheme {
         ) ??
         (isLight ? AppPalette.lightCanvas : AppPalette.darkCanvas);
     final Color chrome =
-        profile?.color(
-          brightness,
-          'background',
-          isLight ? AppPalette.lightChrome : AppPalette.darkChrome,
-        ) ??
+        profile?.color(brightness, 'chrome', canvas) ??
         (isLight ? AppPalette.lightChrome : AppPalette.darkChrome);
+    final Color defaultPressed = profile == null && seed == seedColor
+        ? (isLight
+              ? AppPalette.lightAccentPressed
+              : AppPalette.darkAccentPressed)
+        : Color.alphaBlend(
+            scheme.onSurface.withValues(alpha: 0.1),
+            scheme.primary,
+          );
+    final Color pressed =
+        profile?.color(brightness, 'brandHover', defaultPressed) ??
+        defaultPressed;
     final TextTheme textTheme = _profileTextTheme(_textTheme(scheme), profile);
     final List<BoxShadow> cardShadow = isLight
         ? AppElevation.card
@@ -113,7 +129,21 @@ abstract final class NotemarkTheme {
       fontFamilyFallback: bodyFallback,
     );
 
-    final TextTheme themed = textTheme.apply(fontFamily: resolvedFont);
+    final TextTheme body = textTheme.apply(fontFamily: resolvedFont);
+    TextStyle? heading(TextStyle? style) => resolvedFont == bodyFont
+        ? style?.copyWith(
+            fontFamily: editorialFont,
+            fontFamilyFallback: editorialFallback,
+          )
+        : style;
+    final TextTheme themed = body.copyWith(
+      displayLarge: heading(body.displayLarge),
+      displayMedium: heading(body.displayMedium),
+      displaySmall: heading(body.displaySmall),
+      headlineLarge: heading(body.headlineLarge),
+      headlineMedium: heading(body.headlineMedium),
+      headlineSmall: heading(body.headlineSmall),
+    );
 
     // 桌面端不保留 Material 的水波纹：状态反馈交给底色与描边的过渡。
     final InteractiveInkFeatureFactory splash = NoSplash.splashFactory;
@@ -147,7 +177,7 @@ abstract final class NotemarkTheme {
       // 看得清；深底上强调色很亮，同样的比例会过分抢眼、盖住文字。
       textSelectionTheme: TextSelectionThemeData(
         cursorColor: scheme.primary,
-        selectionColor: scheme.primary.withValues(alpha: isLight ? 0.32 : 0.24),
+        selectionColor: scheme.primary.withValues(alpha: isLight ? 0.23 : 0.25),
         selectionHandleColor: scheme.primary,
       ),
 
@@ -234,9 +264,7 @@ abstract final class NotemarkTheme {
               return scheme.onSurface.withValues(alpha: isLight ? 0.08 : 0.12);
             }
             if (states.contains(WidgetState.pressed)) {
-              return scheme.brightness == Brightness.light
-                  ? AppPalette.lightAccentPressed
-                  : AppPalette.darkAccentPressed;
+              return pressed;
             }
             return scheme.primary;
           }),
@@ -252,10 +280,13 @@ abstract final class NotemarkTheme {
             Set<WidgetState> states,
           ) {
             if (states.contains(WidgetState.pressed)) {
-              return Colors.white.withValues(alpha: 0.14);
+              return Colors.transparent;
+            }
+            if (states.contains(WidgetState.focused)) {
+              return scheme.onPrimary.withValues(alpha: 0.16);
             }
             if (states.contains(WidgetState.hovered)) {
-              return Colors.white.withValues(alpha: 0.1);
+              return pressed.withValues(alpha: 0.5);
             }
             return null;
           }),
@@ -309,6 +340,9 @@ abstract final class NotemarkTheme {
               return BorderSide(
                 color: scheme.outlineVariant.withValues(alpha: 0.7),
               );
+            }
+            if (states.contains(WidgetState.focused)) {
+              return BorderSide(color: scheme.primary);
             }
             if (states.contains(WidgetState.hovered)) {
               return BorderSide(color: scheme.outline);
@@ -404,6 +438,9 @@ abstract final class NotemarkTheme {
             if (states.contains(WidgetState.pressed)) {
               return scheme.onSurface.withValues(alpha: 0.1);
             }
+            if (states.contains(WidgetState.focused)) {
+              return scheme.primary.withValues(alpha: 0.14);
+            }
             if (states.contains(WidgetState.hovered)) {
               return scheme.onSurface.withValues(alpha: 0.06);
             }
@@ -426,7 +463,7 @@ abstract final class NotemarkTheme {
         ),
       ),
 
-      // ── 卡片：白面 + 细边，无阴影；悬停时轻微抬升 ────────────────────
+      // ── 卡片：抬升表面 + 细边，无阴影；悬停时轻微抬升 ────────────────────
       cardTheme: CardThemeData(
         elevation: 0,
         margin: EdgeInsets.zero,
@@ -445,22 +482,16 @@ abstract final class NotemarkTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: scheme.surfaceContainerLowest,
         surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        shadowColor: Colors.transparent,
+        elevation: 7,
+        shadowColor: scheme.shadow.withValues(alpha: isLight ? 0.2 : 0.5),
+        barrierColor: scheme.scrim.withValues(alpha: isLight ? 0.28 : 0.55),
         insetPadding: const EdgeInsets.all(AppSpacing.xxl),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(
             profile?.number('radii', 'panel', AppRadius.xl) ?? AppRadius.xl,
           ),
         ),
-        titleTextStyle: TextStyle(
-          fontFamily: displayFont,
-          fontFamilyFallback: displayFallback,
-          fontSize: AppTextSize.sectionTitle + 2,
-          fontWeight: FontWeight.w600,
-          color: scheme.onSurface,
-          letterSpacing: -0.2,
-        ),
+        titleTextStyle: themed.headlineSmall,
         contentTextStyle: TextStyle(
           fontFamily: resolvedFont,
           fontFamilyFallback: bodyFallback,
@@ -494,7 +525,7 @@ abstract final class NotemarkTheme {
       tooltipTheme: TooltipThemeData(
         waitDuration: const Duration(milliseconds: 420),
         decoration: BoxDecoration(
-          color: isLight ? const Color(0xF21D1D1F) : const Color(0xF2F5F5F7),
+          color: scheme.inverseSurface.withValues(alpha: 0.96),
           borderRadius: BorderRadius.circular(
             profile?.number('radii', 'compact', AppRadius.xs) ?? AppRadius.xs,
           ),
@@ -509,23 +540,23 @@ abstract final class NotemarkTheme {
           fontFamilyFallback: bodyFallback,
           fontSize: AppTextSize.footnote,
           height: 1.35,
-          color: isLight ? const Color(0xFFF5F5F7) : const Color(0xFF1D1D1F),
+          color: scheme.onInverseSurface,
         ),
       ),
 
       // ── 消息条：浮起于底部 ──────────────────────────────────────────
       snackBarTheme: SnackBarThemeData(
         backgroundColor: isLight
-            ? const Color(0xF71D1D1F)
-            : const Color(0xFF2F2F32),
+            ? scheme.inverseSurface
+            : scheme.surfaceContainerLowest,
         contentTextStyle: TextStyle(
           fontFamily: resolvedFont,
           fontFamilyFallback: bodyFallback,
           fontSize: AppTextSize.callout,
           height: 1.5,
-          color: isLight ? const Color(0xFFF5F5F7) : scheme.onSurface,
+          color: isLight ? scheme.onInverseSurface : scheme.onSurface,
         ),
-        actionTextColor: isLight ? const Color(0xFF7CC0FF) : scheme.primary,
+        actionTextColor: isLight ? scheme.inversePrimary : scheme.primary,
         behavior: SnackBarBehavior.floating,
         elevation: 0,
         insetPadding: const EdgeInsets.fromLTRB(
@@ -658,7 +689,9 @@ abstract final class NotemarkTheme {
         thumbColor: WidgetStateProperty.resolveWith<Color?>((
           Set<WidgetState> states,
         ) {
-          return states.contains(WidgetState.selected) ? Colors.white : null;
+          return states.contains(WidgetState.selected)
+              ? scheme.onPrimary
+              : null;
         }),
         trackColor: WidgetStateProperty.resolveWith<Color?>((
           Set<WidgetState> states,
@@ -683,7 +716,7 @@ abstract final class NotemarkTheme {
               ? scheme.primary
               : Colors.transparent;
         }),
-        checkColor: const WidgetStatePropertyAll<Color>(Colors.white),
+        checkColor: WidgetStatePropertyAll<Color>(scheme.onPrimary),
         visualDensity: VisualDensity.compact,
       ),
 
@@ -785,25 +818,19 @@ abstract final class NotemarkTheme {
           selection:
               profile?.color(
                 brightness,
-                'brandSoft',
-                isLight ? AppPalette.lightSelection : AppPalette.darkSelection,
+                'selection',
+                scheme.primaryContainer,
               ) ??
-              (isLight ? AppPalette.lightSelection : AppPalette.darkSelection),
+              scheme.primaryContainer,
           onSelection:
-              profile?.color(
-                brightness,
-                'brand',
-                isLight
-                    ? AppPalette.lightOnSelection
-                    : AppPalette.darkOnSelection,
-              ) ??
-              (isLight
-                  ? AppPalette.lightOnSelection
-                  : AppPalette.darkOnSelection),
+              profile?.color(brightness, 'onSelection', scheme.primary) ??
+              scheme.primary,
           cardShadow: cardShadow,
           cardHoverShadow: cardHoverShadow,
           popoverShadow: popoverShadow,
-          railSelected: scheme.primary.withValues(alpha: isLight ? 0.14 : 0.26),
+          railSelected: scheme.primary.withValues(
+            alpha: isLight ? 0.105 : 0.16,
+          ),
         ),
       ],
     );
@@ -1026,9 +1053,8 @@ class NotemarkSurfaces extends ThemeExtension<NotemarkSurfaces> {
 /// 便捷访问：`context.surfaces`。
 extension NotemarkSurfacesX on BuildContext {
   NotemarkSurfaces get surfaces {
-    final NotemarkSurfaces? extension = Theme.of(
-      this,
-    ).extension<NotemarkSurfaces>();
+    final NotemarkSurfaces? extension = Theme.of(this)
+        .extension<NotemarkSurfaces>();
     if (extension != null) {
       return extension;
     }

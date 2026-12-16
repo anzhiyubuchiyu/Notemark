@@ -218,7 +218,10 @@ String agentIdentityInstruction({
     buffer.write('\n用 list_agents 查看当前可达代理及其状态。');
   }
   if (!isRoot && reportToParent && canMessageAgents) {
-    buffer.write('\n遇需父代理决策或改变计划的发现，发送可独立阅读的增量。');
+    buffer.write(
+      '\n仅在需要父代理决策或改变计划时，发送可独立阅读的增量。'
+      '宿主会自动投递最终答复，不要再用 send_message 发送结论、精简版或相同进度。',
+    );
   }
   return buffer.toString();
 }
@@ -365,6 +368,10 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   /// 子代理运行记录，供读取类工具查询。
   final AssistantSubAgentRegistry? subAgentRegistry;
 
+  /// 本轮经 persistent 新建的成员。成员由收件箱异步唤醒，没有父轮次标识。
+  final Set<String> _dispatchedMembers = <String>{};
+  Future<void>? _dispatchTail;
+
   /// 当前执行者的 agent 标识：空串表示会话根（面向模型的 `lead`）。
   final String agentId;
 
@@ -421,7 +428,17 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   String? _readThemeRevision;
 
   @override
-  Future<String> execute(AssistantToolCall request) async {
+  Future<String> execute(AssistantToolCall request) {
+    if (request.name != 'sub_agent') return _execute(request);
+    // 同一轮串行完成额度检查与登记，已启动的代理仍并行工作。
+    final result = (_dispatchTail ?? Future<void>.value()).then(
+      (_) => _execute(request),
+    );
+    _dispatchTail = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<String> _execute(AssistantToolCall request) async {
     final spec = desktopToolSpec(request.name);
     if (spec == null &&
         !request.name.startsWith('mcp.') &&

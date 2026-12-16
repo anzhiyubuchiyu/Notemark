@@ -271,27 +271,32 @@ class LucideIcon extends StatelessWidget {
         explicitIconColor ??
         theme.iconTheme.color ??
         theme.colorScheme.onSurface;
-    return SizedBox.square(
-      dimension: size,
-      child: SvgPicture.asset(
-        LucideIcons.assetPath(name),
-        width: size,
-        height: size,
-        semanticsLabel: semanticLabel,
-        excludeFromSemantics: semanticLabel == null,
-        colorFilter: ColorFilter.mode(effective, BlendMode.srcIn),
-        errorBuilder:
-            (BuildContext context, Object error, StackTrace? stackTrace) =>
-                SvgPicture.asset(
-                  LucideIcons.assetPath('circle'),
-                  width: size,
-                  height: size,
-                  excludeFromSemantics: true,
-                  colorFilter: ColorFilter.mode(
-                    effective.withValues(alpha: 0.45),
-                    BlendMode.srcIn,
+    // 输入框等控件会给图标槽设置最小尺寸，图形本身仍按指定大小居中。
+    return Center(
+      widthFactor: 1,
+      heightFactor: 1,
+      child: SizedBox.square(
+        dimension: size,
+        child: SvgPicture.asset(
+          LucideIcons.assetPath(name),
+          width: size,
+          height: size,
+          semanticsLabel: semanticLabel,
+          excludeFromSemantics: semanticLabel == null,
+          colorFilter: ColorFilter.mode(effective, BlendMode.srcIn),
+          errorBuilder:
+              (BuildContext context, Object error, StackTrace? stackTrace) =>
+                  SvgPicture.asset(
+                    LucideIcons.assetPath('circle'),
+                    width: size,
+                    height: size,
+                    excludeFromSemantics: true,
+                    colorFilter: ColorFilter.mode(
+                      effective.withValues(alpha: 0.45),
+                      BlendMode.srcIn,
+                    ),
                   ),
-                ),
+        ),
       ),
     );
   }

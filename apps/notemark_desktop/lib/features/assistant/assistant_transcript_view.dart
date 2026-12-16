@@ -155,9 +155,6 @@ class _AssistantTranscriptViewState extends State<AssistantTranscriptView> {
   /// 已为哪个记忆键恢复过位置：同一屏只恢复一次，重建不反复跳回。
   String? _restoredKey;
 
-  /// 已排入一帧的台账重建：多条条目在同一帧内测完只重建一次。
-  bool _ledgerRebuildScheduled = false;
-
   /// 当前流式时间线里已插入消息的身份：历史里的同一条不再重复成条目。
   ///
   /// 运行中到达的代理消息与提问回答既进时间线也落库，装配层必须知道哪些已经在
@@ -214,11 +211,13 @@ class _AssistantTranscriptViewState extends State<AssistantTranscriptView> {
   }
 
   /// 快照里已插入消息的身份集合。
-  Set<String> _identitiesOf(AssistantStreamSnapshot snapshot) => <String>{
-    for (final AssistantTimelineEntry entry in snapshot.entries)
-      if (entry.isInsert && entry.message != null)
-        assistantMessageIdentity(entry.message!),
-  };
+  Set<String> _identitiesOf(AssistantStreamSnapshot snapshot) =>
+      snapshot.insertedIdentities ??
+      <String>{
+        for (final AssistantTimelineEntry entry in snapshot.entries)
+          if (entry.isInsert && entry.message != null)
+            assistantMessageIdentity(entry.message!),
+      };
 
   /// 流式快照变化：刷新已插入消息的身份集合，历史副本据此让位。
   ///
@@ -226,18 +225,25 @@ class _AssistantTranscriptViewState extends State<AssistantTranscriptView> {
   /// 整个消息区跟着重排。
   void _onStreamChanged() {
     final Set<String> next = _identitiesOf(widget.stream.value);
-    if (next.length == _insertedIdentities.length &&
-        next.containsAll(_insertedIdentities)) {
+    final previous = _insertedIdentities;
+    if (identical(previous, next)) return;
+    _insertedIdentities = next;
+    if (!mounted ||
+        (next.length == previous.length && next.containsAll(previous))) {
       return;
     }
-    if (!mounted) {
-      _insertedIdentities = next;
-      return;
+    // 只有历史里也有这条插入消息时，才需要重新划分历史与流尾。
+    if (widget.messages.any((message) {
+      if (!message.isAgentNotice &&
+          !message.isSteer &&
+          !message.isQuestionAnswer) {
+        return false;
+      }
+      final id = assistantMessageIdentity(message);
+      return previous.contains(id) != next.contains(id);
+    })) {
+      setState(() => _cachedItems = null);
     }
-    setState(() {
-      _cachedItems = null;
-      _insertedIdentities = next;
-    });
   }
 
   /// 位置记忆实例：未显式注入时用进程内单例，各宿主共享同一份记录。
@@ -278,32 +284,10 @@ class _AssistantTranscriptViewState extends State<AssistantTranscriptView> {
   /// 本次构建是否是首屏：首屏的条目都是历史，直接以终态出现，不播进场。
   bool _seeding = true;
 
-  /// 台账新增实测值后安排一次重建，让新的总高真正传给列表。
-  ///
-  /// 实测上报发生在帧末回调里，此时本次构建已经结束；只把台账标脏而不请求
-  /// 重建，总高就会永远停在首次构建时的值（那时台账还是空的），稳定机制也就
-  /// 等于没有。这里合并成每帧最多一次，避免多条条目同时测完时重复重建。
-  void _scheduleLedgerRebuild() {
-    if (_ledgerRebuildScheduled) return;
-    _ledgerRebuildScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _ledgerRebuildScheduled = false;
-      if (!mounted) return;
-      widget.scroll.noteLedgerRebuild();
-      setState(() {});
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     _maybeRestore();
     final List<Widget> items = _cachedItems ?? _buildItems();
-    // 台账有新增实测值时重建一次列表让总高生效；宽度调整进行中不重建，
-    // 让台账在后台累积，结束后统一重建一次，断开「测量→重排→再测量」的反馈环。
-    if (widget.scroll.needsLedgerRebuild) {
-      widget.scroll.takeLedgerDirty();
-      _scheduleLedgerRebuild();
-    }
     final Widget? footer = widget.footer;
     if (items.isEmpty) {
       final Widget? emptyState = widget.emptyState;
@@ -320,12 +304,13 @@ class _AssistantTranscriptViewState extends State<AssistantTranscriptView> {
         ),
       );
     }
+    final List<Widget> listItems = footer == null
+        ? items
+        : <Widget>[...items, _entrance(footer, 'footer', measure: false)];
     final Widget list = _scoped(
       AssistantConversationList(
         scroll: widget.scroll,
-        items: footer == null
-            ? items
-            : <Widget>[...items, _entrance(footer, 'footer', measure: false)],
+        items: listItems,
         padding: widget.padding,
       ),
     );
@@ -390,11 +375,11 @@ class _AssistantTranscriptViewState extends State<AssistantTranscriptView> {
     );
   }
 
-  /// 条目居中并限宽：正文区最宽 920，超过后不再拉宽。
+  /// 正文和底部输入区共享阅读列，长段落的起点与输入区对齐。
   Widget _centered(Widget child) => Align(
     alignment: Alignment.topCenter,
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 920),
+      constraints: const BoxConstraints(maxWidth: AppLayout.assistantComposer),
       child: child,
     ),
   );
@@ -403,34 +388,23 @@ class _AssistantTranscriptViewState extends State<AssistantTranscriptView> {
   ///
   /// 始终包一层容器：包装层不随签名切换而增删，消息内部状态不会被重建。
   ///
-  /// [signature] 与列表条目键必须同源：列表从 `item.key` 反推出条目键交给实测
-  /// 台账累加总高，台账写入若用另一套字符串就永远查不到值，总高会静默回落成
-  /// 框架的均值外推。因此这里只生成一次条目键，写入与作为 key 都用它。
-  Widget _entrance(Widget child, String signature, {bool measure = true}) {
+  /// 历史使用稳定字符串键，流式气泡和页脚独立布局。
+  Widget _entrance(
+    Widget child,
+    String signature, {
+    bool measure = true,
+    bool streaming = false,
+  }) {
     final bool animate = !_seeding && !_revealed.contains(signature);
     _revealed.add(signature);
     final String itemKey = 'assistant-item-$signature';
     return RepaintBoundary(
-      // 参与实测的条目用字符串 key，列表据此反推台账键；不参与实测的
-      // （空 footer、流式气泡）用非字符串 key，避免被按平均高度补出假总高。
-      key: measure ? ValueKey<String>(itemKey) : ValueKey<Object>(itemKey),
-      child: AssistantItemEntrance(
-        animate: animate,
-        // 条目完成布局后上报实际高度：总高改用实测值，滚动条不再因均值
-        // 外推而在滚动中反复变长变短。
-        //
-        // 流式气泡的高度每个增量都在变，不能把它写进台账：一次写入就会触发
-        // 整页重建，且总高每帧变化会让贴底滚动跟着反复修正，正在看的文本与
-        // 选区都会抖。流式条目仍由 delegate 按已构建高度兜底，不影响滚动范围。
-        onMeasured: measure
-            ? (double extent) {
-                if (!widget.scroll.recordExtent(itemKey, extent)) return;
-                // 台账变了就要让总高重新下发，否则列表仍在用旧值。
-                if (!widget.scroll.resizing) _scheduleLedgerRebuild();
-              }
-            : null,
-        child: child,
-      ),
+      key: streaming
+          ? AssistantStreamItemKey(itemKey)
+          : measure
+          ? ValueKey<String>(itemKey)
+          : ValueKey<Object>(itemKey),
+      child: AssistantItemEntrance(animate: animate, child: child),
     );
   }
 
@@ -458,7 +432,8 @@ class _AssistantTranscriptViewState extends State<AssistantTranscriptView> {
       AssistantMessage? placeholder;
       if (widget.sending && group.isNotEmpty) {
         final AssistantMessage last = group.last;
-        if (last.content.isEmpty &&
+        if (identical(last, messages.last) &&
+            last.content.isEmpty &&
             last.reasoning.isEmpty &&
             last.toolCalls.isEmpty) {
           placeholder = group.removeLast();
@@ -491,7 +466,7 @@ class _AssistantTranscriptViewState extends State<AssistantTranscriptView> {
                 attachmentsDirectory: widget.attachmentsDirectory,
                 // 本轮运行中到达的引导、代理消息与提问回答走与历史同一种卡片：
                 // 位置就是到达时刻，前后两段输出自然分开。
-                insertBuilder: _insertedEntry,
+                insertBuilder: (message) => _insertedEntry(message),
                 toolImages: widget.toolImages,
                 // 选区存活期间不自动跟随：内容继续长，但不把用户选中的那段
                 // 滚出视野；选区清空后由滚动控制器追平一次。
@@ -500,8 +475,7 @@ class _AssistantTranscriptViewState extends State<AssistantTranscriptView> {
             ),
             // 每轮发送换一个签名：新一轮气泡重新进场，同一轮内不重播。
             widget.streamSignature,
-            // 流式高度每帧都在变，不写入实测台账（见 [entrance] 说明）。
-            measure: false,
+            streaming: true,
           ),
         );
       }
@@ -664,7 +638,7 @@ String userSignature(AssistantMessage message) =>
 
 /// 单条代理消息的条目签名：按落库时间与内容生成稳定键，重建时不重播进场。
 String agentNoticeSignature(AssistantMessage message) =>
-    'agent-notice:${message.createdMs}:${message.content.hashCode}';
+    'agent-notice:${assistantMessageIdentity(message)}';
 
 /// 只读运行详情里的用户输入来源标签。
 ///
@@ -674,12 +648,10 @@ String readOnlyUserLabel(AssistantMessage message) {
   if (message.isSteer) return '引导';
   if (message.isQuestionAnswer) return '回答提问';
   final String text = message.content;
-  if (text.startsWith('【团队补充消息】') ||
-      text.startsWith('【团队补充消息｜非用户授权】')) {
+  if (text.startsWith('【团队补充消息】') || text.startsWith('【团队补充消息｜非用户授权】')) {
     return '团队补充消息';
   }
-  if (text.startsWith('【团队事件】') ||
-      text.startsWith('【队友消息｜非用户授权】')) {
+  if (text.startsWith('【团队事件】') || text.startsWith('【队友消息｜非用户授权】')) {
     return '团队事件';
   }
   return '子任务';

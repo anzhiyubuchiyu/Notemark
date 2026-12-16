@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart'
@@ -59,7 +61,9 @@ class AssistantService {
     _teamCoordinator = AssistantTeamCoordinator(run: _runTeamAuto);
     _terminalEvents = terminalEvents?.listen(_onTerminalEnded);
     _jobEvents = jobEvents?.listen(_onJobEnded);
-    _subAgentChanges = subAgentRegistry.changes.listen(_onSubAgentChanged);
+    _subAgentChanges = subAgentRegistry.summaryChanges.listen(
+      _onSubAgentChanged,
+    );
   }
 
   final NotemarkV2Paths paths;
@@ -247,7 +251,11 @@ class AssistantService {
   /// 子代理被追加消息唤醒后常把上一轮结论原样再报一遍，重复条目对父代理
   /// 没有新信息。
   static const Duration _agentNoticeDedupWindow = Duration(seconds: 90);
-  final Map<String, int> _recentAgentNotices = <String, int>{};
+  final Map<(String, String, String, String), int> _recentAgentNotices = {};
+
+  /// 仅保留当前子任务发给父会话的正文，结算时复用已投递的报告。
+  final Map<(String, String, String), Map<String, _AgentNotice>> _runReports =
+      {};
 
   /// 单个会话最多保留的 wire 文件数；超出后从旧到新清理。
   static const int _maxWireRecords = 100;
@@ -495,7 +503,6 @@ class AssistantService {
     return Platform.isWindows ? normalized.toLowerCase() : normalized;
   }
 
-
   /// 某会话的后台常驻命令：先向 worker 拉一次最新状态，再合并进程内记录。
   ///
   /// 只返回本会话自己的命令；worker 未启动时直接返回进程内记录，不为了查询拉起
@@ -580,7 +587,9 @@ class AssistantService {
   /// 本轮需要注入的时间读数；未到最小间隔时返回 null。
   ///
   /// 读数是一次性注入，不写 canonical history：与团队消息、记忆补充共用
-  /// [prepareInject] 通道，不额外污染会话正文。
+  /// [prepareInject] 通道，不额外污染会话正文。以 [AssistantRole.system] 下发：
+  /// worker 把它作为 system 上下文注入，而不是 user 消息，避免模型把时间读数
+  /// 当成用户紧跟着发出的指令。
   AssistantMessage? _timeReadingMessage(String spaceId, String conversationId) {
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
     final String? content = _timeContext.readingFor(
@@ -589,7 +598,7 @@ class AssistantService {
     );
     if (content == null) return null;
     return AssistantMessage(
-      role: AssistantRole.user,
+      role: AssistantRole.system,
       content: content,
       createdMs: nowMs,
     );
@@ -748,6 +757,7 @@ class AssistantService {
     _agentNoticeQueue.clear();
     _agentNoticeInFlight.clear();
     _recentAgentNotices.clear();
+    _runReports.clear();
     _memoryChanged.close();
     _conversationsChanged.close();
     _messagesChanged.close();
@@ -1029,7 +1039,6 @@ class AssistantService {
     return gateway;
   }
 
-
   /// 供测试观察网关分键行为；生产调用请走 [_piGatewayFor]。
   @visibleForTesting
   PiWorkerGateway piGatewayForTest(String spaceId, AiProviderConfig config) =>
@@ -1085,7 +1094,6 @@ class AssistantService {
           : null,
     );
   }
-
 
   /// 设置界面与全局发现使用的技能根：只含全局技能（不含会话工作区）。
   List<String> get skillRoots => List<String>.unmodifiable(
@@ -1228,9 +1236,8 @@ class AssistantService {
       ..clear()
       ..addAll(kept);
     for (final _HeldQuestion item in matching) {
-      presenter(
-        item.questions,
-      ).then(item.completer.complete, onError: item.completer.completeError);
+      presenter(item.questions)
+          .then(item.completer.complete, onError: item.completer.completeError);
     }
   }
 
@@ -1456,7 +1463,6 @@ class AssistantService {
       sha256.convert(utf8.encode(conversationId)).toString(),
     ),
   );
-
 
   /// 删除一组会话的原始报文目录；失败时重试，仍失败则抛出。
   Future<void> _deleteWireDirectories(
@@ -2448,11 +2454,18 @@ class AssistantService {
       id,
     );
     if (conversation == null) return base;
-    final AiProviderProfiles profiles = await _loadProfiles();
+    return configForLoadedConversation(conversation, base);
+  }
+
+  /// 设置快照已载入时，直接用会话的选择解析模型，避免重复查询同一会话。
+  AiProviderConfig configForLoadedConversation(
+    AssistantConversation conversation,
+    AiProviderConfig base,
+  ) {
     final String profileId = conversation.providerProfileId.trim();
     final AiProviderProfile? profile = profileId.isEmpty
         ? null
-        : profiles.profileById(profileId);
+        : _profiles?.profileById(profileId);
     final AiProviderConfig source = profile == null
         ? base
         : _composeConfig(profile.config);
@@ -2700,10 +2713,10 @@ class AssistantService {
         _worklistChanged.add((spaceId, conversationId));
       }
       if (message.images.isNotEmpty && message.toolCallId.isNotEmpty) {
-        activeTurn(spaceId, conversationId)?.recordToolImages(
-          message.toolCallId,
-          message.images,
-        );
+        activeTurn(
+          spaceId,
+          conversationId,
+        )?.recordToolImages(message.toolCallId, message.images);
       }
     }
     _notifyConversations(spaceId, memory: false);
@@ -2864,7 +2877,10 @@ class AssistantService {
         await _runCleanupStep(
           '释放 Pi 会话',
           () => gateway.resetSession(
-            AssistantPiSessionRef(conversationId: id, agentDir: _piAgentDir(spaceId)),
+            AssistantPiSessionRef(
+              conversationId: id,
+              agentDir: _piAgentDir(spaceId),
+            ),
             deleteFile: false,
           ),
         );
@@ -3010,7 +3026,6 @@ class AssistantService {
     return aoci.matchWorkspace(workspace);
   }
 
-
   /// 在会话里留下一条能力变更提示。
   ///
   /// 以 [AssistantRole.system] 落库（[AssistantMessage.isCapabilityNotice]）：
@@ -3035,7 +3050,6 @@ class AssistantService {
       ),
       nowMs: now,
     );
-    _notifyMessages(spaceId);
   }
 
   /// 在会话里留下压缩回执。
@@ -3240,15 +3254,30 @@ class AssistantService {
     if (!source.existsSync()) {
       throw const AssistantChatException('附件不存在。');
     }
-    final List<int> bytes = await source.readAsBytes();
-    final String hash = sha256.convert(bytes).toString();
+    return _storeAttachment(
+      spaceId,
+      p.basename(sourcePath),
+      await source.readAsBytes(),
+    );
+  }
+
+  Future<AssistantAttachmentReference> importClipboardImage(
+    String spaceId,
+    Uint8List png,
+  ) => _storeAttachment(spaceId, 'pasted.png', png);
+
+  Future<AssistantAttachmentReference> _storeAttachment(
+    String spaceId,
+    String name,
+    Uint8List bytes,
+  ) async {
+    final String hash = bytes.length < 256 * 1024
+        ? sha256.convert(bytes).toString()
+        : await Isolate.run(() => sha256.convert(bytes).toString());
     final int now = DateTime.now().millisecondsSinceEpoch;
-    final String name = p.basename(sourcePath);
     final String id =
         'file-$now-${Random.secure().nextInt(1 << 32).toRadixString(16)}';
-    final Directory attachments = Directory(
-      p.join(p.dirname(paths.databaseFile(spaceId)), 'attachments'),
-    );
+    final Directory attachments = Directory(attachmentsDirectoryFor(spaceId));
     await attachments.create(recursive: true);
     final File target = File(p.join(attachments.path, '$id-$name'));
     await target.writeAsBytes(bytes, flush: true);
@@ -3623,8 +3652,7 @@ class AssistantService {
   /// [agentId] 为空时等待本会话任意子代理/团队成员；[timeoutMs] 最大 5 分钟。
   /// 非空时接受 [list_agents] 输出的名称（含从根起的路径）或运行标识，
   /// 与 `send_message` / `interrupt_agent` 的引用口径一致。
-  /// - `settled`（默认）：只等目标进入终态（已完成 / 失败 / 被取消）或它已经把
-  ///   消息送到根（等根表态），未达成则等到超时；
+  /// - `settled`（默认）：等目标进入终态或向根发来新消息。每次交棒只唤醒一次；
   /// - `progress`：任何进展即返回，用于快速看一眼。
   /// 返回体只带少量可供判断的字段，[includeText] 为真时才附正文摘要。
   Future<String> _waitAgentActivity({
@@ -3633,18 +3661,16 @@ class AssistantService {
     required int timeoutMs,
     String until = 'settled',
     bool includeText = false,
+    AssistantRunCancellation? cancellation,
   }) async {
     final AssistantSubAgentRegistry registry = subAgentRegistry;
     final bool settledMode = until != 'progress';
-    // 名称解析与 send_message 同源：模型按 list_agents 的输出来等待，不该被迫记
-    // 运行标识。`resolveAgent` 对未命中的单段文本会原样放行，所以这里再确认
-    // 解析结果真的在运行表里，否则等一个不存在的 id 只会空耗到超时。
+    // 名称和路径只解析一次；订阅事件时按运行标识匹配。
     final String rootId = AssistantSubAgentRegistry.rootIdFor(conversationId);
     final String resolved = agentId.isEmpty
         ? ''
         : registry.resolveAgent(rootId: rootId, reference: agentId) ?? '';
-    if (agentId.isNotEmpty &&
-        (resolved.isEmpty || registry.activity(resolved)['exists'] == false)) {
+    if (agentId.isNotEmpty && !registry.contains(resolved)) {
       return jsonEncode(<String, dynamic>{
         'ok': false,
         'error': '子代理树里没有「$agentId」。',
@@ -3655,8 +3681,16 @@ class AssistantService {
     List<String> ids() => resolved.isEmpty
         ? registry.idsFor(conversationId: conversationId)
         : <String>[resolved];
+    // 等待任意运行时，历史终态仍可查看，但不应遮住在途任务。团队成员可复用标识。
+    final previousResults = <AssistantSubAgentResult>{
+      if (resolved.isEmpty && settledMode)
+        for (final id in ids()) ?registry.result(id),
+    };
+
     Map<String, dynamic> summary(String id) {
-      final Map<String, dynamic> activity = registry.activity(id);
+      final activity = includeText
+          ? registry.activity(id)
+          : registry.status(id);
       if (activity['exists'] == false) {
         return <String, dynamic>{'id': id, 'exists': false};
       }
@@ -3667,6 +3701,9 @@ class AssistantService {
         'parentId': activity['parentId'],
         'depth': activity['depth'],
         'finished': activity['finished'],
+        'awaitingParent': activity['awaitingParent'],
+        'cancelled': activity['cancelled'],
+        'stopReason': activity['stopReason'],
         'elapsedMs': activity['elapsedMs'],
         'toolCalls': activity['toolCalls'],
         'lastEvent': activity['lastEvent'],
@@ -3677,72 +3714,88 @@ class AssistantService {
       };
     }
 
-    String payload(bool timedOut) => jsonEncode(<String, dynamic>{
-      'ok': true,
-      'timed_out': timedOut,
-      'timedOut': timedOut,
-      'until': settledMode ? 'settled' : 'progress',
-      if (timedOut) 'hint': '超时未结束：按等待策略结束本轮，完成会自动唤醒你，不要重试同一次等待。',
-      'agents': <Map<String, dynamic>>[
-        for (final String id in ids()) summary(id),
-      ],
-    });
+    String payload(bool timedOut) {
+      final agents = ids().map(summary).toList();
+      // 返回交棒快照后只消费等待信号。通知正文和团队收件箱独立确认送达。
+      if (settledMode && !timedOut && cancellation?.isCancelled != true) {
+        for (final agent in agents) {
+          if (agent['awaitingParent'] == true) {
+            registry.markAwaitingParent(agent['id'] as String, value: false);
+          }
+        }
+      }
+      return jsonEncode(<String, dynamic>{
+        'ok': true,
+        'timed_out': timedOut,
+        'timedOut': timedOut,
+        'until': settledMode ? 'settled' : 'progress',
+        if (timedOut) 'hint': '超时未结束：按等待策略结束本轮，完成会自动唤醒你，不要重试同一次等待。',
+        'agents': agents,
+      });
+    }
 
     /// 是否可以立即返回（未超时）。
     ///
     /// `settled` 下终态与「已给根发消息」都算结束条件；`progress` 只把全部
     /// 运行结束当成立即返回的条件，否则等任意一次变化再返回。
     bool satisfied() {
-      final List<Map<String, dynamic>> activities = <Map<String, dynamic>>[
-        for (final String id in ids())
-          if (registry.activity(id)['exists'] != false) registry.activity(id),
-      ];
-      if (activities.isEmpty) return true;
-      if (!settledMode) {
-        return activities.every(
-          (Map<String, dynamic> activity) => activity['finished'] == true,
-        );
+      var running = false;
+      for (final id in ids()) {
+        if (!registry.contains(id)) continue;
+        final result = registry.result(id);
+        if (result != null) {
+          if (settledMode && !previousResults.contains(result)) return true;
+          continue;
+        }
+        running = true;
+        if (settledMode) {
+          final activity = registry.status(id);
+          if (activity['cancelled'] == true ||
+              activity['awaitingParent'] == true) {
+            return true;
+          }
+        }
       }
-      return activities.any(
-        (Map<String, dynamic> activity) =>
-            activity['finished'] == true ||
-            activity['cancelled'] == true ||
-            activity['error'] != null ||
-            activity['awaitingParent'] == true,
-      );
+      return !running;
     }
 
     final int bounded = timeoutMs.clamp(0, 300000);
     if (satisfied()) return payload(false);
     if (bounded == 0) return payload(true);
-    final DateTime deadline = DateTime.now().add(
-      Duration(milliseconds: bounded),
-    );
-    while (true) {
-      final Duration remaining = deadline.difference(DateTime.now());
-      if (remaining <= Duration.zero) return payload(true);
-      final Completer<void> changed = Completer<void>();
-      late final StreamSubscription<String> registrySub;
-      late final StreamSubscription<AssistantTeamChange> teamSub;
-      registrySub = registry.changes.listen((String id) {
-        if (agentId.isEmpty || id == agentId) {
-          if (!changed.isCompleted) changed.complete();
-        }
-      });
-      teamSub = teamChanges.listen((_) {
-        if (!changed.isCompleted) changed.complete();
-      });
-      try {
-        await changed.future.timeout(remaining);
-      } on TimeoutException {
-        return payload(true);
-      } finally {
-        await registrySub.cancel();
-        await teamSub.cancel();
+    final changed = Completer<String>();
+    void check() {
+      if (!changed.isCompleted &&
+          cancellation?.isCancelled != true &&
+          (!settledMode || satisfied())) {
+        changed.complete(payload(false));
       }
-      if (!settledMode) return payload(false);
-      if (satisfied()) return payload(false);
-      // 只是别的运行又动了一下：继续等到自己关心的目标结束。
+    }
+
+    final changes = settledMode ? registry.summaryChanges : registry.changes;
+    final registrySub = changes.listen((id) {
+      if (resolved.isEmpty
+          ? registry.conversationOf(id) == conversationId
+          : id == resolved) {
+        check();
+      }
+    });
+    final teamSub = teamChanges.listen((change) {
+      if (change.conversationId == conversationId && resolved.isEmpty) check();
+    });
+    try {
+      final signal = cancellation == null
+          ? changed.future
+          : Future.any<String?>([
+              changed.future,
+              cancellation.whenCancelled.then<String?>((_) => null),
+            ]);
+      return await signal.timeout(Duration(milliseconds: bounded)) ??
+          payload(true);
+    } on TimeoutException {
+      return payload(true);
+    } finally {
+      await registrySub.cancel();
+      await teamSub.cancel();
     }
   }
 
@@ -3859,12 +3912,15 @@ class AssistantService {
       kind: kind,
       cancellation: runCancellation,
       task: task,
+      forkFrom: forkFrom,
       agentName: agentName,
       parentId: parentId,
       depth: parentId.isEmpty ? 0 : 1,
       allowedTools: allowedTools,
       attachmentIds: attachmentIds,
     );
+    final reportKey = (spaceId, conversationId, id);
+    _runReports[reportKey] = {};
     _McpSession? mcp;
     try {
       final String subConversationId = subAgentSessionId(conversationId, id);
@@ -4128,6 +4184,7 @@ class AssistantService {
       await _saveSubAgent(spaceId, id);
       rethrow;
     } finally {
+      _runReports.remove(reportKey);
       _livePrompts.remove((spaceId, subAgentSessionId(conversationId, id)));
       await mcp?.close();
     }
@@ -4136,6 +4193,23 @@ class AssistantService {
   /// 子任务的 Pi 会话标识：与父会话完全隔离。
   static String subAgentSessionId(String conversationId, String subAgentId) =>
       '$conversationId$assistantSubAgentSessionSeparator$subAgentId';
+
+  /// 运行记录保留全部步骤。成功时只转发最终答复，不回放工具调用前的过程说明。
+  String _closingReport(AssistantSubAgentResult result) {
+    if (result.stopReason.isEmpty &&
+        !result.cancelled &&
+        result.error == null) {
+      for (final message in result.history.reversed) {
+        if (message.role == AssistantRole.user) break;
+        if (message.role == AssistantRole.assistant &&
+            message.toolCalls.isEmpty &&
+            message.content.trim().isNotEmpty) {
+          return message.content.trim();
+        }
+      }
+    }
+    return result.text.trim();
+  }
 
   /// 子代理结束时的完成通知：作为一条代理消息通知父会话。
   ///
@@ -4157,19 +4231,37 @@ class AssistantService {
         : result.stopReason.isNotEmpty
         ? '提前收尾（${result.stopReason}）'
         : '已完成';
-    final String closing = result.text.trim();
+    final String closing = _closingReport(result);
+    final previous = _runReports[(spaceId, conversationId, id)]?[closing];
+    final repeated =
+        previous != null &&
+        !result.cancelled &&
+        result.error == null &&
+        result.stopReason.isEmpty;
+    final busy = _conversationBusy(spaceId, conversationId);
+    if (repeated) {
+      final key = _pendingKey(spaceId, conversationId);
+      if (previous.received) return;
+      if (busy &&
+          ((_agentNoticeQueue[key]?.contains(previous) ?? false) ||
+              (_agentNoticeInFlight[key]?.contains(previous) ?? false))) {
+        return;
+      }
+      // 已落库但父轮未收到。改用结算输入时不能再留一张卡，也不能在下轮重复注入。
+      _agentNoticeQueue[key]?.remove(previous);
+      _agentNoticeInFlight[key]?.remove(previous);
+    }
     final String body =
         '【子代理结束】$name：$status\n${closing.isEmpty ? '无结尾消息。' : closing}';
-    // 父会话空闲时开新轮，完成通知即该轮输入；运行中则作为下一步输入注入。
-    // 与团队成员一样落一条代理消息留痕：界面上能直接看到子代理已回来，
-    // 不必等父代理把结果转述一遍。留痕以 system 角色入库，历史种子会过滤
-    // system，模型仍只经注入/唤醒收到一次，不会重复。
+    // 未接收的结算内容在空闲时唤醒父会话，忙碌时排到下一次请求。
     await postAgentNotice(
       spaceId: spaceId,
       conversationId: conversationId,
       agentName: name,
       text: body,
-      wake: !_conversationBusy(spaceId, conversationId),
+      wake: !busy,
+      persist: !repeated,
+      senderId: id,
     );
   }
 
@@ -4227,6 +4319,16 @@ class AssistantService {
       spaceId,
       conversationId,
     );
+    // 树上的 lead 和团队名册中的负责人是同一收件人。普通子代理仍走代理通知。
+    if (targetId == rootId &&
+        scopedTeam != null &&
+        scopedTeam.isActive &&
+        subAgentRegistry.kindOf(sender) == AssistantSubAgentKind.team) {
+      final member = await _teamService.member(spaceId, sender);
+      if (member != null && member.teamId == scopedTeam.id && !member.isLead) {
+        targetId = _leadMemberIdFor(scopedTeam, conversationId);
+      }
+    }
     if (targetId != rootId) {
       // 目标是团队成员时走团队收件箱：消息要落库、要参与未读/ack，并且由
       // _onTeamDispatch 触发调度。直接写内存队列会让成员看不到这条消息，
@@ -4258,6 +4360,18 @@ class AssistantService {
             attachmentIds: attachmentIds,
             kind: kind,
           );
+          if (member.isLead) {
+            subAgentRegistry.markAwaitingParent(sender);
+            _runReports[(
+              spaceId,
+              conversationId,
+              sender,
+            )]?[trimmed] = _AgentNotice(
+              agentName: senderName,
+              text: trimmed,
+              createdMs: DateTime.now().millisecondsSinceEpoch,
+            )..received = true;
+          }
           return 1;
         }
       }
@@ -4278,22 +4392,23 @@ class AssistantService {
       );
       return 1;
     }
-    // 发消息的子代理已把球传给根：等在它身上的 wait_agent 可以返回了。
-    if (sender.isNotEmpty && sender != rootId) {
-      subAgentRegistry.markAwaitingParent(sender);
-    }
     // 根会话的代理消息由卡片抬头标注来源，正文不再重复「代理 x 发来消息」；
     // 注入给模型的文本另有一层「代理消息 · 来自 x」的框架。
     //
     // 这里刻意不唤醒：给根的代理消息是留痕通道，父会话空闲时只记录、不主动开新一轮；
     // 真正需要父会话动起来的是子代理的结算通知（[_notifySubAgentSettled] 会唤醒）。
     // 若在这里唤醒，发消息的子代理会卡在父代理的整轮生成上，而父代理很可能正等着它。
-    await postAgentNotice(
+    final delivered = await postAgentNotice(
       spaceId: spaceId,
       conversationId: conversationId,
       agentName: senderName,
+      senderId: sender,
       text: trimmed,
     );
+    // 先完成留痕和入队，再让等待方准备下一次请求。
+    if (delivered && sender.isNotEmpty && sender != rootId) {
+      subAgentRegistry.markAwaitingParent(sender);
+    }
     return 1;
   }
 
@@ -4701,9 +4816,8 @@ class AssistantService {
 
   /// 当前会话进行中的目标。
   Future<AssistantGoal?> activeGoal(String spaceId, String conversationId) {
-    return SqliteAssistantGoalStore(
-      _aiDatabaseFor(spaceId),
-    ).activeGoal(conversationId);
+    return SqliteAssistantGoalStore(_aiDatabaseFor(spaceId))
+        .activeGoal(conversationId);
   }
 
   /// 本会话是否还有进行中的子代理/团队运行。
@@ -4899,7 +5013,6 @@ class AssistantService {
         ),
         nowMs: nowMs,
       );
-      _notifyMessages(spaceId);
       final List<AssistantMessage> history = await messages(
         spaceId,
         conversationId,
@@ -5034,15 +5147,13 @@ class AssistantService {
     String spaceId,
     String conversationId,
   ) {
-    return SqliteAssistantGoalStore(
-      _aiDatabaseFor(spaceId),
-    ).worklist(conversationId);
+    return SqliteAssistantGoalStore(_aiDatabaseFor(spaceId))
+        .worklist(conversationId);
   }
 
   Future<List<AssistantGoal>> listGoals(String spaceId, String conversationId) {
-    return SqliteAssistantGoalStore(
-      _aiDatabaseFor(spaceId),
-    ).listGoals(conversationId);
+    return SqliteAssistantGoalStore(_aiDatabaseFor(spaceId))
+        .listGoals(conversationId);
   }
 
   /// 用户从目标面板明确创建；目标和计划复用现有 JSON 持久化。
@@ -5234,7 +5345,8 @@ class AssistantService {
   ) => AssistantPiSessionRef(
     conversationId: conversationId,
     agentDir: _piAgentDir(spaceId),
-    cwd: _runWorkspaces[_pendingKey(spaceId, conversationId)] ??
+    cwd:
+        _runWorkspaces[_pendingKey(spaceId, conversationId)] ??
         _workspaceFor(spaceId, config),
   );
 
@@ -5698,7 +5810,8 @@ class AssistantService {
   /// 先攒到本轮结束再开，避免打断在途回复。唤醒轮把通知作为一条 user 角色、
   /// 带 [AssistantMessage.isAgentNotice] 的消息落库，界面仍渲染成代理消息卡片。
   /// 这条通道与用户的引导/排队完全隔离：不进待发送列表，也不带「引导」标记。
-  Future<void> postAgentNotice({
+  /// 返回是否接受了新消息，去重命中时不重复唤醒等待方。
+  Future<bool> postAgentNotice({
     required String spaceId,
     required String conversationId,
     required String agentName,
@@ -5706,18 +5819,22 @@ class AssistantService {
     bool persist = true,
     bool wake = false,
     String? jobId,
+    String? senderId,
   }) async {
     final String trimmed = text.trim();
-    if (trimmed.isEmpty) return;
+    if (trimmed.isEmpty) return false;
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    if (_isDuplicateAgentNotice(
+    final reports = _runReports[(spaceId, conversationId, senderId)];
+    if (reports != null) {
+      if (reports.containsKey(trimmed)) return false;
+    } else if (_isDuplicateAgentNotice(
       spaceId,
       conversationId,
-      agentName,
+      senderId ?? agentName,
       trimmed,
       nowMs,
     )) {
-      return;
+      return false;
     }
     final String key = _pendingKey(spaceId, conversationId);
     // 唤醒判忙要算上「页面已发起、运行器已登记」的窗口，避免与用户轮次交叉。
@@ -5726,59 +5843,59 @@ class AssistantService {
       if (busy) {
         // 本轮结束时会话变空闲，再从队列里取出来开一轮。
         _enqueueWake(key, <_PendingWake>[
-          _PendingWake(agentName, trimmed, jobId: jobId),
+          _PendingWake(agentName, trimmed, jobId: jobId, persist: persist),
         ]);
-        return;
+        return true;
       }
       final bool started = await _startTerminalWake(
         spaceId,
         conversationId,
-        <_PendingWake>[_PendingWake(agentName, trimmed, jobId: jobId)],
+        <_PendingWake>[
+          _PendingWake(agentName, trimmed, jobId: jobId, persist: persist),
+        ],
       );
       if (started) {
-        return;
+        return true;
       }
       // 唤醒不可用（没有配置/网关）时退化为普通留痕，事件不丢。
     }
+    final item = _AgentNotice(
+      agentName: agentName,
+      text: trimmed,
+      createdMs: nowMs,
+    );
+    reports?[trimmed] = item;
     if (persist) {
-      // 会话已不存在（已删除、或子代理指向一个从未落库的会话）时不再留痕：
-      // 写入会撞外键约束并抛出未捕获异常，而这类通知本身已无处可显示。
-      final AssistantConversation? target = await findConversation(
-        spaceId,
-        conversationId,
+      final message = AssistantMessage(
+        role: AssistantRole.system,
+        content: trimmed,
+        isAgentNotice: true,
+        agentName: agentName,
+        createdMs: nowMs,
       );
-      if (target == null) return;
-      await append(
-        spaceId,
-        conversationId,
-        AssistantMessage(
-          role: AssistantRole.system,
-          content: trimmed,
-          isAgentNotice: true,
-          agentName: agentName,
-          createdMs: nowMs,
-        ),
-        nowMs: nowMs,
-      );
-      _notifyMessages(spaceId);
-      // 本轮仍在生成：把这条通知插进流式时间线的当前时刻，位置就是它到达的
-      // 时刻，而不是等本轮结束后堆到消息末尾。
-      activeTurn(spaceId, conversationId)?.recordInsertedMessage(
-        AssistantMessage(
-          role: AssistantRole.system,
-          content: trimmed,
-          isAgentNotice: true,
-          agentName: agentName,
-          createdMs: nowMs,
-        ),
-      );
+      try {
+        if (await findConversation(spaceId, conversationId) == null) {
+          reports?.remove(trimmed);
+          return false;
+        }
+        await append(spaceId, conversationId, message, nowMs: nowMs);
+      } catch (_) {
+        reports?.remove(trimmed);
+        _recentAgentNotices.remove((
+          spaceId,
+          conversationId,
+          senderId ?? agentName,
+          trimmed,
+        ));
+        rethrow;
+      }
+      // 留痕与流式插入使用同一条消息，切换到历史时按身份交接。
+      activeTurn(spaceId, conversationId)?.recordInsertedMessage(message);
     }
-    if (!busy) return;
-    _agentNoticeQueue
-        .putIfAbsent(key, () => <_AgentNotice>[])
-        .add(
-          _AgentNotice(agentName: agentName, text: trimmed, createdMs: nowMs),
-        );
+    if (busy) {
+      _agentNoticeQueue.putIfAbsent(key, () => <_AgentNotice>[]).add(item);
+    }
+    return true;
   }
 
   /// 当前会话是否正有一轮在跑。
@@ -5953,17 +6070,20 @@ class AssistantService {
         agentName: header,
         createdMs: nowMs,
       );
-      await append(spaceId, conversationId, notice, nowMs: nowMs);
-      appended = true;
-      _notifyMessages(spaceId);
-      // 会话仍在上一轮生成时，这条通知插进那条流的时间线，位置就是到达时刻。
-      activeTurn(spaceId, conversationId)?.recordInsertedMessage(notice);
-      // 通知本身就是这一轮的输入：先落库再取完整历史，模型看到的最后一条
-      // user 消息即该通知。
-      final List<AssistantMessage> history = await messages(
-        spaceId,
-        conversationId,
-      );
+      // 已留痕的汇报只参与本轮模型输入，混合唤醒批次中其余通知仍正常展示。
+      final visible = deliver.where((item) => item.persist).toList();
+      final history = [...await messages(spaceId, conversationId), notice];
+      if (visible.isNotEmpty) {
+        final display = visible.length == deliver.length
+            ? notice
+            : notice.copyWith(
+                agentName: visible.first.header,
+                content: visible.map((item) => item.text).join('\n\n'),
+              );
+        await append(spaceId, conversationId, display, nowMs: nowMs);
+        appended = true;
+        activeTurn(spaceId, conversationId)?.recordInsertedMessage(display);
+      }
       final AssistantRunCancellation token = AssistantRunCancellation();
       final AssistantTurnRunner runner = _trackTurn(
         spaceId: spaceId,
@@ -6039,7 +6159,7 @@ class AssistantService {
 
   /// 同一来源在去重窗口内是否已经送过同一段内容。
   ///
-  /// 键用「空间 + 会话 + 来源 + 正文长度与哈希」，窗口外的记录随下次判断一起
+  /// 键按空间、会话、来源和完整正文判等，窗口外的记录随下次判断一起
   /// 清掉，避免长会话里无限增长。
   bool _isDuplicateAgentNotice(
     String spaceId,
@@ -6049,11 +6169,9 @@ class AssistantService {
     int nowMs,
   ) {
     _recentAgentNotices.removeWhere(
-      (String _, int stamp) =>
-          nowMs - stamp > _agentNoticeDedupWindow.inMilliseconds,
+      (_, int stamp) => nowMs - stamp > _agentNoticeDedupWindow.inMilliseconds,
     );
-    final String key =
-        '$spaceId:$conversationId:$agentName:${text.length}:${text.hashCode}';
+    final key = (spaceId, conversationId, agentName, text);
     final int? previous = _recentAgentNotices[key];
     _recentAgentNotices[key] = nowMs;
     return previous != null &&
@@ -6070,7 +6188,7 @@ class AssistantService {
   ) {
     final String key = _pendingKey(spaceId, conversationId);
     List<_AgentNotice>? items = _agentNoticeInFlight[key];
-    if (items == null) {
+    if (items == null || items.isEmpty) {
       items = _agentNoticeQueue.remove(key);
       if (items != null && items.isNotEmpty) {
         _agentNoticeInFlight[key] = items;
@@ -6090,7 +6208,13 @@ class AssistantService {
 
   /// 模型请求已成功返回，清空该请求携带的代理消息。
   void _ackAgentNoticeInjections(String spaceId, String conversationId) {
-    _agentNoticeInFlight.remove(_pendingKey(spaceId, conversationId));
+    final batch = _agentNoticeInFlight.remove(
+      _pendingKey(spaceId, conversationId),
+    );
+    if (batch == null) return;
+    for (final notice in batch) {
+      notice.received = true;
+    }
   }
 
   /// 当前 run 结束后调用：依次把排队项作为新用户轮次发送。
@@ -6411,6 +6535,7 @@ class AssistantService {
     ];
     // 团队消息注入：忙的 lead 在下一模型请求即可见，模型接收后按批 ack。
     final Set<String> injectedTeamMessageIds = <String>{};
+    final Set<String> acknowledgedTeamMessageIds = <String>{};
     String? injectedTeamId;
     // 当批注入对应的 lead 成员标识；同步确认回调据此精确 ack。
     String injectedLeadMemberId = '';
@@ -6472,7 +6597,10 @@ class AssistantService {
       final _McpSession toolSession = mcp;
       final runtimeWorkspace = _workspaceFor(spaceId, config);
       final basePrompt = await loadSystemPrompt(runtimeWorkspace);
-      final piSessionExists = await _piSessionFile(spaceId, conversationId).exists();
+      final piSessionExists = await _piSessionFile(
+        spaceId,
+        conversationId,
+      ).exists();
       final session = await _piSessionFor(
         spaceId,
         conversationId,
@@ -6556,6 +6684,7 @@ class AssistantService {
               (String agentId, int timeoutMs, String until, bool includeText) =>
                   _waitAgentActivity(
                     conversationId: conversationId,
+                    cancellation: cancellation,
                     agentId: agentId,
                     timeoutMs: timeoutMs,
                     until: until,
@@ -6718,7 +6847,9 @@ class AssistantService {
             );
             final List<AssistantTeamMessage> fresh = <AssistantTeamMessage>[
               for (final AssistantTeamMessage m in unread)
-                if (!injectedTeamMessageIds.contains(m.id)) m,
+                if (!injectedTeamMessageIds.contains(m.id) &&
+                    !acknowledgedTeamMessageIds.contains(m.id))
+                  m,
             ];
             if (fresh.isNotEmpty) {
               for (final AssistantTeamMessage m in fresh) {
@@ -6795,6 +6926,7 @@ class AssistantService {
               ),
             );
           }
+          acknowledgedTeamMessageIds.addAll(injectedTeamMessageIds);
           injectedTeamMessageIds.clear();
         },
       )) {
@@ -6806,6 +6938,27 @@ class AssistantService {
             throw const AssistantTurnLimitStop();
           }
           throw AssistantChatException(describeAssistantRunError(event.error!));
+        }
+        if (event.autoCompacted) {
+          // Pi 运行中被动压缩：与手动压缩同款回执落到会话时间线，
+          // 让用户在消息流里看得到这次压缩及压缩前后的占用。
+          await recordCompactionReceipt(
+            spaceId,
+            conversationId,
+            AssistantPiCompaction(
+              conversationId: conversationId,
+              compacted: true,
+              automatic: true,
+              tokensBefore: event.tokensBefore,
+              tokensAfter: event.tokensAfter,
+            ),
+          );
+          // 侧栏立即换成压缩后的占用：压缩不产生新回复，落库消息仍是旧用量，
+          // 借用量通道把 tokensAfter 作为当次上下文规模推给界面。
+          if (event.tokensAfter > 0) {
+            yield ChatChunk(promptTokens: event.tokensAfter);
+          }
+          continue;
         }
         if (event.stopReason.isNotEmpty) {
           // 输出上限意味着本轮没能正常收尾：暂停自动续轮，等用户确认预算。
@@ -6864,12 +7017,19 @@ class AssistantService {
           yield const ChatChunk(cancelled: true, toolStatus: '已停止生成');
           continue;
         }
+        // 用量随每次模型请求下发：纯 usage 事件不带文本/工具，也要单独成块，
+        // 否则侧栏的上下文与缓存命中只在整轮结束后才更新一次。
+        final bool hasUsage =
+            event.usage != null ||
+            event.promptTokens > 0 ||
+            event.cachedTokens > 0;
         if (event.textReplacement != null ||
             event.text.isNotEmpty ||
             event.reasoning.isNotEmpty ||
             event.toolStatus.isNotEmpty ||
             event.retryAttempt > 0 ||
-            event.retryFinished) {
+            event.retryFinished ||
+            hasUsage) {
           yield ChatChunk(
             text: event.text,
             textReplacement: event.textReplacement,
@@ -6883,6 +7043,7 @@ class AssistantService {
             promptTokens: event.promptTokens,
             completionTokens: event.completionTokens,
             cachedTokens: event.cachedTokens,
+            cacheWriteTokens: event.usage?.cacheWrite ?? 0,
             retryAttempt: event.retryAttempt,
             retryMaxAttempts: event.retryMaxAttempts,
             retryDelayMs: event.retryDelayMs,
@@ -6996,7 +7157,7 @@ class AssistantService {
   /// 团队成员就是子代理：运行在跑就是运行中，结果带错就是失败。名册里存的
   /// 状态是创建时写入的旧值，拿它当真相会让正在工作的成员显示成空闲。
   AssistantTeamMemberStatus _derivedMemberStatus(AssistantTeamMember member) {
-    final Map<String, dynamic> activity = subAgentRegistry.activity(member.id);
+    final Map<String, dynamic> activity = subAgentRegistry.status(member.id);
     if (activity['exists'] == false) return AssistantTeamMemberStatus.idle;
     if (activity['finished'] != true) return AssistantTeamMemberStatus.busy;
     if ((activity['error'] as String?)?.isNotEmpty ?? false) {
@@ -7746,6 +7907,7 @@ class AssistantService {
       } else if (result.text.isNotEmpty || result.stopReason.isNotEmpty) {
         // 直接派发和收件箱唤醒都向负责人报告。提前收尾只通知进度和原因。
         final bool stopped = result.stopReason.isNotEmpty;
+        final closing = _closingReport(result);
         final snapshot = await _teamService.snapshotByTeamId(
           request.spaceId,
           team.id,
@@ -7754,8 +7916,10 @@ class AssistantService {
           (message) =>
               message.fromMemberId == member.id &&
               message.toMemberId == leadId &&
-              message.kind == AssistantTeamMessageKind.completion &&
-              message.createdMs >= startedMs,
+              message.createdMs >= startedMs &&
+              !stopped &&
+              (message.kind == AssistantTeamMessageKind.completion ||
+                  message.body.trim() == closing),
         );
         if (!alreadyReported) {
           await _teamService.sendMessage(
@@ -7765,7 +7929,7 @@ class AssistantService {
             toMemberId: leadId,
             body: [
               if (stopped) '提前收尾（${result.stopReason}）',
-              if (result.text.isNotEmpty) result.text,
+              if (closing.isNotEmpty) closing,
             ].join('\n'),
             kind: stopped
                 ? AssistantTeamMessageKind.text
@@ -7817,6 +7981,42 @@ class AssistantService {
     required Set<String> toolNames,
     AssistantRunCancellation? cancellation,
   }) {
+    // 一次成员运行中的并发重报共享实际投递结果。新运行、附件或消息类型独立处理。
+    final reports = <(String, AssistantTeamMessageKind, String), Future<int>>{};
+    final turnId =
+        'team-turn-${member.id}-${DateTime.now().microsecondsSinceEpoch}';
+    final leadId = _leadMemberIdFor(team, team.leadConversationId);
+    final rootId = AssistantSubAgentRegistry.rootIdFor(team.leadConversationId);
+    Future<int> send(
+      String targetId,
+      String text,
+      List<String> attachments,
+      AssistantTeamMessageKind kind,
+    ) async {
+      final target = targetId == rootId ? leadId : targetId;
+      if (target == member.id) throw StateError('不能给自己发消息。');
+      Future<int> deliver() => deliverAgentMessage(
+        spaceId: spaceId,
+        conversationId: team.leadConversationId,
+        senderId: member.id,
+        targetId: target,
+        text: text,
+        attachmentIds: attachments,
+        kind: kind,
+      );
+      if (target != leadId) return deliver();
+      final key = (text.trim(), kind, jsonEncode(attachments));
+      final pending = reports[key];
+      if (pending != null) return pending;
+      reports[key] = deliver();
+      try {
+        return await reports[key]!;
+      } catch (_) {
+        reports.remove(key);
+        rethrow;
+      }
+    }
+
     return DesktopToolExecutor(
       paths: paths,
       aiPaths: _aiPaths,
@@ -7825,7 +8025,7 @@ class AssistantService {
       workspaceDirectory: workspaceDirectory,
       spaceId: spaceId,
       conversationId: member.conversationId,
-      turnId: 'team-turn-${member.id}',
+      turnId: turnId,
       projectId: team.projectId,
       onMemoryChanged: () => _notifyMemory(spaceId),
       onConversationChanged: () => _notifyConversations(spaceId),
@@ -7854,21 +8054,7 @@ class AssistantService {
       subAgentToolNames: toolNames,
       // 成员给其他成员或根发消息统一走 send_message：投递逻辑（团队收件箱 /
       // 代理消息）由宿主按目标分流，与主执行器同一条路径。
-      agentMessenger:
-          (
-            String targetId,
-            String text,
-            List<String> attachmentIds,
-            AssistantTeamMessageKind kind,
-          ) => deliverAgentMessage(
-            spaceId: spaceId,
-            conversationId: team.leadConversationId,
-            senderId: member.id,
-            targetId: targetId,
-            text: text,
-            attachmentIds: attachmentIds,
-            kind: kind,
-          ),
+      agentMessenger: send,
       subAgentStarter: member.isLead
           ? (task, tools, attachmentIds, agentName, runId, forkFrom) =>
                 startSubAgent(
@@ -7878,7 +8064,7 @@ class AssistantService {
                   task: task,
                   allowedTools: tools,
                   attachmentIds: attachmentIds,
-                  parentTurnId: 'team-turn-${member.id}',
+                  parentTurnId: turnId,
                   projectId: team.projectId,
                   agentName: agentName,
                   runId: runId,
@@ -7894,6 +8080,7 @@ class AssistantService {
           ? (String agentRef, int timeoutMs, String until, bool includeText) =>
                 _waitAgentActivity(
                   conversationId: member.conversationId,
+                  cancellation: cancellation,
                   agentId: agentRef,
                   timeoutMs: timeoutMs,
                   until: until,
@@ -8627,7 +8814,7 @@ class AssistantSteerDelivery {
 
 /// 待注入的一条代理消息：子代理发来的消息或它的结束通知。
 class _AgentNotice {
-  const _AgentNotice({
+  _AgentNotice({
     required this.agentName,
     required this.text,
     required this.createdMs,
@@ -8637,13 +8824,15 @@ class _AgentNotice {
   final String agentName;
   final String text;
   final int createdMs;
+  bool received = false;
 }
 
 /// 待唤醒投递的一条后台通知：携带原始来源 header 与可选 jobId。
 class _PendingWake {
-  const _PendingWake(this.header, this.text, {this.jobId});
+  const _PendingWake(this.header, this.text, {this.jobId, this.persist = true});
   final String header;
   final String text;
+  final bool persist;
 
   /// 后台任务 id；后台终端/子代理通知为 null。排空时据此跳过已被模型观测的 job。
   final String? jobId;

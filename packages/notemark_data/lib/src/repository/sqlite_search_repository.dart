@@ -41,13 +41,18 @@ class SqliteSearchRepository implements SearchRepository {
       parameters.add(pattern);
     }
     parameters.add(limit);
+    // 只为摘要投影富文本里的可读字段，避免把块 ID、样式和路径显示给用户。
     final rows = _database.select(
-      'SELECT c.*, b.body AS body FROM content_rows c '
+      'SELECT c.*, CASE WHEN b.format = ? THEN '
+      "  (SELECT group_concat(value, ' ') FROM json_tree("
+      "    CASE WHEN json_valid(b.body) THEN b.body END, '\$.blocks') "
+      "   WHERE type = 'text' AND key IN ('text','code','name','alt','title')) "
+      'ELSE b.body END AS body FROM content_rows c '
       'LEFT JOIN content_body_rows b ON b.content_id = c.id '
       'WHERE ${where.join(' AND ')} '
       "AND (c.title LIKE ? ESCAPE '\\' $bodyCondition) "
       'ORDER BY c.updated_ms DESC LIMIT ?',
-      parameters,
+      <Object?>[ContentFormats.richTextJson, ...parameters],
     );
     return <ContentSearchHit>[for (final Row row in rows) _toHit(row, trimmed)];
   }

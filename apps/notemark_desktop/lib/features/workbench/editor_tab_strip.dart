@@ -285,7 +285,7 @@ class _WorkbenchTabStripState extends ConsumerState<WorkbenchTabStrip>
     return Container(
       height: AppControlHeight.tabStrip,
       decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
+        color: context.surfaces.canvas,
         border: bareStrip
             ? null
             : Border(

@@ -102,7 +102,7 @@ void main() {
     expect(find.text('新对话'), findsNothing);
     expect(find.text('探索未至之境'), findsOneWidget);
     expect(find.text('从一个想法开始'), findsNothing);
-    expect(find.text('随心输入，/ 唤起命令'), findsOneWidget);
+    expect(find.text('输入消息…'), findsOneWidget);
     expect(find.text('笔记与文档'), findsNothing);
     expect(find.text('待办与计划'), findsNothing);
     expect(find.text('项目与代码'), findsNothing);
@@ -118,7 +118,7 @@ void main() {
     expect(find.text('变更'), findsNothing);
   });
 
-  testWidgets('输入区是居中悬浮胶囊，正文底部带渐进渐隐', (WidgetTester tester) async {
+  testWidgets('输入区居中，正文底部渐隐，权限与模型放在同一工具栏', (WidgetTester tester) async {
     tester.view.physicalSize = const ui.Size(1600, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -167,17 +167,15 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    // 胶囊：一块实心填充加极大圆角，不描边也不投影。
     final Finder capsule = find.byKey(_composerCapsuleKey);
     expect(capsule, findsOneWidget);
     final Container capsuleBox = tester.widget<Container>(capsule);
     final BoxDecoration decoration = capsuleBox.decoration! as BoxDecoration;
     expect(
       decoration.borderRadius,
-      BorderRadius.circular(AppRadius.capsule),
-      reason: '输入条用极大圆角构成胶囊，而非普通输入框',
+      BorderRadius.circular(AppRadius.xl),
     );
-    expect(decoration.border, isNull, reason: '胶囊不描边：层次只靠填充色与画布的明度差');
+    expect(decoration.border?.dimensions, const EdgeInsets.all(1));
     expect(decoration.boxShadow, isNull, reason: '胶囊不投影：避免与正文之间出现硬边阴影');
     expect(capsuleBox.clipBehavior, Clip.antiAlias);
 
@@ -231,7 +229,7 @@ void main() {
       reason: '模型标签后跟下拉箭头',
     );
 
-    // 单行胶囊：「+」、占位输入、模型下拉、发送同处一行，四者纵向重叠。
+    // 输入和工具都在同一个表面内。
     for (final Finder part in <Finder>[
       find.byType(TextField),
       modelPill,
@@ -245,7 +243,6 @@ void main() {
     }
     final Rect inputRect = tester.getRect(find.byType(TextField));
     final Rect modelRect = tester.getRect(modelPill);
-    // 单行判据：四者纵向范围互相重叠，且自左向右排列。
     for (final Rect part in <Rect>[inputRect, modelRect, sendRect, plusRect]) {
       expect(
         part.center.dy,
@@ -253,36 +250,15 @@ void main() {
         reason: '每个控件都落在胶囊内',
       );
     }
-    expect(inputRect.top, lessThan(modelRect.bottom));
-    expect(modelRect.top, lessThan(inputRect.bottom));
-    expect(modelRect.top, lessThan(sendRect.bottom));
-    expect(inputRect.left, greaterThan(plusRect.right));
-    expect(modelRect.left, greaterThan(inputRect.right));
-    expect(sendRect.left, greaterThan(modelRect.right));
-    // 胶囊高度贴近单行高度：不是纵向堆叠的多行卡片。
-    expect(
-      capsuleRect.height,
-      lessThan(AppControlHeight.large * 2),
-      reason: '单行胶囊高度应远小于两行控件高度之和',
-    );
-
-    // 权限入口仍在，且移到卡片下方、居中。
-    final Finder permissionChip = find.byKey(
-      const ValueKey<String>('assistant-permission-chip'),
-    );
-    expect(permissionChip, findsOneWidget);
-    expect(
-      tester.getRect(permissionChip).top,
-      greaterThan(capsuleRect.bottom),
-      reason: '权限入口不再挤占胶囊内的正文宽度',
-    );
-    expect(
-      find.ancestor(
-        of: permissionChip,
-        matching: find.byKey(_composerCapsuleKey),
-      ),
-      findsNothing,
-    );
+    final permission = tester.getRect(find.byKey(const ValueKey('assistant-permission-chip')));
+    expect(inputRect.bottom, lessThanOrEqualTo(plusRect.top));
+    expect(plusRect.right, lessThanOrEqualTo(permission.left));
+    expect(permission.right, lessThanOrEqualTo(modelRect.left));
+    expect(modelRect.right, lessThan(sendRect.left));
+    for (final part in [plusRect, permission, modelRect]) {
+      expect(part.center.dy, closeTo(sendRect.center.dy, 1));
+    }
+    expect(capsuleRect.height, lessThan(120));
 
     // 卡片下方不再有免责说明行：只保留权限入口与（可选的）状态行。
     expect(
@@ -358,7 +334,7 @@ void main() {
     );
     final BoxDecoration decoration = capsuleBox.decoration! as BoxDecoration;
     final ColorScheme scheme = NotemarkTheme.dark().colorScheme;
-    // 不描边也不投影，卡片只能靠填充色与画布拉开层次：必须比画布亮。
+    // 深色主题下输入面板比画布亮。
     expect(
       decoration.color,
       isNot(scheme.surfaceContainerLowest),
@@ -369,7 +345,7 @@ void main() {
       greaterThan(scheme.surfaceContainerLowest.computeLuminance()),
       reason: '卡片比画布更亮，层次方向正确',
     );
-    expect(decoration.border, isNull);
+    expect(decoration.border?.dimensions, const EdgeInsets.all(1));
     expect(decoration.boxShadow, isNull);
     expect(tester.takeException(), isNull);
   });
@@ -743,7 +719,7 @@ void main() {
     expect(find.text('开始一段新对话'), findsNothing);
 
     // composer：工作空间条 + 输入区 + 权限标签 + 模型 pill + 发送。
-    expect(find.text('随心输入，/ 唤起命令'), findsOneWidget);
+    expect(find.text('输入消息…'), findsOneWidget);
     expect(find.byTooltip('执行权限 · 只读'), findsOneWidget);
     expect(find.byTooltip('模型与推理档位'), findsOneWidget);
     expect(find.byTooltip('添加附件'), findsOneWidget);
@@ -1494,7 +1470,7 @@ void main() {
     expect(find.text('直接发送'), findsWidgets, reason: '消息已进入会话');
   });
 
-  testWidgets('输入换行后工具栏下沉到第二行，单行时仍在同一行', (WidgetTester tester) async {
+  testWidgets('输入换行后工具栏保持位置并保留焦点', (WidgetTester tester) async {
     tester.view.physicalSize = const ui.Size(1200, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -1548,16 +1524,10 @@ void main() {
     final Finder model = find.byTooltip('模型与推理档位');
     final Finder send = find.byTooltip('发送');
 
-    // 单行：输入与工具在同一行，四者纵向重叠。
     await tester.enterText(input, '短输入');
     await tester.pumpAndSettle();
-    final Rect inlineInput = tester.getRect(input);
     final Rect inlinePlus = tester.getRect(plus);
-    expect(
-      inlinePlus.center.dy,
-      inInclusiveRange(inlineInput.top, inlineInput.bottom),
-      reason: '单行时「+」与输入在同一行',
-    );
+    expect(inlinePlus.top, greaterThanOrEqualTo(tester.getRect(input).bottom));
 
     // 换行：输入占满整条卡片宽度，工具行整体落到输入下方。
     await tester.enterText(input, 'a' * 110);
@@ -1586,16 +1556,10 @@ void main() {
       reason: '换行后正文改用整条卡片宽度',
     );
 
-    // 渐变回单行：工具行回到同一行，焦点与内容都不丢。
+    expect(wrappedPlus.center.dy, closeTo(inlinePlus.center.dy, 1));
     await tester.enterText(input, '短输入');
     await tester.pumpAndSettle();
-    final Rect backInput = tester.getRect(find.byType(TextField));
-    final Rect backPlus = tester.getRect(plus);
-    expect(
-      backPlus.center.dy,
-      inInclusiveRange(backInput.top, backInput.bottom),
-      reason: '内容缩回一行后工具栏回到同一行',
-    );
+    expect(tester.getRect(plus), inlinePlus);
     final EditableText editable = tester.widget<EditableText>(
       find.byType(EditableText),
     );

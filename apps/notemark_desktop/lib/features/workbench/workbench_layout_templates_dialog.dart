@@ -87,7 +87,7 @@ class _WorkbenchLayoutTemplatesDialogState
             const SizedBox(height: AppSpacing.md),
             Expanded(
               child: templatesValue.isLoading
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const Center(child: NotemarkLoading())
                   : templates.isEmpty
                   ? Center(
                       child: Text(

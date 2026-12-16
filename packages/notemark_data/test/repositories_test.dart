@@ -98,6 +98,34 @@ void main() {
     expect(byBody.single.snippet, contains('生命周期'));
   });
 
+  test('富文本搜索摘要显示段落、表格与代码，异常数据回退到标题', () async {
+    await content.insert(
+      document('rich', title: '笔记样例'),
+      body: const ContentBody(
+        contentId: 'rich',
+        format: ContentFormats.richTextJson,
+        body: '{"version":1,"blocks":['
+            '{"id":"hidden","inlines":[{"text":"第一段"}]},'
+            '{"table":{"rows":[{"cells":[{"inlines":[{"text":"表格内容"}]}]}]}},'
+            '{"code":"print(123)"}]}',
+        updatedMs: 100,
+      ),
+    );
+    final result = (await search.search('表格内容')).single;
+    expect(result.snippet, '第一段 表格内容 print(123)');
+    expect((await search.search('笔记样例')).single.snippet, result.snippet);
+    await content.insert(
+      document('broken', title: '无正文'),
+      body: const ContentBody(
+        contentId: 'broken',
+        format: ContentFormats.richTextJson,
+        body: '{"blocks":',
+        updatedMs: 100,
+      ),
+    );
+    expect((await search.search('无正文')).single.snippet, '无正文');
+  });
+
   test('待办增删改与统计', () async {
     const TodoItem item = TodoItem(
       id: 't1',

@@ -1286,7 +1286,7 @@ class _AssistantChatGptLoginDialogState
                 ),
               )
             else if (_loading && code == null) ...<Widget>[
-              const CircularProgressIndicator(),
+              const NotemarkLoading(),
               const SizedBox(height: AppSpacing.md),
               const Text('正在请求设备码…'),
             ] else if (code != null) ...<Widget>[

@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
@@ -11,10 +9,10 @@ import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_application/notemark_application.dart';
 import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
-import 'package:notemark_richtext/notemark_richtext.dart';
+import 'package:path/path.dart' as p;
 
 import '../../infrastructure/notification_service.dart';
-import '../../infrastructure/rich_clipboard_reader.dart';
+import '../../infrastructure/attachment_clipboard.dart';
 import '../../shared/file_drop_target.dart';
 import '../../shared/format.dart';
 
@@ -29,6 +27,7 @@ import 'assistant_transcript.dart';
 import 'assistant_transcript_view.dart';
 import 'assistant_message_view.dart';
 import 'assistant_run_activity.dart';
+import 'assistant_attachment_strip.dart';
 import 'assistant_composer_capsule.dart';
 import 'assistant_model_menu.dart';
 import 'assistant_slash_menu.dart';
@@ -55,7 +54,8 @@ const String _noAnswerTruncatedNotice = '本轮只产出了思考，没有正文
 const String _clipboardPasteNotice = '未读到可粘贴的文件、图片或文本，请重新复制后再试。';
 
 /// 判断一条错误是否为剪贴板空提示，决定是否走浮窗而不是行内占位。
-bool isClipboardPasteNotice(String? message) => message == _clipboardPasteNotice;
+bool isClipboardPasteNotice(String? message) =>
+    message == _clipboardPasteNotice;
 
 /// 提前收尾的提示文案：按结束种类给出不同说明，未分类时回落到通用句式。
 String _earlyStopNotice(String reason, {String kind = ''}) {
@@ -66,6 +66,11 @@ String _earlyStopNotice(String reason, {String kind = ''}) {
   }
   return '本轮因「$reason」提前收尾，已生成的内容与工具记录已保留。';
 }
+
+final assistantClipboardProvider =
+    Provider<Future<AttachmentClipboardData> Function()>(
+      (ref) => readAttachmentClipboard,
+    );
 
 /// AGENT：会话列表、流式对话与供应商设置。
 class AssistantPage extends ConsumerStatefulWidget {
@@ -177,14 +182,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
   List<AssistantAttachmentReference> _attachments =
       <AssistantAttachmentReference>[];
 
-  /// 附件浮层：挂在输入框上方，不占布局高度，添加附件不会顶偏输入区与主界面。
-  final OverlayPortalController _attachmentOverlay = OverlayPortalController();
-  // 分栏重排可能在同一帧重新挂载输入区。浮层跟随页面移动，保持控制器绑定。
-  final GlobalKey _attachmentOverlayKey = GlobalKey();
-  final LayerLink _attachmentLink = LayerLink();
-
-  /// 正在读取剪贴板：避免长按或连续按键重复导入。
-  bool _pastingClipboard = false;
+  // 标签页隐藏时外层会卸载原生拖放区域，保留内部输入与焦点节点。
+  final _composerKey = GlobalKey();
+  bool _importing = false;
+  bool _showImportProgress = false;
 
   bool _dragging = false;
   bool _showConversationList = true;
@@ -206,6 +207,12 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
 
   /// 与 [_activityContextTokens] 同一次请求的缓存命中量。
   int _activityCachedTokens = 0;
+
+  /// 本轮最近一次模型请求的实时用量，随请求到达覆盖更新。
+  ///
+  /// 记录所属会话，切到别的会话后不再沿用，自动回落到落库消息推导。
+  AssistantTurnUsage? _liveTurnUsage;
+  String? _liveUsageConversationId;
 
   String _status = '';
 
@@ -274,6 +281,9 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!NotemarkDropAcceptance.of(context)) {
+      _dragging = false;
+    }
   }
 
   @override
@@ -347,7 +357,27 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     _turnRunner = runner;
     _cancellation = runner.cancellation;
     runner.stream.addListener(_onRunnerStream);
+    runner.usage.addListener(_onRunnerUsage);
     _onRunnerStream();
+    _onRunnerUsage();
+  }
+
+  /// 每次模型请求带回新用量：更新侧栏当场占用与缓存命中。
+  ///
+  /// 用量一请求才变一次，不像正文那样逐帧到达，因此这里整页重建不会拖住
+  /// 流式渲染；侧栏据此实时刷新，而不是等到整轮结束落库后才跳变。
+  void _onRunnerUsage() {
+    final AssistantTurnRunner? runner = _turnRunner;
+    if (runner == null || !mounted) return;
+    final AssistantTurnUsage? usage = runner.usage.value;
+    if (identical(usage, _liveTurnUsage) &&
+        runner.conversationId == _liveUsageConversationId) {
+      return;
+    }
+    setState(() {
+      _liveTurnUsage = usage;
+      _liveUsageConversationId = runner.conversationId;
+    });
   }
 
   /// 流式快照到达：正文与工具卡都走 [_stream] 单独通知，不重建整页。
@@ -365,6 +395,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
   /// 取消订阅（页面销毁或运行结束）；运行本身继续。
   void _detachTurnRunner() {
     _turnRunner?.stream.removeListener(_onRunnerStream);
+    _turnRunner?.usage.removeListener(_onRunnerUsage);
     _turnRunner = null;
   }
 
@@ -515,19 +546,33 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
   }
 
   Future<void> _bootstrap() async {
+    if (!mounted) return;
     final SpaceDescriptor? space = ref.read(activeSpaceProvider);
     if (space == null) {
-      setState(() => _loading = false);
       return;
     }
-    // 进入/切换空间先回到加载占位，避免旧会话内容与新空间数据交替闪现。
-    if (mounted && !_loading) setState(() => _loading = true);
+    final token = ++_openToken;
+    if (_spaceId != null && _spaceId != space.id) {
+      _closeModelMenu();
+      _input.clear();
+      setState(() {
+        _loading = true;
+        _messagesLoading = false;
+        _conversationId = null;
+        _attachments = [];
+        _pendingTurns = [];
+        _pendingError = '';
+        _conversations = [];
+        _messages = [];
+        _error = null;
+      });
+    }
     _spaceId = space.id;
     _teamRefreshGeneration++;
     final AssistantService service = ref.read(assistantServiceProvider);
     final String? requestedId = widget.conversationId;
-    // 设置、会话列表与首屏会话的消息相互独立，并行读取：进入时不再先等会话
-    // 列表、再单独发一次会话读取。预取失败当作没有预取，由 _open 重读并报错。
+    // 独立标签页不展示索引，只查询这一条会话，和消息、子代理历史并行读取。
+    final single = requestedId != null && !_showConversationList;
     final Future<List<AssistantMessage>?>? prefetchedMessages =
         requestedId == null
         ? null
@@ -550,13 +595,18 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     List<AssistantMessage>? firstMessages;
     bool firstSubAgentsRestored = false;
     try {
-      final List<Object?> results =
-          await Future.wait<Object?>(<Future<Object?>>[
-            ref.read(assistantSettingsProvider.future),
-            service.listConversations(space.id),
-            ?prefetchedMessages,
-            ?prefetchedSubAgents,
-          ]);
+      final List<Object?> results = await Future.wait<Object?>(
+        <Future<Object?>>[
+          ref.read(assistantSettingsProvider.future),
+          single
+              ? service
+                    .findConversation(space.id, requestedId)
+                    .then((item) => <AssistantConversation>[?item])
+              : service.listConversations(space.id),
+          ?prefetchedMessages,
+          ?prefetchedSubAgents,
+        ],
+      );
       final AssistantSettingsSnapshot settings =
           results[0]! as AssistantSettingsSnapshot;
       config = settings.config;
@@ -569,19 +619,22 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
         firstSubAgentsRestored = results[3] as bool;
       }
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && token == _openToken) {
+        setState(() {
+          _loading = false;
+          _error = '加载会话失败，请稍后重试。';
+        });
+      }
       return;
     }
-    if (!mounted) {
+    if (!mounted || token != _openToken) {
       return;
     }
-    // 先落到布局（加载态转到消息区占位）：会话列表与消息骨架同帧出现，
-    // 不再经过“整页 spinner → 空态 → 内容”的跳变。
     setState(() {
       _config = config;
       _instructions = instructions;
       _conversations = conversations;
-      _loading = false;
+      _loading = requestedId != null || conversations.isNotEmpty;
     });
     if (requestedId != null) {
       // 已经在列表里的会话不必再单独查一次；列表没包含时才回退到直读。
@@ -592,10 +645,15 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
           break;
         }
       }
-      requested ??= await service.findConversation(space.id, requestedId);
-      if (!mounted) return;
+      if (!single) {
+        requested ??= await service.findConversation(space.id, requestedId);
+      }
+      if (!mounted || token != _openToken) return;
       if (requested == null) {
-        setState(() => _error = '会话不存在或已被删除。');
+        setState(() {
+          _loading = false;
+          _error = '会话不存在或已被删除。';
+        });
       } else {
         if (!_conversations.any(
           (AssistantConversation item) => item.id == requested!.id,
@@ -654,18 +712,20 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
         }
       } else {
         // 子代理历史与消息相互独立，并行读取以缩短进入会话的等待。
-        final List<Object?> results =
-            await Future.wait<Object?>(<Future<Object?>>[
-              service
-                  .restoreSubAgents(spaceId, conversation.id)
-                  .then<Object?>((_) => null),
-              service.messages(spaceId, conversation.id),
-            ]);
+        final List<Object?> results = await Future.wait<Object?>(
+          <Future<Object?>>[
+            service
+                .restoreSubAgents(spaceId, conversation.id)
+                .then<Object?>((_) => null),
+            service.messages(spaceId, conversation.id),
+          ],
+        );
         messages = results[1]! as List<AssistantMessage>;
       }
     } catch (_) {
       if (mounted && openToken == _openToken) {
         setState(() {
+          _loading = false;
           _messagesLoading = false;
           _error = '加载会话失败，请稍后重试。';
         });
@@ -677,7 +737,22 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     }
     // 切换会话：结束仍在等待的提问，避免回答落到新会话。
     _abandonQuestion();
+    final base =
+        ref.read(assistantSettingsProvider).value?.config ??
+        service.cachedActiveConfig;
     setState(() {
+      if (_conversationId != null && _conversationId != conversation.id) {
+        _attachments = [];
+      }
+      if (base != null) {
+        _config = service.configForLoadedConversation(conversation, base);
+        _modelProfiles = service.cachedProviderProfiles ?? const [];
+        final profileId = conversation.providerProfileId.trim();
+        _modelActiveProfileId = profileId.isEmpty
+            ? service.cachedActiveProviderId ?? ''
+            : profileId;
+        _modelSelectionGeneration++;
+      }
       if (_conversationId != conversation.id &&
           conversation.initialDraft.isNotEmpty) {
         _input.value = TextEditingValue(
@@ -701,6 +776,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
       _messages = projection.messages;
       _toolResults = projection.toolResults;
       _toolImages = projection.toolImages;
+      _loading = false;
       _messagesLoading = false;
       _error = null;
       _pendingTurns = ref
@@ -713,8 +789,9 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     ref
         .read(assistantCurrentConversationProvider.notifier)
         .setCurrent(conversation.id);
-    // 模型与推理档位随会话：切换到该会话时用它的选择，不沿用上一个会话的。
-    await _applyConversationModel(spaceId, conversation.id);
+    if (base == null) {
+      unawaited(_applyConversationModel(spaceId, conversation.id));
+    }
     // 该会话在关闭标签页期间仍在后台运行：重新接管流式视图与停止入口。
     _attachRunningTurn(spaceId, conversation.id);
     // 提问展示器绑定到当前会话：其他会话的提问继续挂起，等它们的页面回来。
@@ -1039,6 +1116,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     setState(() {
       // 新建会话使任何进行中的会话打开作废，避免旧读取晚到覆盖新会话。
       _openToken++;
+      _loading = false;
       _messagesLoading = false;
       _conversations = <AssistantConversation>[conversation, ..._conversations];
       _conversationId = conversation.id;
@@ -1126,6 +1204,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
 
   /// 生成中按下发送：按设置把当前输入作为引导注入或排队轮次。
   void _submitWhileRunning() {
+    if (_importing) return;
     if (_sendWhileRunning == AssistantSendWhileRunning.steer) {
       _steer();
     } else {
@@ -1135,6 +1214,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
 
   /// Cmd/Ctrl+Enter：生成中使用与设置相反的行为，空闲时等同于发送。
   void _submitWhileRunningAlternate() {
+    if (_importing) return;
     if (!_sending) {
       unawaited(_send());
       return;
@@ -1361,6 +1441,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     String? explicitText,
     bool retryFromHistory = false,
   }) async {
+    if (_importing || _loading || _messagesLoading) return;
     final String text = explicitText ?? _input.text.trim();
     final String? spaceId = _spaceId;
     final AiProviderConfig? config = _config;
@@ -1435,6 +1516,9 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
       _streamEpoch++;
       // 新一轮请求会带回真实用量，压缩时的占用覆盖到此为止。
       _contextTokensOverride = null;
+      // 旧轮的实时监测值不再代表新一轮；等新请求到达再写入。
+      _liveTurnUsage = null;
+      _liveUsageConversationId = null;
       if (explicitText == null) {
         _input.clear();
         _attachments = <AssistantAttachmentReference>[];
@@ -1886,23 +1970,11 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     final String? spaceId = _spaceId;
     if (spaceId == null) return null;
     final AssistantService service = ref.read(assistantServiceProvider);
-    final Directory temp = await Directory.systemTemp.createTemp(
-      'notemark-question-',
-    );
-    final File file = File('${temp.path}/pasted.png');
     try {
-      await file.writeAsBytes(bytes, flush: true);
-      final AssistantAttachmentReference reference = await service
-          .importAttachment(spaceId, file.path);
+      final reference = await service.importClipboardImage(spaceId, bytes);
       return QuestionPastedImage(reference: reference, bytes: bytes);
     } on Object {
       return null;
-    } finally {
-      try {
-        await temp.delete(recursive: true);
-      } on FileSystemException {
-        // 临时目录清理失败不影响已导入的附件。
-      }
     }
   }
 
@@ -2100,15 +2172,13 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     final AssistantService service = ref.read(assistantServiceProvider);
     final String? spaceId = _spaceId;
     if (spaceId == null || spaceId.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('请先选择数据空间。')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请先选择数据空间。')));
       return;
     }
     if (!service.subAgentRegistry.contains(member.id)) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('该成员暂无可查看的运行记录')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('该成员暂无可查看的运行记录')));
       return;
     }
     unawaited(
@@ -2193,153 +2263,92 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
   }
 
   Future<void> _handleDrop(NotemarkDropDetails details) async {
-    final String? spaceId = _spaceId;
-    if (spaceId == null) {
-      setState(() => _error = '请先选择数据空间。');
-      return;
-    }
-    final AssistantService service = ref.read(assistantServiceProvider);
-    for (final file in details.files) {
-      try {
-        final AssistantAttachmentReference reference = await service
-            .importAttachment(spaceId, file.path);
-        if (!mounted) {
-          return;
-        }
-        setState(() {
-          _attachments = <AssistantAttachmentReference>[
-            ..._attachments,
-            reference,
-          ];
-          _dragging = false;
-        });
-      } catch (error) {
-        if (mounted) {
-          setState(() => _error = '$error');
-        }
-      }
-    }
+    if (_dragging) setState(() => _dragging = false);
+    if (details.files.isEmpty) return;
+    await _importAttachments(paths: details.files.map((file) => file.path));
   }
 
   Future<void> _pickAttachments() async {
-    final String? spaceId = _spaceId;
-    if (spaceId == null) {
-      setState(() => _error = '请先选择数据空间。');
-      return;
-    }
-    final XFile? file = await openFile();
-    if (file == null) {
-      return;
-    }
-    try {
-      final AssistantAttachmentReference reference = await ref
-          .read(assistantServiceProvider)
-          .importAttachment(spaceId, file.path);
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _attachments = <AssistantAttachmentReference>[
-          ..._attachments,
-          reference,
-        ];
-        _error = null;
-      });
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() => _error = '$error');
-      }
-    }
+    final int token = _openToken;
+    final files = await openFiles();
+    if (!mounted || token != _openToken || files.isEmpty) return;
+    await _importAttachments(paths: files.map((file) => file.path));
   }
 
-  /// 粘贴：剪贴板里有图片或本地文件就导入为附件，否则退回纯文本插入。
-  ///
-  /// 图片先落到临时文件再交给附件导入，复用与拖放、文件选择一致的登记路径；
-  /// 纯文本由本方法插入，保证接管 Ctrl+V 后文本仍落入当前光标位置。
-  Future<void> _pasteIntoComposer() async {
-    if (_pastingClipboard) return;
+  Future<void> _pasteIntoComposer() => _importAttachments(paste: true);
+
+  /// 拖放、选择和粘贴共用同一次批量更新。导入期间禁止提交半份草稿。
+  Future<void> _importAttachments({
+    Iterable<String> paths = const [],
+    bool paste = false,
+  }) async {
+    if (_importing || _loading || _messagesLoading) return;
     final String? spaceId = _spaceId;
-    final String? conversationId = _conversationId;
-    bool stillCurrent() =>
-        mounted && _spaceId == spaceId && _conversationId == conversationId;
-    _pastingClipboard = true;
-    Directory? pastedTemp;
+    if (spaceId == null) return;
+    final int token = _openToken;
+    bool current() => _spaceId == spaceId && token == _openToken;
+    final service = ref.read(assistantServiceProvider);
+    _importing = true;
+    final feedback = Timer(const Duration(milliseconds: 140), () {
+      if (mounted && current()) setState(() => _showImportProgress = true);
+    });
     try {
-      final RichClipboardReader reader = RichClipboardReader(
-        importImage: (Uint8List bytes) async {
-          final Directory temp = await Directory.systemTemp.createTemp(
-            'notemark-paste-',
-          );
-          pastedTemp = temp;
-          final File file = File('${temp.path}/pasted.png');
-          await file.writeAsBytes(bytes, flush: true);
-          return file.path;
-        },
-      );
-      final RichClipboardData? data = await reader.read();
-      if (!stillCurrent()) return;
-      final List<String> paths = <String>[
-        ...?data?.filePaths,
-        if (data?.imageSource case final String imagePath) imagePath,
-      ];
-      if (paths.isNotEmpty && spaceId != null) {
-        final AssistantService service = ref.read(assistantServiceProvider);
-        final List<AssistantAttachmentReference> imported =
-            <AssistantAttachmentReference>[];
-        String? importError;
-        for (final String path in paths) {
-          try {
-            imported.add(await service.importAttachment(spaceId, path));
-          } on Object catch (error) {
-            importError = '$error';
+      final imported = <AssistantAttachmentReference>[];
+      if (paste) {
+        final data = await ref.read(assistantClipboardProvider)();
+        if (!mounted || !current()) return;
+        paths = data.files;
+        if (paths.isEmpty) {
+          final image = data.image;
+          if (image != null) {
+            imported.add(await service.importClipboardImage(spaceId, image));
+          } else {
+            final text =
+                data.text ??
+                (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+            if (!mounted || !current()) return;
+            if (text != null && text.isNotEmpty) {
+              _insertComposerText(text);
+            } else {
+              NotemarkToast.show(
+                context,
+                _clipboardPasteNotice,
+                tone: NotemarkTone.warning,
+              );
+            }
+            return;
           }
-          if (!stillCurrent()) return;
         }
-        setState(() {
-          _attachments = <AssistantAttachmentReference>[
-            ..._attachments,
-            ...imported,
-          ];
-          _error = importError;
-        });
-        return;
       }
-      final String? text =
-          data?.text ??
-          (paths.isEmpty
-              ? (await Clipboard.getData(Clipboard.kTextPlain))?.text
-              : null);
-      if (!stillCurrent()) return;
-      if (text != null && text.isNotEmpty) {
-        _insertComposerText(text);
-        return;
-      }
-      final String notice = paths.isNotEmpty
-          ? '请先选择数据空间。'
-          : _clipboardPasteNotice;
-      if (isClipboardPasteNotice(notice)) {
-        // 粘贴空结果只是一瞬的操作反馈，浮窗呈现，不在输入区上方占位。
-        if (mounted) {
-          NotemarkToast.show(
-            context,
-            notice,
-            tone: NotemarkTone.danger,
-          );
+      final failed = <String>[];
+      for (final path in paths) {
+        if (!mounted || !current()) return;
+        try {
+          imported.add(await service.importAttachment(spaceId, path));
+        } on Object {
+          failed.add(p.basename(path));
         }
-      } else {
-        setState(() => _error = notice);
+      }
+      if (!mounted || !current()) return;
+      if (imported.isNotEmpty) {
+        setState(() => _attachments = [..._attachments, ...imported]);
+      }
+      if (failed.isNotEmpty) {
+        NotemarkToast.show(
+          context,
+          '未能添加 ${failed.first}${failed.length > 1 ? ' 等 ${failed.length} 个文件' : ''}',
+          tone: NotemarkTone.danger,
+        );
       }
     } on Object catch (error) {
-      if (stillCurrent()) setState(() => _error = '$error');
+      if (mounted && current()) {
+        NotemarkToast.show(context, '添加附件失败：$error', tone: NotemarkTone.danger);
+      }
     } finally {
-      _pastingClipboard = false;
-      final Directory? temp = pastedTemp;
-      if (temp != null) {
-        try {
-          await temp.delete(recursive: true);
-        } on FileSystemException {
-          // 临时目录清理失败不影响已导入的附件。
-        }
+      feedback.cancel();
+      _importing = false;
+      if (mounted && _showImportProgress) {
+        setState(() => _showImportProgress = false);
       }
     }
   }
@@ -2615,7 +2624,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
       assistantSettingsProvider,
       (_, AsyncValue<AssistantSettingsSnapshot> next) {
         final AssistantSettingsSnapshot? settings = next.asData?.value;
-        if (settings != null && mounted) {
+        if (settings != null && mounted && !_loading) {
           final String? spaceId = _spaceId;
           final String? conversationId = _conversationId;
           if (spaceId != null && conversationId != null) {
@@ -2642,11 +2651,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
       }
     });
     final ThemeData theme = Theme.of(context);
-    if (_loading) {
-      // 整体加载用与真实布局同形的骨架，避免整页 spinner 弹出后再重排。
-      return _buildLoadingSkeleton(theme);
-    }
-    if (space == null) {
+    if (space == null &&
+        !ref.watch(spaceManagerProvider.select((state) => state.isLoading))) {
       return const Center(child: Text('尚未选择数据空间。'));
     }
     // 累计用量：本会话所有请求之和，仅作「累计消耗」展示。
@@ -2666,11 +2672,21 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     final ({int used, int cached}) contextUsage = assistantContextUsage(
       _messages,
     );
-    // 压缩后、下一次模型请求之前，侧栏以 Pi 报告的新占用为准。
-    _activityContextTokens = _contextTokensOverride ?? contextUsage.used;
-    _activityCachedTokens = _contextTokensOverride != null
-        ? 0
-        : contextUsage.cached;
+    // 依次取：本轮最近一次模型请求的实时用量 > 压缩后的额度估算 > 落库推导。
+    // 实时用量随每次请求到达即刷新侧栏，不再等到整轮结束。
+    final AssistantTurnUsage? liveUsage =
+        _liveTurnUsage != null && _liveUsageConversationId == _conversationId
+        ? _liveTurnUsage
+        : null;
+    if (liveUsage != null) {
+      _activityContextTokens = liveUsage.contextTokens;
+      _activityCachedTokens = liveUsage.cachedTokens;
+    } else {
+      _activityContextTokens = _contextTokensOverride ?? contextUsage.used;
+      _activityCachedTokens = _contextTokensOverride != null
+          ? 0
+          : contextUsage.cached;
+    }
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         // 浮层在窄窗下会盖掉过多正文，低于阈值时既不开浮层也不显示徽标，
@@ -2681,7 +2697,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
         final bool showIndex =
             _showConversationList && constraints.maxWidth >= 620;
         return ColoredBox(
-          color: theme.colorScheme.surfaceContainerLowest,
+          color: context.surfaces.canvas,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
@@ -2705,7 +2721,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
                                 // 活动栏浮层：不占消息区宽度，收起时只留一枚贴边徽标。
                                 // 右侧让出 [AppScrollbar.floatingInset]：消息滚动条的
                                 // 拇指贴在最外缘，浮层只按通用留白摆会压在拇指上。
-                                if (_config != null &&
+                                if (space != null &&
+                                    _config != null &&
                                     _spaceId != null &&
                                     showActivities)
                                   Positioned(
@@ -2765,8 +2782,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
                               ],
                             ),
                           ),
-                          if (_error != null &&
-                              !isClipboardPasteNotice(_error))
+                          if (_error != null && !isClipboardPasteNotice(_error))
                             Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: AppSpacing.xl,
@@ -2780,7 +2796,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
                               ),
                             ),
                           if (_pendingQuestion == null)
-                            _buildComposer(theme)
+                            _buildComposer(theme, space?.id)
                           else
                             _buildQuestionPanel(theme),
                         ],
@@ -2904,7 +2920,9 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
             ),
           ),
           Expanded(
-            child: _conversations.isEmpty
+            child: _loading
+                ? const SizedBox.shrink()
+                : _conversations.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(AppSpacing.lg),
@@ -2955,242 +2973,63 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     );
   }
 
-  Widget _buildComposer(ThemeData theme) {
-    final ColorScheme scheme = theme.colorScheme;
-    final AiProviderConfig? config = _config;
-    final String modeLabel = config == null ? '只读' : _modeLabel(config.mode);
-    // 应用数据权限被关闭的条目数：chip 上用次要文字提示，全部授权时不显示。
-    final int closedPermissions = config?.dataPermissions.closedCount ?? 0;
-    final String closedHint = closedPermissions > 0
-        ? ' · $closedPermissions 项关闭'
-        : '';
-    final String status = _status.isNotEmpty ? _status : '';
+  Widget _buildComposer(ThemeData theme, String? spaceId) {
+    // 消息区读取只控制内容占位，不应锁住输入框。输入草稿可以在会话读取
+    // 期间继续编辑，发送时再由 _send 的加载态守卫阻止半份会话提交。
+    final loadingMessages = _loading || _messagesLoading;
+    final worklistId =
+        _conversationId ?? (_loading ? widget.conversationId : null);
     return NotemarkFileDropTarget(
-      onDragEntered: (_) => setState(() => _dragging = true),
-      onDragExited: () => setState(() => _dragging = false),
-      onDragDone: (details) => unawaited(_handleDrop(details)),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.xl,
-          AppSpacing.md,
-          AppSpacing.xl,
-          AppSpacing.md,
-        ),
-        decoration: _dragging
-            ? BoxDecoration(color: scheme.primary.withValues(alpha: 0.08))
-            : null,
-        // 卡片宽度按内容区收敛并居中：窗口很宽时不再拉成一条通栏底栏。
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: AppLayout.assistantComposer,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                if (_pendingTurns.isNotEmpty || _pendingError.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                    child: _PendingQueuePanel(
-                      key: const ValueKey<String>('pending-queue-panel'),
-                      items: _pendingTurns,
-                      error: _pendingError,
-                      onSend: _resumePendingQueue,
-                      onCancel: _cancelPending,
-                    ),
-                  ),
-                // 附件浮层的锚点放在工作清单卡片之前：浮层向上展开时底边贴卡片
-                // 顶边，不会盖住卡片内容；斜杠浮层另贴输入框上沿，两者隔着卡片。
-                _buildAttachmentOverlay(),
-                if (_conversationId != null)
-                  AssistantWorklistCard(
-                    service: ref.read(assistantServiceProvider),
-                    spaceId: _spaceId,
-                    conversationId: _conversationId,
-                    refreshKey: (_contentEpoch, _sending),
-                    onOpen: _openGoalPanel,
-                  ),
-                _buildComposerCapsule(theme: theme, config: config),
-                // 卡片下方一行极小的权限入口：保留原有功能，但不再挤占单行胶囊的正文宽度。
-                Padding(
-                  padding: const EdgeInsets.only(top: AppSpacing.sm),
-                  child: Center(
-                    child: _buildPermissionChip(
-                      theme: theme,
-                      scheme: scheme,
-                      modeLabel: modeLabel,
-                      closedHint: closedHint,
-                    ),
-                  ),
-                ),
-                // 状态提示按行展开收起：出现时只显示状态，不顶开胶囊。
-                NotemarkAnimatedExpand(
-                  expanded: status.isNotEmpty || _config == null,
-                  duration: AppDuration.fast,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: AppSpacing.xs + 2),
-                    child: Text(
-                      status.isEmpty ? '未配置模型' : status,
-                      key: const ValueKey<String>('assistant-composer-status'),
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 附件浮层：贴在输入框上方，读取浮层时不占 composer 的布局高度。
-  ///
-  /// 附件增删只翻动浮层显隐，不改变消息区与输入卡片的占位，避免选图、贴图的
-  /// 瞬间主界面被顶开。浮层与输入框同宽，左缘对齐，向上展开。
-  Widget _buildAttachmentOverlay() {
-    // 浮层显隐跟随附件数量：有附件时显示，清空后收起。show/hide 不能在 build
-    // 期间调用，排到帧末，与输入框的斜杠浮层用同一套做法。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final bool shouldShow = _attachments.isNotEmpty;
-      if (shouldShow == _attachmentOverlay.isShowing) return;
-      if (shouldShow) {
-        _attachmentOverlay.show();
-      } else {
-        _attachmentOverlay.hide();
-      }
-    });
-    return OverlayPortal(
-      key: _attachmentOverlayKey,
-      controller: _attachmentOverlay,
-      overlayChildBuilder: (BuildContext context) {
-        if (_attachments.isEmpty) return const SizedBox.shrink();
-        return CompositedTransformFollower(
-          link: _attachmentLink,
-          showWhenUnlinked: false,
-          targetAnchor: Alignment.topLeft,
-          followerAnchor: Alignment.bottomLeft,
-          offset: const Offset(0, -AppSpacing.xs),
-          child: Align(
-            alignment: Alignment.bottomLeft,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: AppLayout.assistantComposer),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: Theme.of(context).colorScheme.shadow.withValues(alpha: 0.16),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(AppSpacing.sm),
-                  child: Wrap(
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.sm,
-                    children: <Widget>[
-                      for (final AssistantAttachmentReference attachment
-                          in _attachments)
-                        _AttachmentChip(
-                          attachment: attachment,
-                          onDeleted: () {
-                            setState(() {
-                              _attachments = _attachments
-                                  .where(
-                                    (AssistantAttachmentReference item) =>
-                                        item.id != attachment.id,
-                                  )
-                                  .toList();
-                            });
-                          },
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
+      onDragEntered: (_) {
+        if (!loadingMessages && !_importing) {
+          setState(() => _dragging = true);
+        }
       },
-      child: CompositedTransformTarget(
-        link: _attachmentLink,
-        child: const SizedBox(width: double.infinity, height: 0),
-      ),
-    );
-  }
-
-  /// 执行权限入口：卡片下方一行极小的文字标签，点击打开应用权限面板。
-  ///
-  /// 默认只有次要文字色、无底色也无图标，安静得像一行附注；悬停时才浮出
-  /// 一层极淡底色并提亮文字。仅在「全部权限」档用警示色，因为它意味着
-  /// 不再拦截任何写入。
-  Widget _buildPermissionChip({
-    required ThemeData theme,
-    required ColorScheme scheme,
-    required String modeLabel,
-    required String closedHint,
-  }) {
-    final Color color = _modeColor(theme);
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 260),
-      child: Tooltip(
-        message: '执行权限 · $modeLabel$closedHint',
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(AppRadius.pill),
-          child: InkWell(
-            key: const ValueKey<String>('assistant-permission-chip'),
-            borderRadius: BorderRadius.circular(AppRadius.pill),
-            // 显式悬停色优先于主题值，需自己过拖拽隔离，拖动划过的滚动条时
-            // 不会把这行标签点亮。
-            hoverColor: notemarkHoverColor(
-              scheme.onSurface.withValues(alpha: 0.05),
-            ),
-            onTap: () => unawaited(_openPermissionPanel()),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.sm,
-                vertical: AppSpacing.xxs,
+      onDragExited: () {
+        if (_dragging) setState(() => _dragging = false);
+      },
+      onDragDone: (details) => unawaited(_handleDrop(details)),
+      child: RepaintBoundary(
+        key: _composerKey,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AppLayout.assistantComposer,
               ),
-              child: Row(
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Flexible(
-                    child: Text(
-                      modeLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: color.withValues(alpha: 0.9),
-                        letterSpacing: 0.2,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_pendingTurns.isNotEmpty || _pendingError.isNotEmpty)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 130),
+                      child: SingleChildScrollView(
+                        primary: false,
+                        padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                        child: _PendingQueuePanel(
+                          key: const ValueKey('pending-queue-panel'),
+                          items: _pendingTurns,
+                          error: _pendingError,
+                          onSend: _resumePendingQueue,
+                          onCancel: _cancelPending,
+                        ),
                       ),
                     ),
+                  if (worklistId != null)
+                    AssistantWorklistCard(
+                      service: ref.read(assistantServiceProvider),
+                      spaceId: spaceId,
+                      conversationId: worklistId,
+                      refreshKey: _sending,
+                      onOpen: loadingMessages ? null : _openGoalPanel,
+                    ),
+                  _buildComposerCapsule(
+                    theme,
+                    _config,
+                    loadingMessages: loadingMessages,
                   ),
-                  if (closedHint.isNotEmpty)
-                    Flexible(
-                      child: Text(
-                        closedHint,
-                        key: const ValueKey<String>(
-                          'assistant-permission-chip-closed',
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
-                        ),
-                      ),
-                    ),
                 ],
               ),
             ),
@@ -3200,14 +3039,124 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     );
   }
 
-  /// 悬浮胶囊卡片：单行时「+」、输入、模型与发送同处一行；输入换行后正文占满
-  /// 整条卡片宽度，工具栏（「+」与模型、发送）下沉到下一行。
-  ///
-  /// 模型弹层的入口与浮层在胶囊外层组合：入口在工具栏内，浮层挂在 Overlay 上
-  /// 贴住入口向上展开，展开与收起都不改变胶囊的布局占位。
-  Widget _buildComposerCapsule({
-    required ThemeData theme,
-    required AiProviderConfig? config,
+  Widget _composerControls(ThemeData theme, AiProviderConfig config) {
+    final scheme = theme.colorScheme;
+    final label = _modeLabel(config.mode);
+    final closed = config.dataPermissions.closedCount;
+    final hint = closed > 0 ? ' · $closed 项关闭' : '';
+    final status = _showImportProgress ? '正在添加附件…' : _status;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 124;
+        final showCount = closed > 0 && constraints.maxWidth >= 210;
+        final statusWidth = status.isEmpty
+            ? 0.0
+            : compact
+            ? 18.0
+            : 42.0;
+        return Row(
+          children: [
+            Tooltip(
+              message: '执行权限 · $label$hint',
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  key: const ValueKey('assistant-permission-chip'),
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  onTap: () => unawaited(_openPermissionPanel()),
+                  child: Container(
+                    height: AppControlHeight.iconButton,
+                    constraints: BoxConstraints(
+                      maxWidth: (constraints.maxWidth - statusWidth).clamp(
+                        0.0,
+                        constraints.maxWidth,
+                      ),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        LucideIcon(
+                          'shield',
+                          size: 15,
+                          color:
+                              config.mode == AssistantPermissionMode.fullAccess
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
+                        if (!compact) ...[
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (showCount)
+                          Flexible(
+                            child: Text(
+                              hint,
+                              key: const ValueKey(
+                                'assistant-permission-chip-closed',
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (status.isNotEmpty)
+              Expanded(
+                child: Tooltip(
+                  message: status,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const SizedBox.square(
+                        dimension: 14,
+                        child: FittedBox(child: NotemarkLoading()),
+                      ),
+                      if (!compact)
+                        Flexible(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            child: Text(
+                              status,
+                              key: const ValueKey('assistant-composer-status'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildComposerCapsule(
+    ThemeData theme,
+    AiProviderConfig? config, {
+    required bool loadingMessages,
   }) {
     // 胶囊里只显示模型与档位：供应商前缀（如「自定义/」）在窄宽度下会挤掉
     // 真正有信息量的模型名，供应商仍可在弹层里看到与切换。
@@ -3236,13 +3185,17 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
         }
         return AssistantComposerPrimaryButton(
           icon: 'arrow-up',
-          filled: hasInput,
+          filled: hasInput && !_showImportProgress && !loadingMessages,
           tooltip: _sending
               ? (_sendWhileRunning == AssistantSendWhileRunning.steer
                     ? '发送 · 引导（本轮下一步生效）'
                     : '发送 · 排队（本轮结束后发送）')
               : '发送',
-          onPressed: _sending ? _submitWhileRunning : _send,
+          onPressed: _showImportProgress || loadingMessages
+              ? null
+              : _sending
+              ? _submitWhileRunning
+              : _send,
         );
       },
     );
@@ -3266,44 +3219,45 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
       },
       child: AssistantComposerCapsule(
         controller: _input,
+        enabled: true,
+        dragging: _dragging,
+        attachments: _attachments.isEmpty
+            ? null
+            : AssistantAttachmentStrip(
+                items: _attachments,
+                directory: _markdownAttachments!,
+                onRemove: (id) => setState(() {
+                  _attachments = _attachments
+                      .where((item) => item.id != id)
+                      .toList();
+                }),
+              ),
+        controls: loadingMessages || config == null
+            ? null
+            : _composerControls(theme, config),
         hintText: _sending
             ? (_sendWhileRunning == AssistantSendWhileRunning.steer
-                  ? '生成中：发送将插话（下一步生效），Ctrl+Enter 排队'
-                  : '生成中：发送将排队，Ctrl+Enter 插话')
-            : '随心输入，/ 唤起命令',
+                  ? '补充本轮要求…'
+                  : '写入下一条消息…')
+            : '输入消息…',
         onSubmit: _sending ? _submitWhileRunning : _send,
         onAlternateSubmit: _submitWhileRunningAlternate,
-        onPickAttachments: _sending
+        onPickAttachments: _showImportProgress
             ? null
             : () => unawaited(_pickAttachments()),
-        model: AssistantModelPill(
-          controller: _modelMenu,
-          modelLabel: modelLabel,
-          reasoningLabel: reasoningLabel,
-          enabled: config != null,
-        ),
-        modelLabel: modelLabel,
-        reasoningLabel: reasoningLabel,
+        model: loadingMessages
+            ? const SizedBox(width: 100)
+            : AssistantModelPill(
+                controller: _modelMenu,
+                modelLabel: modelLabel,
+                reasoningLabel: reasoningLabel,
+                enabled: config != null,
+              ),
         send: send,
         slashController: _slash,
         onSlashQuery: () => unawaited(_loadSlashCommands()),
         onPasteClipboard: _pasteIntoComposer,
       ),
-    );
-  }
-
-  /// 权限标签的颜色：全部权限用降饱和的警示色，其余走次要文字色。
-  ///
-  /// 这里不直接取满饱和度的危险红：这是一行安静的附注，不是错误提示，
-  /// 满饱和色会在空旷的底部区域抢走视线。
-  Color _modeColor(ThemeData theme) {
-    final ColorScheme scheme = theme.colorScheme;
-    if (_config?.mode != AssistantPermissionMode.fullAccess) {
-      return scheme.onSurfaceVariant;
-    }
-    return Color.alphaBlend(
-      AppToneColor.of(AppTone.red, theme.brightness).withValues(alpha: 0.62),
-      scheme.onSurfaceVariant,
     );
   }
 
@@ -3330,10 +3284,11 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
       AssistantSteerMessageTrail(message: message, spaceId: _spaceId);
 
   Widget _buildMessages() {
-    // 正在载入即将显示的会话且尚无内容：显示骨架占位，
-    // 不经过“暂无消息”空态，避免进入/切换会话时的一瞬间闪现。
-    if (_messagesLoading && _messages.isEmpty) {
-      return const _AssistantMessagesSkeleton();
+    // 快速读取不显示加载动效，重读时保留已有的会话内容。
+    if (_loading ||
+        _spaceId == null ||
+        (_messagesLoading && _messages.isEmpty)) {
+      return const Center(child: NotemarkLoading());
     }
     // 条目装配、底部渐隐、贴底跟随与「回到最新」全部由 [AssistantTranscriptView]
     // 承担：子代理只读详情复用同一份实现，两处行为不会再分叉。
@@ -3371,159 +3326,17 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
       fadeExtent: 40,
     );
   }
-
-  /// 整体加载骨架：与真实两栏布局同形（会话索引 + 消息区），
-  /// 数据到达后直接填充内容，不再出现“整页 spinner → 重排”的跳变。
-  Widget _buildLoadingSkeleton(ThemeData theme) {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final bool showIndex = constraints.maxWidth >= 620;
-        // 骨架使用静态占位（冻结骨架自身的呼吸动画）：避免加载期间的持续
-        // 闪烁，也不让常驻动画影响其它帧调度。
-        return TickerMode(
-          enabled: false,
-          child: ColoredBox(
-            color: theme.colorScheme.surfaceContainerLowest,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                if (showIndex) ...<Widget>[
-                  SizedBox(
-                    width: 228,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            AppSpacing.md,
-                            AppSpacing.md,
-                            AppSpacing.md,
-                            AppSpacing.sm,
-                          ),
-                          child: NotemarkSkeleton(width: 96, height: 14),
-                        ),
-                        const Expanded(
-                          child: SingleChildScrollView(
-                            physics: NeverScrollableScrollPhysics(),
-                            child: NotemarkSkeletonList(rows: 8),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  VerticalDivider(
-                    width: 1,
-                    color: theme.colorScheme.outlineVariant,
-                  ),
-                ],
-                const Expanded(child: _AssistantMessagesSkeleton()),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
 }
 
-/// 新会话空态：正文区域居中的大字标语。
 class _AssistantEmptyState extends StatelessWidget {
   const _AssistantEmptyState();
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    return Center(
-      child: Text(
-        '探索未至之境',
-        textAlign: TextAlign.center,
-        style: theme.textTheme.headlineLarge?.copyWith(
-          fontWeight: FontWeight.w600,
-          height: 1.3,
-        ),
-      ),
-    );
-  }
-}
-
-/// 已选附件：胶囊上方的一枚小胶囊，显示文件名并可一键移除。
-///
-/// 悬停时底色略微加深、移除按钮由暗转亮，让「可以去掉这一项」不必靠常驻的
-/// 删除图标表达。
-class _AttachmentChip extends StatefulWidget {
-  const _AttachmentChip({required this.attachment, required this.onDeleted});
-
-  final AssistantAttachmentReference attachment;
-  final VoidCallback onDeleted;
-
-  @override
-  State<_AttachmentChip> createState() => _AttachmentChipState();
-}
-
-class _AttachmentChipState extends State<_AttachmentChip> {
-  bool _hovering = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final double hover = _hovering ? 1 : 0;
-    return NotemarkHoverRegion(
-      onEnter: (_) => setState(() => _hovering = true),
-      onExit: (_) => setState(() => _hovering = false),
-      child: AnimatedContainer(
-        duration: AppMotion.of(context, AppDuration.fast),
-        curve: AppDuration.easeStandard,
-        constraints: const BoxConstraints(maxWidth: 260),
-        height: AppControlHeight.chip,
-        padding: const EdgeInsets.only(
-          left: AppSpacing.sm,
-          right: AppSpacing.xxs,
-        ),
-        decoration: BoxDecoration(
-          color: scheme.onSurface.withValues(alpha: _hovering ? 0.09 : 0.05),
-          borderRadius: BorderRadius.circular(AppRadius.pill),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            IconTheme(
-              data: IconThemeData(size: 13, color: scheme.onSurfaceVariant),
-              child: const LucideIcon('paperclip'),
-            ),
-            const SizedBox(width: AppSpacing.xs + 2),
-            Flexible(
-              child: Text(
-                widget.attachment.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurface,
-                ),
-              ),
-            ),
-            const SizedBox(width: AppSpacing.xxs),
-            SizedBox.square(
-              dimension: 20,
-              child: NotemarkInteractive(
-                onTap: widget.onDeleted,
-                builder:
-                    (BuildContext context, NotemarkInteractionState state) {
-                      final double tint = math.max(hover, state.hover);
-                      return Center(
-                        child: LucideIcon(
-                          'x',
-                          size: 12,
-                          color: scheme.onSurfaceVariant.withValues(
-                            alpha: 0.55 + 0.45 * tint,
-                          ),
-                        ),
-                      );
-                    },
-              ),
-            ),
-          ],
-        ),
+    return const Center(
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        child: NotemarkGreeting('探索未至之境'),
       ),
     );
   }
@@ -4042,57 +3855,4 @@ class _QuestionGroup {
   final int count;
   final Completer<List<AssistantQuestionAnswer>> completer =
       Completer<List<AssistantQuestionAnswer>>();
-}
-
-/// 会话消息区的加载骨架：用左右交替的占位块模拟真实消息排版，
-/// 占位期间保持与内容一致的版式，避免进入/切换会话时“空态→内容”的闪现。
-class _AssistantMessagesSkeleton extends StatelessWidget {
-  const _AssistantMessagesSkeleton();
-
-  @override
-  Widget build(BuildContext context) {
-    Widget assistantLine(double widthFactor, {double height = 12}) => Align(
-      alignment: Alignment.centerLeft,
-      child: FractionallySizedBox(
-        widthFactor: widthFactor,
-        child: NotemarkSkeleton(height: height, radius: AppRadius.sm),
-      ),
-    );
-    Widget userLine(double widthFactor) => Align(
-      alignment: Alignment.centerRight,
-      child: FractionallySizedBox(
-        widthFactor: widthFactor,
-        child: NotemarkSkeleton(height: 14, radius: AppRadius.lg),
-      ),
-    );
-    return TickerMode(
-      // 冻结骨架自身的呼吸动画：静态占位不闪烁。
-      enabled: false,
-      child: ListView(
-        physics: const NeverScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.xl,
-          AppSpacing.md,
-          AppSpacing.xl,
-          AppSpacing.sm,
-        ),
-        children: <Widget>[
-          const SizedBox(height: AppSpacing.lg),
-          userLine(0.42),
-          const SizedBox(height: AppSpacing.xl),
-          assistantLine(0.9),
-          const SizedBox(height: AppSpacing.sm),
-          assistantLine(0.78),
-          const SizedBox(height: AppSpacing.sm),
-          assistantLine(0.52),
-          const SizedBox(height: AppSpacing.xxl),
-          userLine(0.3),
-          const SizedBox(height: AppSpacing.xl),
-          assistantLine(0.85),
-          const SizedBox(height: AppSpacing.sm),
-          assistantLine(0.66),
-        ],
-      ),
-    );
-  }
 }

@@ -24,6 +24,8 @@ class _NoticeGateway implements AssistantAgentGateway {
   final Completer<void> parentPrepareDone = Completer<void>();
   final List<List<AssistantMessage>> injections = <List<AssistantMessage>>[];
   int prepareCallsBeforeAck = 1;
+  final List<AssistantMessage> childSteps = [];
+  Future<void> Function()? report;
   Completer<void>? _releaseParent;
 
   @override
@@ -49,6 +51,10 @@ class _NoticeGateway implements AssistantAgentGateway {
     AiProviderConfig? requestConfig,
   }) async* {
     if (request.systemPrompt.contains('协作树根为“lead”')) {
+      await report?.call();
+      for (final step in childSteps) {
+        await onMessage?.call(step);
+      }
       yield const AssistantRunEvent(text: '子代理结论：改动已完成', done: true);
       return;
     }
@@ -76,6 +82,7 @@ class _NoticeGateway implements AssistantAgentGateway {
 /// 立即响应的 fake：子代理轮次直接给结论，父轮直接结束并记录，用于验证空闲唤醒。
 class _AutoWakeGateway implements AssistantAgentGateway {
   final List<ChatRequest> parentRequests = <ChatRequest>[];
+  Future<void> Function()? report;
   final List<AssistantMessage?> inputs = <AssistantMessage?>[];
 
   @override
@@ -101,6 +108,7 @@ class _AutoWakeGateway implements AssistantAgentGateway {
     AiProviderConfig? requestConfig,
   }) async* {
     if (request.systemPrompt.contains('协作树根为“lead”')) {
+      await report?.call();
       yield const AssistantRunEvent(text: '子代理结论：改动已完成', done: true);
       return;
     }
@@ -136,9 +144,8 @@ void main() {
     final NotemarkDatabase database = NotemarkDatabase.openSpace(
       paths.databaseFile(spaceId),
     );
-    await SqliteAssistantRepository(
-      database,
-    ).createConversation(id: conversationId, title: '会话1', nowMs: 1);
+    await SqliteAssistantRepository(database)
+        .createConversation(id: conversationId, title: '会话1', nowMs: 1);
     database.close();
   });
 
@@ -156,9 +163,8 @@ void main() {
       paths.databaseFile(spaceId),
     );
     try {
-      return await SqliteAssistantRepository(
-        database,
-      ).listMessages(conversationId);
+      return await SqliteAssistantRepository(database)
+          .listMessages(conversationId);
     } finally {
       database.close();
     }
@@ -337,6 +343,122 @@ void main() {
     await service.waitForIdle(spaceId, conversationId);
   });
 
+  test('子代理主动汇报后结尾重复同一结论，忙碌父轮只收到一份', () async {
+    final gateway = _NoticeGateway()
+      ..report = () async {
+        await service.deliverAgentMessage(
+          spaceId: spaceId,
+          conversationId: conversationId,
+          senderId: 'focus',
+          targetId: AssistantSubAgentRegistry.rootIdFor(conversationId),
+          text: '子代理结论：改动已完成',
+        );
+      };
+    final run = startHeldTurn(gateway);
+    await gateway.parentStarted.future;
+    await service.runSubAgent(
+      spaceId: spaceId,
+      conversationId: conversationId,
+      config: config,
+      task: '复核',
+      runId: 'focus',
+      parentId: AssistantSubAgentRegistry.rootIdFor(conversationId),
+      allowedTools: const {},
+      agentName: 'focus-chain',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    gateway.releaseParent();
+    await run;
+    final notices = (await loadMessages()).where((m) => m.isAgentNotice);
+    expect(notices, hasLength(1));
+    final reports = gateway.injections.single.where(
+      (m) => m.content.contains('改动已完成'),
+    );
+    expect(reports, hasLength(1));
+    expect(reports.single.content, contains('focus-chain'));
+  });
+
+  test('结论只转发最后的答复，保留主动汇报之外的新增信息', () async {
+    final gateway = _NoticeGateway();
+    gateway.childSteps.addAll(const [
+      AssistantMessage(
+        role: AssistantRole.assistant,
+        content: '检查过程',
+        toolCalls: [
+          AssistantToolCall(id: 'x', name: 'read', argumentsJson: '{}'),
+        ],
+      ),
+      AssistantMessage(
+        role: AssistantRole.tool,
+        content: '工具结果',
+        toolCallId: 'x',
+      ),
+      AssistantMessage(
+        role: AssistantRole.assistant,
+        content: '焦点检查通过，附加验证也通过',
+      ),
+    ]);
+    gateway.report = () async {
+      await service.deliverAgentMessage(
+        spaceId: spaceId,
+        conversationId: conversationId,
+        senderId: 'verify',
+        targetId: AssistantSubAgentRegistry.rootIdFor(conversationId),
+        text: '焦点检查通过',
+      );
+    };
+    final run = startHeldTurn(gateway);
+    await gateway.parentStarted.future;
+    final result = await service.runSubAgent(
+      spaceId: spaceId,
+      conversationId: conversationId,
+      config: config,
+      task: '复核',
+      runId: 'verify',
+      allowedTools: const {},
+      parentId: AssistantSubAgentRegistry.rootIdFor(conversationId),
+      agentName: 'verify',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    gateway.releaseParent();
+    await run;
+    final notices = (await loadMessages()).where((m) => m.isAgentNotice);
+    expect(notices, hasLength(2));
+    expect(result.text, contains('检查过程'));
+    expect(notices.last.content, contains('附加验证也通过'));
+    expect(joinContents(gateway.injections.single), isNot(contains('检查过程')));
+  });
+
+  test('空闲时主动报告和结论相同，只显示一次且父轮仍收到结论', () async {
+    final gateway = _AutoWakeGateway()
+      ..report = () async {
+        await service.deliverAgentMessage(
+          spaceId: spaceId,
+          conversationId: conversationId,
+          senderId: 'idle',
+          targetId: AssistantSubAgentRegistry.rootIdFor(conversationId),
+          text: '子代理结论：改动已完成',
+        );
+      };
+    service.gatewayFactory = (_) => gateway;
+    await service.saveConfig(config);
+    await service.runSubAgent(
+      spaceId: spaceId,
+      conversationId: conversationId,
+      config: config,
+      task: '复核',
+      runId: 'idle',
+      parentId: AssistantSubAgentRegistry.rootIdFor(conversationId),
+      allowedTools: const {},
+      agentName: 'focus-chain',
+    );
+    for (int i = 0; i < 100 && gateway.inputs.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(gateway.inputs.single?.content, contains('改动已完成'));
+    expect((await loadMessages()).where((m) => m.isAgentNotice), hasLength(1));
+  });
+
   test('子代理完成时父会话空闲：完成通知作为下一步输入自动唤醒一轮', () async {
     final _AutoWakeGateway gateway = _AutoWakeGateway();
     service.gatewayFactory = (AiProviderConfig _) => gateway;
@@ -368,8 +490,7 @@ void main() {
     expect(
       stored.where(
         (AssistantMessage m) =>
-            m.isAgentNotice &&
-            m.content.contains('【子代理结束】settler：已完成'),
+            m.isAgentNotice && m.content.contains('【子代理结束】settler：已完成'),
       ),
       isNotEmpty,
     );
@@ -388,15 +509,13 @@ void main() {
     );
 
     // 未结束：settled 等到超时，返回当前快照。
-    final Map<String, dynamic> running =
-        jsonDecode(
-              await service.waitAgentActivityForTest(
-                conversationId: conversationId,
-                agentId: 'wait-target',
-                timeoutMs: 60,
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> running = jsonDecode(
+      await service.waitAgentActivityForTest(
+        conversationId: conversationId,
+        agentId: 'wait-target',
+        timeoutMs: 60,
+      ),
+    ) as Map<String, dynamic>;
     expect(running['timed_out'], isTrue);
     expect(running['until'], 'settled');
     final Map<String, dynamic> runningAgent =
@@ -415,15 +534,13 @@ void main() {
         cancelled: false,
       ),
     );
-    final Map<String, dynamic> settled =
-        jsonDecode(
-              await service.waitAgentActivityForTest(
-                conversationId: conversationId,
-                agentId: 'wait-target',
-                timeoutMs: 5000,
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> settled = jsonDecode(
+      await service.waitAgentActivityForTest(
+        conversationId: conversationId,
+        agentId: 'wait-target',
+        timeoutMs: 5000,
+      ),
+    ) as Map<String, dynamic>;
     expect(settled['timed_out'], isFalse);
     final Map<String, dynamic> settledAgent =
         (settled['agents'] as List<dynamic>).single as Map<String, dynamic>;
@@ -452,16 +569,14 @@ void main() {
         );
       }),
     );
-    final Map<String, dynamic> progressed =
-        jsonDecode(
-              await service.waitAgentActivityForTest(
-                conversationId: conversationId,
-                agentId: 'progress-target',
-                timeoutMs: 5000,
-                until: 'progress',
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> progressed = jsonDecode(
+      await service.waitAgentActivityForTest(
+        conversationId: conversationId,
+        agentId: 'progress-target',
+        timeoutMs: 5000,
+        until: 'progress',
+      ),
+    ) as Map<String, dynamic>;
     expect(progressed['timed_out'], isFalse);
     expect(progressed['until'], 'progress');
     final Map<String, dynamic> progressedAgent =
@@ -489,15 +604,13 @@ void main() {
     );
 
     // 模型按名称等待：名称解析成运行标识后才参与等待。
-    final Map<String, dynamic> byName =
-        jsonDecode(
-              await service.waitAgentActivityForTest(
-                conversationId: conversationId,
-                agentId: 'reviewer',
-                timeoutMs: 200,
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> byName = jsonDecode(
+      await service.waitAgentActivityForTest(
+        conversationId: conversationId,
+        agentId: 'reviewer',
+        timeoutMs: 200,
+      ),
+    ) as Map<String, dynamic>;
     expect(byName['ok'], isTrue);
     expect(byName['timed_out'], isFalse);
     final Map<String, dynamic> agent =
@@ -507,16 +620,67 @@ void main() {
     expect(agent['finished'], isTrue);
   });
 
+  test('wait_agent 按名称等待时，目标交棒立即返回且忽略其他会话', () async {
+    final registry = service.subAgentRegistry;
+    registry.registerStart(
+      'run-1',
+      conversationId: conversationId,
+      parentId: AssistantSubAgentRegistry.rootIdFor(conversationId),
+      agentName: 'focus-chain',
+    );
+    final pending = service.waitAgentActivityForTest(
+      conversationId: conversationId,
+      agentId: 'focus-chain',
+      timeoutMs: 500,
+    );
+    registry.registerStart('run-2', conversationId: 'other');
+    registry.markAwaitingParent('run-1');
+    final result = jsonDecode(await pending) as Map<String, dynamic>;
+    expect(result['timedOut'], isFalse);
+  });
+
+  test('wait_agent 等任意代理时不被已结束的历史记录反复唤醒', () async {
+    final registry = service.subAgentRegistry;
+    registry.registerStart('old', conversationId: conversationId);
+    registry.registerResult(
+      AssistantSubAgentResult(
+        id: 'old',
+        text: '结束',
+        toolCalls: 0,
+        cancelled: false,
+      ),
+    );
+    registry.registerStart('running', conversationId: conversationId);
+    Future<Map<String, dynamic>> poll() async => jsonDecode(
+      await service.waitAgentActivityForTest(
+        conversationId: conversationId,
+        agentId: '',
+        timeoutMs: 0,
+      ),
+    ) as Map<String, dynamic>;
+    expect((await poll())['timed_out'], isTrue);
+    registry.markAwaitingParent('running');
+    expect((await poll())['timed_out'], isFalse);
+    expect((await poll())['timed_out'], isTrue);
+    registry.registerResult(
+      AssistantSubAgentResult(
+        id: 'running',
+        text: '结束',
+        toolCalls: 0,
+        cancelled: false,
+      ),
+    );
+    expect((await poll())['timed_out'], isFalse);
+  });
+
   test('wait_agent：未知名称直接报错，不空等到超时', () async {
-    final Map<String, dynamic> unknown =
-        jsonDecode(
-              await service.waitAgentActivityForTest(
-                conversationId: conversationId,
-                agentId: 'no-such-agent',
-                timeoutMs: 5000,
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> unknown = jsonDecode(
+      await service.waitAgentActivityForTest(
+        conversationId: conversationId,
+        agentId: 'no-such-agent',
+        timeoutMs: 5000,
+      ),
+    ) as Map<String, dynamic>;
     expect(unknown['ok'], isFalse);
     expect(unknown['code'], 'unknown_agent');
     expect(unknown['retriable'], isFalse);
@@ -545,20 +709,52 @@ void main() {
         ),
       ),
     );
-    final Map<String, dynamic> settled =
-        jsonDecode(
-              await service.waitAgentActivityForTest(
-                conversationId: conversationId,
-                agentId: 'handoff',
-                timeoutMs: 5000,
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> settled = jsonDecode(
+      await service.waitAgentActivityForTest(
+        conversationId: conversationId,
+        agentId: 'handoff',
+        timeoutMs: 5000,
+      ),
+    ) as Map<String, dynamic>;
     expect(settled['timed_out'], isFalse);
     final Map<String, dynamic> agent =
         (settled['agents'] as List<dynamic>).single as Map<String, dynamic>;
     // 运行本身没结束，但已经把消息送到根，等待即可返回。
     expect(agent['finished'], isFalse);
+    final next = jsonDecode(
+      await service.waitAgentActivityForTest(
+        conversationId: conversationId,
+        agentId: 'handoff',
+        timeoutMs: 0,
+      ),
+    ) as Map<String, dynamic>;
+    expect(next['timed_out'], isTrue, reason: '同一条汇报只能唤醒一次等待');
+    expect(agent['awaitingParent'], isTrue);
+    Future<void> report(String text) async {
+      await service.deliverAgentMessage(
+        spaceId: spaceId,
+        conversationId: conversationId,
+        senderId: 'handoff',
+        targetId: rootId,
+        text: text,
+      );
+    }
+
+    await report('结果已就绪');
+    expect(
+      registry.status('handoff')['awaitingParent'],
+      isFalse,
+      reason: '已被去重的重报不能产生新的等待信号',
+    );
+    await report('需要确认下一步');
+    final again = jsonDecode(
+      await service.waitAgentActivityForTest(
+        conversationId: conversationId,
+        agentId: 'handoff',
+        timeoutMs: 0,
+      ),
+    ) as Map<String, dynamic>;
+    expect(again['timed_out'], isFalse, reason: '新汇报仍须唤醒');
   });
 
   test('运行快照不回传任务全文，正文默认截断', () {
@@ -616,6 +812,23 @@ void main() {
     );
     final List<AssistantMessage> after = await loadMessages();
     expect(after.where((AssistantMessage m) => m.isAgentNotice), hasLength(3));
+  });
+
+  test('代理消息落库只产生一次消息变化通知', () async {
+    final List<String> changes = <String>[];
+    final StreamSubscription<String> subscription = service.messageChanges
+        .listen(changes.add);
+    addTearDown(subscription.cancel);
+
+    await service.postAgentNotice(
+      spaceId: spaceId,
+      conversationId: conversationId,
+      agentName: 'sub-notify',
+      text: '只通知一次',
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(changes, <String>[spaceId]);
   });
 
   test('代理消息不能投递到其他会话的子代理', () async {

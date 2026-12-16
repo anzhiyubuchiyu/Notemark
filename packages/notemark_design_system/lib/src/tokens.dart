@@ -24,11 +24,11 @@ abstract final class AppSpacing {
 /// 多行展开后仍保持大圆角而不会退化成普通输入框。
 abstract final class AppRadius {
   static const double xs = 4;
-  static const double sm = 6;
-  static const double md = 8;
-  static const double lg = 12;
-  static const double xl = 16;
-  static const double xxl = 16;
+  static const double sm = 7;
+  static const double md = 9;
+  static const double lg = 14;
+  static const double xl = 18;
+  static const double xxl = 18;
   static const double workspaceTab = 11;
   static const double capsule = 28;
   static const double pill = 980;
@@ -163,13 +163,13 @@ abstract final class AppLayout {
 abstract final class AppDuration {
   static const Duration fast = Duration(milliseconds: 120);
   static const Duration normal = Duration(milliseconds: 200);
-  static const Duration slow = Duration(milliseconds: 320);
+  static const Duration slow = Duration(milliseconds: 280);
 
   /// 时长是否为零：交叉淡入、图标切换这类过渡在零时长下直接换内容。
   static bool isZero(Duration duration) => duration <= Duration.zero;
 
   /// 减速曲线：快速启动、平缓收束，不产生回弹。
-  static const Cubic easeStandard = Cubic(0.32, 0.72, 0, 1);
+  static const Cubic easeStandard = Cubic(0.22, 0.68, 0.18, 1);
 
   /// 进入曲线：用于面板与弹层的展开。
   static const Cubic easeEnter = Cubic(0.2, 0, 0, 1);
@@ -196,7 +196,7 @@ abstract final class AppMotion {
       Duration(microseconds: (duration.inMicroseconds * 0.65).round());
 
   /// 列表交错进入的步长。
-  static const Duration staggerStep = Duration(milliseconds: 24);
+  static const Duration staggerStep = Duration(milliseconds: 16);
 
   /// 参与交错的最大条数：更长的列表保持同屏直接出现。
   static const int staggerMaxCount = 8;
@@ -227,22 +227,22 @@ abstract final class AppMotion {
 /// 浅色依赖两层阴影建立卡片与画布的分离；深色改用表面明度差，
 /// 这些值在深色主题下为空列表。
 abstract final class AppElevation {
-  /// 内容卡片：几乎不可察觉的边缘，但足以把白卡从灰底上抬起来。
+  /// 卡片以细边界和近距离暖灰阴影区分层级。
   static const List<BoxShadow> card = <BoxShadow>[
-    BoxShadow(color: Color(0x0F000000), blurRadius: 2, offset: Offset(0, 1)),
-    BoxShadow(color: Color(0x0A000000), blurRadius: 12, offset: Offset(0, 4)),
+    BoxShadow(color: Color(0x0B392B1B), blurRadius: 2, offset: Offset(0, 1)),
+    BoxShadow(color: Color(0x06392B1B), blurRadius: 12, offset: Offset(0, 4)),
   ];
 
   /// 可交互卡片悬停：只加一层极浅的外扩，不产生漂浮感。
   static const List<BoxShadow> cardHover = <BoxShadow>[
-    BoxShadow(color: Color(0x14000000), blurRadius: 4, offset: Offset(0, 2)),
-    BoxShadow(color: Color(0x12000000), blurRadius: 20, offset: Offset(0, 8)),
+    BoxShadow(color: Color(0x10392B1B), blurRadius: 4, offset: Offset(0, 2)),
+    BoxShadow(color: Color(0x0D392B1B), blurRadius: 14, offset: Offset(0, 4)),
   ];
 
   /// 浮层：弹出菜单与下拉。
   static const List<BoxShadow> popover = <BoxShadow>[
-    BoxShadow(color: Color(0x1A000000), blurRadius: 8, offset: Offset(0, 2)),
-    BoxShadow(color: Color(0x26000000), blurRadius: 36, offset: Offset(0, 14)),
+    BoxShadow(color: Color(0x14392B1B), blurRadius: 8, offset: Offset(0, 2)),
+    BoxShadow(color: Color(0x1B392B1B), blurRadius: 36, offset: Offset(0, 14)),
   ];
 
   /// 侧边抽屉：只向左投射，强调从右侧推入。
@@ -252,7 +252,7 @@ abstract final class AppElevation {
 
   /// 模态：对话框。
   static const List<BoxShadow> modal = <BoxShadow>[
-    BoxShadow(color: Color(0x33000000), blurRadius: 60, offset: Offset(0, 24)),
+    BoxShadow(color: Color(0x40231F1A), blurRadius: 60, offset: Offset(0, 24)),
   ];
 }
 
@@ -298,13 +298,12 @@ abstract final class AppToneColor {
       AppTone.blue => dark ? AppPalette.darkAccent : AppPalette.lightAccent,
       AppTone.green => dark ? AppPalette.darkSuccess : AppPalette.lightSuccess,
       AppTone.orange => dark ? AppPalette.darkWarning : AppPalette.lightWarning,
-      AppTone.pink => dark ? const Color(0xFFFF375F) : const Color(0xFFFF2D55),
-      AppTone.purple =>
-        dark ? const Color(0xFFA78BFA) : const Color(0xFF8B5CF6),
+      AppTone.pink => dark ? const Color(0xFFE89AA4) : const Color(0xFFAC5367),
+      AppTone.purple => dark ? AppPalette.darkViolet : AppPalette.lightViolet,
       AppTone.red => dark ? AppPalette.darkDanger : AppPalette.lightDanger,
-      AppTone.teal => dark ? const Color(0xFF64D2FF) : const Color(0xFF30B0C7),
+      AppTone.teal => dark ? const Color(0xFF85C4BF) : const Color(0xFF347A77),
       AppTone.indigo =>
-        dark ? const Color(0xFF5E5CE6) : const Color(0xFF5856D6),
+        dark ? const Color(0xFF9DACD6) : const Color(0xFF526790),
       AppTone.gray =>
         dark ? AppPalette.darkInkSecondary : AppPalette.lightInkSecondary,
     };
@@ -313,87 +312,61 @@ abstract final class AppToneColor {
 
 /// 视觉主题调色板。
 ///
-/// 浅色以真实冷灰画布承托纯白卡片，深色以石墨阶梯分层；
-/// 蓝色为主要强调色，选中项使用浅色强调背景与品牌色文字。
+/// 暖纸画布与侧栏分层，陶土色用于交互与选中反馈。
 abstract final class AppPalette {
-  // ── 浅色表面阶梯 ────────────────────────────────────────────────────────
-  /// 工作区画布：冷灰，让白卡有依托。
-  static const Color lightCanvas = Color(0xFFF6F7FB);
+  static const Color lightCanvas = Color(0xFFFAF9F5);
+  static const Color lightChrome = Color(0xFFF1EFE8);
+  static const Color lightRaised = Color(0xFFFFFEFB);
+  static const Color lightSubtle = Color(0xFFF6F5F0);
+  static const Color lightSunken = Color(0xFFEDEBE3);
+  static const Color lightInk = Color(0xFF292824);
+  static const Color lightInkSecondary = Color(0xFF66645D);
+  static const Color lightInkTertiary = Color(0xFF79766E);
+  static const Color lightInkDisabled = Color(0xFF99968C);
+  static const Color lightLine = Color(0xFFE5E2D9);
+  static const Color lightLineStrong = Color(0xFFD1CDC1);
+  static const Color lightAccent = Color(0xFFAC4E32);
+  static const Color lightAccentPressed = Color(0xFF923A22);
+  static const Color lightAccentSoft = Color(0xFFF9E9DF);
+  static const Color lightOnAccent = Color(0xFFFFFFFF);
+  static const Color lightSuccess = Color(0xFF397157);
+  static const Color lightWarning = Color(0xFF93621C);
+  static const Color lightDanger = Color(0xFFB74340);
+  static const Color lightViolet = Color(0xFF77618D);
+  static const Color lightTitleBar = Color(0xFFEDEBE3);
+  static const Color lightTitleBarInactive = Color(0xFFF4F3EE);
+  static const Color lightSelection = lightAccentSoft;
+  static const Color lightOnSelection = lightAccent;
 
-  /// 侧栏与工具条：比画布再深一级。
-  static const Color lightChrome = Color(0xFFFBFCFE);
-
-  /// 内容卡片与列表：纯白。
-  static const Color lightRaised = Color(0xFFFFFFFF);
-
-  /// 下沉表面：分段控件底、搜索框内。
-  static const Color lightSunken = Color(0xFFEEF1F6);
-
-  /// 近白表面：卡片内部的次级区块。
-  static const Color lightSubtle = Color(0xFFF8FAFC);
-
-  // ── 浅色文字阶梯 ────────────────────────────────────────────────────────
-  static const Color lightInk = Color(0xFF1B1F27);
-  static const Color lightInkSecondary = Color(0xFF5B6270);
-  static const Color lightInkTertiary = Color(0xFF949BA8);
-  static const Color lightInkDisabled = Color(0xFF949BA8);
-
-  // ── 浅色线条 ────────────────────────────────────────────────────────────
-  static const Color lightLine = Color(0xFFE7EAF0);
-  static const Color lightLineStrong = Color(0xFFD5DAE3);
-
-  // ── 浅色强调色 ──────────────────────────────────────────────────────────
-  static const Color lightAccent = Color(0xFF4F46E5);
-  static const Color lightAccentPressed = Color(0xFF4338CA);
-  static const Color lightAccentSoft = Color(0xFFEEF0FE);
-
-  /// 选中项背景。
-  static const Color lightSelection = Color(0xFFE9ECFD);
-  static const Color lightOnSelection = Color(0xFF4F46E5);
-
-  // ── 浅色语义色 ──────────────────────────────────────────────────────────
-  static const Color lightSuccess = Color(0xFF16A34A);
-  static const Color lightWarning = Color(0xFFD97706);
-  static const Color lightDanger = Color(0xFFDC2626);
-
-  // ── 深色表面阶梯 ────────────────────────────────────────────────────────
-  static const Color darkCanvas = Color(0xFF101216);
-  static const Color darkChrome = Color(0xFF0C0E12);
-  static const Color darkRaised = Color(0xFF101216);
-  static const Color darkSunken = Color(0xFF0A0C0F);
-
-  /// 近黑表面：卡片内部的次级区块。
-  static const Color darkSubtle = Color(0xFF0E1015);
-
-  // ── 深色文字阶梯 ────────────────────────────────────────────────────────
-  static const Color darkInk = Color(0xFFE7E9EF);
-  static const Color darkInkSecondary = Color(0xFFA6ADBB);
-  static const Color darkInkTertiary = Color(0xFF6C7686);
-  static const Color darkInkDisabled = Color(0xFF6C7686);
-
-  // ── 深色线条 ────────────────────────────────────────────────────────────
-  static const Color darkLine = Color(0xFF23272F);
-  static const Color darkLineStrong = Color(0xFF333944);
-
-  // ── 深色强调色 ──────────────────────────────────────────────────────────
-  static const Color darkAccent = Color(0xFF818CF8);
-  static const Color darkAccentPressed = Color(0xFFA5B4FC);
-  static const Color darkAccentSoft = Color(0xFF1A1D2B);
-
-  /// 深色模式的选中背景。
-  static const Color darkSelection = Color(0xFF1E2235);
-  static const Color darkOnSelection = Color(0xFFA5B4FC);
-
-  // ── 深色语义色 ──────────────────────────────────────────────────────────
-  static const Color darkSuccess = Color(0xFF3FB950);
-  static const Color darkWarning = Color(0xFFE3B341);
-  static const Color darkDanger = Color(0xFFF85149);
+  static const Color darkCanvas = Color(0xFF262624);
+  static const Color darkChrome = Color(0xFF20201E);
+  static const Color darkRaised = Color(0xFF30302D);
+  static const Color darkSubtle = Color(0xFF2B2B28);
+  static const Color darkSunken = Color(0xFF1E1E1C);
+  static const Color darkInk = Color(0xFFF3F1EA);
+  static const Color darkInkSecondary = Color(0xFFC1BFB5);
+  static const Color darkInkTertiary = Color(0xFFA3A095);
+  static const Color darkInkDisabled = Color(0xFF817F77);
+  static const Color darkLine = Color(0xFF42423D);
+  static const Color darkLineStrong = Color(0xFF5D5C54);
+  static const Color darkAccent = Color(0xFFEE9876);
+  static const Color darkAccentPressed = Color(0xFFF7AC8A);
+  static const Color darkAccentSoft = Color(0xFF49332B);
+  static const Color darkOnAccent = Color(0xFF2D1C15);
+  static const Color darkSuccess = Color(0xFF8BC6A0);
+  static const Color darkWarning = Color(0xFFE6B970);
+  static const Color darkDanger = Color(0xFFFA9388);
+  static const Color darkViolet = Color(0xFFB5A1CF);
+  static const Color darkTitleBar = Color(0xFF1D1D1B);
+  static const Color darkTitleBarInactive = Color(0xFF292927);
+  static const Color darkSelection = darkAccentSoft;
+  static const Color darkOnSelection = darkAccent;
 
   static ColorScheme lightScheme() {
     return const ColorScheme(
       brightness: Brightness.light,
       primary: lightAccent,
-      onPrimary: Colors.white,
+      onPrimary: lightOnAccent,
       primaryContainer: lightAccentSoft,
       onPrimaryContainer: lightAccentPressed,
       secondary: lightInkSecondary,
@@ -422,7 +395,7 @@ abstract final class AppPalette {
       onInverseSurface: Color(0xFFF5F5F7),
       inversePrimary: darkAccent,
       shadow: Color(0x1F000000),
-      scrim: Color(0x33000000),
+      scrim: Color(0x40231F1A),
       surfaceTint: Colors.transparent,
     );
   }
@@ -431,12 +404,12 @@ abstract final class AppPalette {
     return const ColorScheme(
       brightness: Brightness.dark,
       primary: darkAccent,
-      onPrimary: Colors.white,
+      onPrimary: darkOnAccent,
       primaryContainer: darkAccentSoft,
       onPrimaryContainer: darkAccent,
       secondary: darkInkSecondary,
-      onSecondary: Color(0xFF151517),
-      secondaryContainer: darkRaised,
+      onSecondary: darkCanvas,
+      secondaryContainer: darkSunken,
       onSecondaryContainer: darkInk,
       tertiary: darkWarning,
       onTertiary: Color(0xFF3A2A00),
@@ -452,7 +425,7 @@ abstract final class AppPalette {
       surfaceContainerLowest: darkRaised,
       surfaceContainerLow: darkSubtle,
       surfaceContainer: darkRaised,
-      surfaceContainerHigh: darkRaised,
+      surfaceContainerHigh: darkChrome,
       surfaceContainerHighest: darkSunken,
       outline: darkLineStrong,
       outlineVariant: darkLine,

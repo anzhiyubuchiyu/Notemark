@@ -21,10 +21,14 @@ class AssistantStreamSnapshot {
     this.entries = const <AssistantTimelineEntry>[],
     this.status = '',
     this.retrying = false,
+    this.insertedIdentities,
   });
 
   /// 按到达顺序排列的正文、思考与工具调用。
   final List<AssistantTimelineEntry> entries;
+
+  /// 同一批插入消息随正文增量复用。手工装配的快照可由视图从条目推导。
+  final Set<String>? insertedIdentities;
 
   final String status;
 
@@ -558,6 +562,7 @@ class _AssistantTimelineViewState extends State<AssistantTimelineView> {
         widget.bodyStyle != oldWidget.bodyStyle ||
         widget.workspaceDirectory != oldWidget.workspaceDirectory ||
         widget.attachmentsDirectory != oldWidget.attachmentsDirectory ||
+        widget.insertBuilder != oldWidget.insertBuilder ||
         widget.toolImages != oldWidget.toolImages) {
       _previous = const <int, _RenderedBlock>{};
     }
@@ -589,7 +594,7 @@ class _AssistantTimelineViewState extends State<AssistantTimelineView> {
       final old = _previous[block.startIndex];
       final Widget view;
       if (old != null &&
-          !block.isInsert &&
+          identical(old.block.message, block.message) &&
           old.live == live &&
           old.block.text == block.text &&
           listEquals(old.block.steps, block.steps)) {
@@ -597,11 +602,11 @@ class _AssistantTimelineViewState extends State<AssistantTimelineView> {
       } else {
         view = RepaintBoundary(child: _buildBlock(block, style, live));
       }
-      if (widget.running && !block.isInsert) {
+      if (widget.running) {
         next[block.startIndex] = (block: block, view: view, live: live);
       }
       children.add(
-        last && widget.tailKey != null
+        last && !block.isInsert && widget.tailKey != null
             ? KeyedSubtree(key: widget.tailKey, child: view)
             : view,
       );

@@ -80,7 +80,9 @@ class _AssistantTaskTreeState extends State<AssistantTaskTree> {
 
   void _listen() {
     _sub?.cancel();
-    _sub = widget.service.subAgentRegistry.changes.listen((_) {
+    _sub = widget.service.subAgentRegistry.summaryChanges.listen((id) {
+      final owner = widget.service.subAgentRegistry.conversationOf(id);
+      if (owner != null && owner != widget.conversationId) return;
       // 事件很密集：合并到下一帧再重建，避免每次推送都 setState。
       if (_frameScheduled || !mounted) return;
       _frameScheduled = true;
@@ -134,7 +136,7 @@ class _AssistantTaskTreeState extends State<AssistantTaskTree> {
       );
     }
     for (final String id in ids) {
-      final Map<String, dynamic> activity = registry.activity(id);
+      final Map<String, dynamic> activity = registry.status(id);
       if (activity['exists'] == false) continue;
       final bool isTeam = registry.kindOf(id) == AssistantSubAgentKind.team;
       final AssistantTeamMember? member = isTeam ? _memberOf(id) : null;
@@ -162,10 +164,15 @@ class _AssistantTaskTreeState extends State<AssistantTaskTree> {
       String teamLabel = member?.name ?? '';
       if (teamLabel.trim().isEmpty) teamLabel = '${activity['name'] ?? ''}';
       if (teamLabel.trim().isEmpty) teamLabel = widget.teamName;
+      final String preview = result?.text.trimLeft() ?? '';
       final String rawLabel = isTeam
           ? teamLabel.trim()
-          : (result?.text.trim().isNotEmpty == true
-                ? result!.text.trim().split('\n').first
+          : (preview.isNotEmpty
+                ? preview
+                      .substring(0, preview.length.clamp(0, 25))
+                      .split('\n')
+                      .first
+                      .trimRight()
                 : '子代理 $id');
       nodes.add(
         AssistantTaskNode(
@@ -299,7 +306,7 @@ class AssistantCommandRow extends StatelessWidget {
     final ColorScheme scheme = theme.colorScheme;
     final bool running = command.status.isRunning;
     final Color statusColor = running
-        ? AppToneColor.of(AppTone.blue, theme.brightness)
+        ? theme.colorScheme.primary
         : scheme.onSurfaceVariant;
     final String statusLabel = switch (command.status) {
       AssistantCommandStatus.running => '命令仍在执行',
@@ -392,7 +399,7 @@ class AssistantTerminalRow extends StatelessWidget {
     final bool running = session.status == TerminalSessionStatus.running;
     final bool failed = session.status == TerminalSessionStatus.failed;
     final Color statusColor = running
-        ? AppToneColor.of(AppTone.blue, theme.brightness)
+        ? theme.colorScheme.primary
         : failed
         ? scheme.error
         : scheme.tertiary;
@@ -530,10 +537,7 @@ class AssistantTaskRow extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     final Color statusColor = switch (node.status) {
-      AssistantTaskStatus.running => AppToneColor.of(
-        AppTone.blue,
-        theme.brightness,
-      ),
+      AssistantTaskStatus.running => theme.colorScheme.primary,
       AssistantTaskStatus.completed => Colors.green.shade600,
       AssistantTaskStatus.failed => scheme.error,
       AssistantTaskStatus.cancelled => scheme.onSurfaceVariant,

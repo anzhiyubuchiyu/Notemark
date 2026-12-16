@@ -73,7 +73,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     NotemarkThemeProfile profile = NotemarkThemeProfile.parse(
       await file.readAsString(),
     );
-    if (profile.id == defaultThemeId) {
+    if (isBuiltInTheme(profile.id)) {
       profile = NotemarkThemeProfile.fromJson(<String, dynamic>{
         ...profile.data,
         'id': ref.read(appDependenciesProvider).ids.newId(),
@@ -125,9 +125,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   Widget build(BuildContext context) {
     final List<NotemarkThemeProfile> profiles = ref.watch(themeLibraryProvider);
     final String active =
-        ref.watch(appSettingsProvider).value?.extra['activeThemeId']
-            as String? ??
-        defaultThemeId;
+        ref.watch(activeThemeProfileProvider)?.id ?? defaultThemeId;
     return NotemarkPage(
       scrollable: true,
       maxWidth: AppLayout.wide,
@@ -166,9 +164,29 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               ),
             ),
           ),
-          _tile(context, null, active == defaultThemeId),
-          for (final NotemarkThemeProfile profile in profiles)
-            _tile(context, profile, profile.id == active),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const gap = AppSpacing.lg;
+              final width = constraints.maxWidth >= 720
+                  ? (constraints.maxWidth - gap) / 2
+                  : constraints.maxWidth;
+              return Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  for (final profile in [null, classicTheme, ...profiles])
+                    SizedBox(
+                      width: width,
+                      child: _tile(
+                        context,
+                        profile,
+                        (profile?.id ?? defaultThemeId) == active,
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
         ],
       ),
     );
@@ -180,140 +198,181 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     bool selected,
   ) {
     final String id = profile?.id ?? defaultThemeId;
-    return Padding(
-      padding: const EdgeInsets.only(top: 12),
-      // 主题卡悬停时描边与抬升插值，不为卡片增加常驻动画。
-      child: NotemarkInteractive(
-        cursor: MouseCursor.defer,
-        builder: (BuildContext context, NotemarkInteractionState state) {
-          final ColorScheme scheme = Theme.of(context).colorScheme;
-          final Color line = Color.lerp(
-            context.surfaces.line,
-            scheme.outline,
-            state.hover,
-          )!;
-          return Card(
-            elevation: state.hover,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppRadius.lg),
-              side: BorderSide(color: line),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 16,
-                runSpacing: 12,
-                children: <Widget>[
-                  SizedBox(
-                    width: 240,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          profile?.name ?? '默认主题',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: <Widget>[
-                            for (final String key in <String>[
-                              'brand',
-                              'background',
-                              'surface',
-                              'text',
-                              'danger',
-                            ])
-                              Padding(
-                                padding: const EdgeInsets.only(right: 7),
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color:
-                                        profile?.color(
-                                          Theme.of(context).brightness,
-                                          key,
-                                          key == 'brand'
-                                              ? scheme.primary
-                                              : scheme.surfaceContainerHighest,
-                                        ) ??
-                                        (key == 'brand'
-                                            ? scheme.primary
-                                            : scheme.surfaceContainerHighest),
-                                    border: Border.all(
-                                      color: scheme.outlineVariant,
-                                    ),
-                                    borderRadius: BorderRadius.circular(
-                                      AppRadius.sm,
-                                    ),
-                                  ),
-                                  child: const SizedBox(width: 25, height: 25),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  Wrap(
-                    spacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      if (selected)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 10),
-                          child: Text('使用中'),
+    final bool builtIn = isBuiltInTheme(id);
+    final scheme = Theme.of(context).colorScheme;
+    final apply = _busy || selected
+        ? null
+        : () => _run(() => ref.read(themeLibraryProvider.notifier).apply(id));
+    return NotemarkCard(
+      key: ValueKey('theme-$id'),
+      onTap: apply,
+      highlighted: selected,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  profile?.name ?? defaultThemeName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              if (builtIn) const NotemarkPill(label: '内置'),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            children: [
+              Expanded(
+                child: _PaletteSample(
+                  profile: profile,
+                  brightness: Brightness.light,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: _PaletteSample(
+                  profile: profile,
+                  brightness: Brightness.dark,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: AppControlHeight.listRow,
+                ),
+                child: Center(
+                  widthFactor: 1,
+                  child: selected
+                      ? NotemarkPill(
+                          icon: const LucideIcon('check', size: 13),
+                          label: '使用中',
+                          tone: scheme.primary,
+                          toned: true,
                         )
-                      else
-                        OutlinedButton(
-                          onPressed: _busy
-                              ? null
-                              : () => _run(
-                                  () => ref
-                                      .read(themeLibraryProvider.notifier)
-                                      .apply(id),
-                                ),
+                      : OutlinedButton(
+                          onPressed: apply,
                           child: const Text('应用主题'),
                         ),
-                      if (profile != null)
-                        IconButton(
-                          tooltip: '编辑主题',
-                          onPressed: _busy
-                              ? null
-                              : () => _run(() => _edit(profile)),
-                          icon: const LucideIcon('pencil'),
-                        ),
-                      IconButton(
-                        tooltip: '导出主题',
-                        onPressed: _busy
-                            ? null
-                            : () => _run(() => _export(profile)),
-                        icon: const LucideIcon('download'),
-                      ),
-                      if (profile != null)
-                        IconButton(
-                          tooltip: '删除主题',
-                          onPressed: _busy
-                              ? null
-                              : () => _run(() async {
-                                  if (await _confirm(
-                                    '删除主题',
-                                    '删除“${profile.name}”？',
-                                  )) {
-                                    await ref
-                                        .read(themeLibraryProvider.notifier)
-                                        .remove(profile.id);
-                                  }
-                                }),
-                          icon: const LucideIcon('trash-2'),
-                        ),
-                    ],
+                ),
+              ),
+              Wrap(
+                spacing: AppSpacing.xs,
+                children: [
+                  if (profile != null && !builtIn)
+                    IconButton(
+                      tooltip: '编辑主题',
+                      onPressed: _busy
+                          ? null
+                          : () => _run(() => _edit(profile)),
+                      icon: const LucideIcon('pencil'),
+                    ),
+                  IconButton(
+                    tooltip: '导出主题',
+                    onPressed: _busy
+                        ? null
+                        : () => _run(() => _export(profile)),
+                    icon: const LucideIcon('download'),
                   ),
+                  if (profile != null && !builtIn)
+                    IconButton(
+                      tooltip: '删除主题',
+                      onPressed: _busy
+                          ? null
+                          : () => _run(() async {
+                              if (await _confirm(
+                                '删除主题',
+                                '删除“${profile.name}”？',
+                              )) {
+                                await ref
+                                    .read(themeLibraryProvider.notifier)
+                                    .remove(profile.id);
+                              }
+                            }),
+                      icon: const LucideIcon('trash-2'),
+                    ),
                 ],
               ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 独立解析两种亮度的样色，当前应用的主题不会覆盖其他主题的预览。
+class _PaletteSample extends StatelessWidget {
+  const _PaletteSample({required this.profile, required this.brightness});
+  final NotemarkThemeProfile? profile;
+  final Brightness brightness;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = brightness == Brightness.dark;
+    final base = dark ? AppPalette.darkScheme() : AppPalette.lightScheme();
+    final colors = profile?.scheme(brightness, base) ?? base;
+    final canvas = dark ? AppPalette.darkCanvas : AppPalette.lightCanvas;
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: profile?.color(brightness, 'background', canvas) ?? canvas,
+        border: Border.all(color: colors.outlineVariant),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              LucideIcon(
+                dark ? 'moon' : 'sun',
+                size: 14,
+                color: colors.primary,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Flexible(
+                child: Text(
+                  dark ? '深色' : '浅色',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colors.onSurface),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+            child: Row(
+              children: [
+                for (final color in [
+                  colors.primary,
+                  colors.primaryContainer,
+                  colors.surface,
+                  colors.onSurfaceVariant,
+                  colors.onSurface,
+                ])
+                  Expanded(
+                    child: ColoredBox(
+                      color: color,
+                      child: const SizedBox(height: 26),
+                    ),
+                  ),
+              ],
             ),
-          );
-        },
+          ),
+        ],
       ),
     );
   }
@@ -630,9 +689,9 @@ class _CustomThemeEditorState extends State<CustomThemeEditor> {
                                                 '${entry.value}',
                                               ),
                                           border: Border.all(
-                                            color: Theme.of(
-                                              context,
-                                            ).colorScheme.outlineVariant,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .outlineVariant,
                                           ),
                                           borderRadius: BorderRadius.circular(
                                             4,
@@ -731,6 +790,9 @@ class _CustomThemeEditorState extends State<CustomThemeEditor> {
 
 const Map<String, String> _colorLabels = <String, String>{
   'background': '背景',
+  'chrome': '侧栏背景',
+  'selection': '选中背景',
+  'onSelection': '选中文字',
   'surface': '内容表面',
   'surfaceSubtle': '次级表面',
   'surfaceSunken': '下沉表面',

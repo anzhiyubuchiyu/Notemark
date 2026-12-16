@@ -101,6 +101,83 @@ void main() {
     expect(profiles.single.name, '新');
   });
 
+  testWidgets('两套内置配色可直接切换和恢复，保留自定义主题与明暗模式', (tester) async {
+    final initial = AppSettings(
+      themePreference: ThemePreference.dark,
+      extra: {
+        'themeLibrary': [_profile().data, _profile(id: classicThemeId).data],
+      },
+    );
+    final container = ProviderContainer(
+      overrides: [
+        appSettingsProvider.overrideWith(() => _MemorySettings(initial)),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(appSettingsProvider.future);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: NotemarkTheme.light(),
+          home: const Scaffold(body: LibraryPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('内置'), findsNWidgets(2));
+    expect(find.text('Claude'), findsOneWidget);
+    expect(find.text('经典蓝灰'), findsOneWidget);
+    expect(find.byTooltip('删除主题'), findsOneWidget);
+    expect(find.byTooltip('编辑主题'), findsOneWidget);
+    expect(find.text('浅色'), findsNWidgets(3));
+    expect(find.text('深色'), findsNWidgets(3));
+    final controller = container.read(themeLibraryProvider.notifier);
+    expect(container.read(themeLibraryProvider).single.id, 'custom');
+    await expectLater(controller.save(classicTheme), throwsFormatException);
+    await expectLater(controller.remove(classicThemeId), throwsFormatException);
+
+    Future<void> apply(String id) async {
+      final tile = find.byKey(ValueKey('theme-$id'));
+      await tester.tap(find.descendant(of: tile, matching: find.text('应用主题')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: tile, matching: find.text('使用中')),
+        findsOneWidget,
+      );
+    }
+
+    await apply(classicThemeId);
+    final saved = container.read(appSettingsProvider).requireValue;
+    expect(saved.themePreference, ThemePreference.dark);
+    final restored = activeThemeProfileFromSettings(saved);
+    expect(restored?.id, classicThemeId);
+    expect(
+      NotemarkTheme.light(profile: restored).colorScheme.primary,
+      const Color(0xFF4F46E5),
+    );
+    expect(
+      NotemarkTheme.dark(profile: restored).colorScheme.primary,
+      const Color(0xFF818CF8),
+    );
+    expect(
+      NotemarkTheme.light(profile: restored).scaffoldBackgroundColor,
+      const Color(0xFFF6F7FB),
+    );
+    expect(
+      NotemarkTheme.dark(profile: restored).scaffoldBackgroundColor,
+      const Color(0xFF101216),
+    );
+    expect(NotemarkThemeProfile.parse(restored!.encode()).name, '经典蓝灰');
+    await apply(defaultThemeId);
+    expect(container.read(activeThemeProfileProvider), isNull);
+    expect(
+      container.read(appSettingsProvider).requireValue.themePreference,
+      ThemePreference.dark,
+    );
+    expect(container.read(themeLibraryProvider).single.id, 'custom');
+  });
+
   test('新建、应用、修改活动主题和删除完整持久化并保留其他设置', () async {
     final container = ProviderContainer(
       overrides: [

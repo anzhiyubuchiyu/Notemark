@@ -141,7 +141,7 @@ class _AssistantGoalPanelState extends State<AssistantGoalPanel> {
         child: KeyedSubtree(
           key: ValueKey<String>(_loading ? 'goal-loading' : 'goal-content'),
           child: _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: NotemarkLoading())
               : NotemarkScrollbar(
                   child: SingleChildScrollView(
                     // 内容与滚动区外缘留出滚动条间距，拇指贴在外缘绘制。

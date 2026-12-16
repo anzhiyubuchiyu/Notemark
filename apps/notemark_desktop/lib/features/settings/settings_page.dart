@@ -1156,19 +1156,20 @@ class _ThemePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
+    final profile = context.themeProfile;
     final bool dark = switch (which) {
       ThemePreference.dark => true,
       ThemePreference.light => false,
       ThemePreference.system =>
         MediaQuery.platformBrightnessOf(context) == Brightness.dark,
     };
-    final Color background = dark
-        ? AppPalette.darkChrome
-        : AppPalette.lightSunken;
-    final Color surface = dark ? AppPalette.darkRaised : AppPalette.lightRaised;
-    final Color line = dark ? AppPalette.darkLine : AppPalette.lightLine;
-    final Color bar = dark ? AppPalette.darkAccent : theme.colorScheme.primary;
+    final brightness = dark ? Brightness.dark : Brightness.light;
+    Color resolve(String key, Color fallback) =>
+        profile?.color(brightness, key, fallback) ?? fallback;
+    final background = resolve('chrome', dark ? AppPalette.darkChrome : AppPalette.lightChrome);
+    final surface = resolve('surface', dark ? AppPalette.darkRaised : AppPalette.lightRaised);
+    final line = resolve('border', dark ? AppPalette.darkLine : AppPalette.lightLine);
+    final bar = resolve('brand', dark ? AppPalette.darkAccent : AppPalette.lightAccent);
     return SizedBox(
       width: 46,
       height: 34,
@@ -1276,7 +1277,7 @@ class _ColorSchemeCard extends ConsumerWidget {
     final ColorScheme scheme = theme.colorScheme;
     final NotemarkSurfaces surfaces = context.surfaces;
     final NotemarkThemeProfile? profile = ref.watch(activeThemeProfileProvider);
-    final String themeName = profile?.name ?? '默认主题';
+    final String themeName = profile?.name ?? defaultThemeName;
     return Container(
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(

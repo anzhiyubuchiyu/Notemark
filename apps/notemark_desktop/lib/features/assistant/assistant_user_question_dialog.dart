@@ -7,7 +7,7 @@ import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:notemark_richtext/notemark_richtext.dart';
 
-import '../../infrastructure/rich_clipboard_reader.dart';
+import '../../infrastructure/attachment_clipboard.dart';
 import 'markdown_link_actions.dart';
 
 /// 模型提出的一个问题：短标题（可选）、正文与候选选项。
@@ -359,9 +359,7 @@ class _AssistantQuestionPanelState extends State<AssistantQuestionPanel> {
     try {
       Uint8List? bytes;
       try {
-        bytes = await const RichClipboardReader(
-          importImage: _discardImageBytes,
-        ).readImageBytes();
+        bytes = await readQuestionImage();
       } on Object {
         // 剪贴板后端不可用（无原生通道、被占用等）时退化为文本粘贴，不打断作答。
         bytes = null;
@@ -1012,8 +1010,6 @@ class _QuestionOptionRow extends StatelessWidget {
   }
 }
 
-/// [RichClipboardReader] 要求提供导入回调；面板只读字节，不在这里落盘。
-Future<String?> _discardImageBytes(Uint8List bytes) async => null;
 
 /// 已粘贴图片的缩略图；右上角按钮移除。
 class _QuestionPastedImageChip extends StatelessWidget {

@@ -8,6 +8,7 @@ class AssistantPiCompaction {
     this.cancelled = false,
     this.tokensBefore = 0,
     this.tokensAfter = 0,
+    this.automatic = false,
     this.error,
   });
 
@@ -25,18 +26,23 @@ class AssistantPiCompaction {
   /// 压缩后上下文 Token 数。
   final int tokensAfter;
 
+  /// 是否由 Pi 在运行中自动触发；用于回执文案区分手动/自动压缩。
+  final bool automatic;
+
   /// 失败原因；成功或取消时为 null。
   final String? error;
 
+  String get _verb => automatic ? '上下文已自动压缩' : '上下文已压缩';
+
   /// 未产生压缩（例如没有可压缩历史）时的说明。
   String? get summaryLabel =>
-      compacted ? '上下文已压缩：${_formatTokens(tokensBefore)} → '
+      compacted ? '$_verb：${_formatTokens(tokensBefore)} → '
                 '${_formatTokens(tokensAfter)} Token' : null;
 
   /// 压缩回执正文：作为一条会话级提示落库，用户之后仍能在会话里看到。
   String get receipt {
     if (!compacted) return '';
-    return '上下文已压缩：${_formatTokens(tokensBefore)} → '
+    return '$_verb：${_formatTokens(tokensBefore)} → '
         '${_formatTokens(tokensAfter)} Token。'
         '聊天记录仍保留在本会话中，可随时回看；后续回复基于压缩后的上下文继续。';
   }

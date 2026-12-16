@@ -120,6 +120,13 @@ class NotemarkThemeProfile extends ThemeExtension<NotemarkThemeProfile> {
     outline: color(brightness, 'borderStrong', base.outline),
     outlineVariant: color(brightness, 'border', base.outlineVariant),
     error: color(brightness, 'danger', base.error),
+    inversePrimary: color(
+      brightness == Brightness.light ? Brightness.dark : Brightness.light,
+      'brand',
+      base.inversePrimary,
+    ),
+    inverseSurface: color(brightness, 'text', base.inverseSurface),
+    onInverseSurface: color(brightness, 'background', base.onInverseSurface),
     shadow: color(brightness, 'shadow', base.shadow),
     scrim: color(brightness, 'scrim', base.scrim),
   );

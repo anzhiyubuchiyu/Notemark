@@ -551,7 +551,7 @@ class _FilesPageState extends ConsumerState<FilesPage>
                 child: workspace == null
                     ? Center(
                         child: workspaceValue.isLoading
-                            ? const CircularProgressIndicator()
+                            ? const NotemarkLoading()
                             : Text(
                                 workspaceValue.hasError
                                     ? '本地文件工作区无法加载'
@@ -579,7 +579,7 @@ class _FilesPageState extends ConsumerState<FilesPage>
         },
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: context.surfaces.raised,
+            color: context.surfaces.chrome,
             border: _dragging
                 ? Border.all(color: colors.primary, width: 2)
                 : Border(right: BorderSide(color: context.surfaces.line)),
@@ -730,7 +730,7 @@ class _FilesPageState extends ConsumerState<FilesPage>
                 child: workspace == null
                     ? Center(
                         child: workspaceValue.isLoading
-                            ? const CircularProgressIndicator()
+                            ? const NotemarkLoading()
                             : Text(
                                 workspaceValue.hasError
                                     ? '本地文件工作区无法加载'
@@ -923,7 +923,7 @@ class _FilesPageState extends ConsumerState<FilesPage>
               child: workspace == null
                   ? Center(
                       child: workspaceValue.isLoading
-                          ? const CircularProgressIndicator()
+                          ? const NotemarkLoading()
                           : Text(
                               workspaceValue.hasError
                                   ? '本地文件工作区无法加载'

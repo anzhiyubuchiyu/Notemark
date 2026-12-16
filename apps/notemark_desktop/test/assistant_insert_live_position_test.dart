@@ -43,9 +43,47 @@ List<AssistantTimelineEntry> _timelineWithInsert(AssistantMessage insert) =>
     ];
 
 void main() {
-  testWidgets('运行中到达的代理消息落在前后两段输出之间，不堆到末尾', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('连续输出复用已插入的代理卡片，同位置的新内容仍更新', (tester) async {
+    final inserts = [
+      for (int i = 0; i < 24; i++)
+        AssistantTimelineEntry.insert(_agentNotice('结论 $i', createdMs: i + 1)),
+    ];
+    final stream = ValueNotifier(const AssistantStreamSnapshot());
+    addTearDown(stream.dispose);
+    int builds = 0;
+    void publish(int i) {
+      stream.value = AssistantStreamSnapshot(
+        entries: [...inserts, AssistantTimelineEntry.text('持续生成 $i')],
+      );
+    }
+
+    publish(0);
+    await tester.pumpWidget(
+      _host(
+        AssistantStreamingBubble(
+          snapshot: stream,
+          insertBuilder: (message) {
+            builds++;
+            return AssistantAgentNoticeBubble(message: message);
+          },
+        ),
+      ),
+    );
+    for (int i = 1; i <= 12; i++) {
+      publish(i);
+      await tester.pump(const Duration(milliseconds: 33));
+    }
+    expect(builds, inserts.length);
+    inserts[3] = AssistantTimelineEntry.insert(
+      _agentNotice('补充结论', createdMs: 4),
+    );
+    publish(13);
+    await tester.pump();
+    expect(builds, inserts.length + 1);
+    expect(find.text('补充结论'), findsOneWidget);
+  });
+
+  testWidgets('运行中到达的代理消息落在前后两段输出之间，不堆到末尾', (WidgetTester tester) async {
     final AssistantMessage notice = _agentNotice('子代理回报：改动已完成。');
     await tester.pumpWidget(
       _host(

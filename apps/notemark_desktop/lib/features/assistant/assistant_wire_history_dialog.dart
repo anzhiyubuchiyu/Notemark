@@ -132,7 +132,7 @@ class _AssistantWireHistoryDialogState
       child: _error != null
           ? AppSelectableText(_error!)
           : _records == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: NotemarkLoading())
           : DefaultTabController(
               length: 2,
               child: Column(

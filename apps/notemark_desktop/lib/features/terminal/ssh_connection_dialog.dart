@@ -464,7 +464,7 @@ class _SshConnectionDialogState extends State<SshConnectionDialog> {
                 child: _loading
                     ? const Padding(
                         padding: EdgeInsets.all(AppSpacing.xxxl),
-                        child: Center(child: CircularProgressIndicator()),
+                        child: Center(child: NotemarkLoading()),
                       )
                     : _buildContent(theme, scheme),
               ),

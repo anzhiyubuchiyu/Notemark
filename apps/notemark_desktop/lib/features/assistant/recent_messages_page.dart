@@ -342,7 +342,7 @@ class _RecentMessagesPageState extends ConsumerState<RecentMessagesPage> {
             ),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(child: NotemarkLoading())
                 : _error != null
                 ? NotemarkEmptyState(
                     icon: const LucideIcon('circle-alert'),

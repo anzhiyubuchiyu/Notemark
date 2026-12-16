@@ -855,43 +855,57 @@ class _ProviderCardSkeleton extends StatelessWidget {
           horizontal: AppSpacing.lg,
           vertical: AppSpacing.md,
         ),
-        child: Row(
-          children: <Widget>[
-            const NotemarkSkeleton(width: 32, height: 32, radius: AppRadius.sm),
-            const SizedBox(width: AppSpacing.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  _TextLineSkeleton(
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontSize: AppTextSize.cardTitle,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    width: 116,
-                    barHeight: 11,
-                  ),
-                  const SizedBox(height: 2),
-                  _TextLineSkeleton(
-                    style: theme.textTheme.bodySmall,
-                    width: 168,
-                    barHeight: 9,
-                  ),
-                ],
+        child: NotemarkSkeletonGroup(
+          child: Row(
+            children: <Widget>[
+              const NotemarkSkeleton(
+                width: 32,
+                height: 32,
+                radius: AppRadius.sm,
               ),
-            ),
-            const SizedBox(width: AppSpacing.md),
-            const NotemarkSkeleton(width: 22, height: 22, radius: AppRadius.sm),
-            const SizedBox(width: AppSpacing.xs),
-            const NotemarkSkeleton(
-              width: 50,
-              height: 18,
-              radius: AppRadius.pill,
-            ),
-            const SizedBox(width: AppSpacing.xs),
-            const NotemarkSkeleton(width: 16, height: 16, radius: AppRadius.xs),
-          ],
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    _TextLineSkeleton(
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontSize: AppTextSize.cardTitle,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      width: 116,
+                      barHeight: 11,
+                    ),
+                    const SizedBox(height: 2),
+                    _TextLineSkeleton(
+                      style: theme.textTheme.bodySmall,
+                      width: 168,
+                      barHeight: 9,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              const NotemarkSkeleton(
+                width: 22,
+                height: 22,
+                radius: AppRadius.sm,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              const NotemarkSkeleton(
+                width: 50,
+                height: 18,
+                radius: AppRadius.pill,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              const NotemarkSkeleton(
+                width: 16,
+                height: 16,
+                radius: AppRadius.xs,
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -25,6 +25,7 @@ class _NotemarkAppState extends ConsumerState<NotemarkApp> {
   ThemeData? _lightTheme;
   ThemeData? _darkTheme;
   String? _fontFamily;
+  NotemarkThemeProfile? _profile;
   String? _profileSource;
 
   @override
@@ -43,12 +44,15 @@ class _NotemarkAppState extends ConsumerState<NotemarkApp> {
     };
     final String? fontFamily = CustomFontService.instance.family;
     final NotemarkThemeProfile? profile = ref.watch(activeThemeProfileProvider);
-    final String? profileSource = profile?.encode();
+    final String? source = identical(_profile, profile)
+        ? _profileSource
+        : profile?.encode();
+    _profile = profile;
     if (_lightTheme == null ||
         _fontFamily != fontFamily ||
-        _profileSource != profileSource) {
+        _profileSource != source) {
       _fontFamily = fontFamily;
-      _profileSource = profileSource;
+      _profileSource = source;
       _lightTheme = NotemarkTheme.light(
         fontFamily: fontFamily,
         profile: profile,

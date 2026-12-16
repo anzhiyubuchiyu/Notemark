@@ -6,6 +6,23 @@ import 'package:notemark_ai/notemark_ai.dart';
 import 'assistant_message_view.dart';
 import 'assistant_stream_accumulator.dart';
 
+/// 本轮中最近一次模型请求的用量快照，供侧栏随请求实时刷新。
+///
+/// Pi 每次模型请求都会下发当次完整输入用量：非缓存输入 + 缓存读 + 缓存写
+/// 即此刻上下文规模，缓存命中量单独给出。逐次覆盖，不累加。
+class AssistantTurnUsage {
+  const AssistantTurnUsage({
+    required this.contextTokens,
+    required this.cachedTokens,
+  });
+
+  /// 本次请求的真实上下文输入规模：非缓存输入 + 缓存命中 + 缓存写入。
+  final int contextTokens;
+
+  /// 本次请求命中上游提示缓存的输入 token。
+  final int cachedTokens;
+}
+
 /// 一轮会话运行结束后的结果快照。
 class AssistantTurnOutcome {
   const AssistantTurnOutcome({
@@ -90,11 +107,17 @@ class AssistantTurnRunner {
   final ValueNotifier<AssistantStreamSnapshot> stream =
       ValueNotifier<AssistantStreamSnapshot>(const AssistantStreamSnapshot());
 
+  /// 最近一次模型请求的用量；每次请求到达即更新，供侧栏实时显示上下文与缓存。
+  final ValueNotifier<AssistantTurnUsage?> usage =
+      ValueNotifier<AssistantTurnUsage?>(null);
+
   /// 本轮工具活动，按发生顺序。
   ///
   /// 界面不直接读它：工具卡的参数、结果与状态由 [stream] 快照携带下发，
   /// 这里保留活动是为了收尾时组装本轮的工具调用与结果。
-  List<AssistantActivity> activities = <AssistantActivity>[];
+  final List<AssistantActivity> _activities = [];
+  final Map<String, int> _activityIndex = {};
+  List<AssistantActivity> get activities => List.unmodifiable(_activities);
 
   /// 当前工具状态文案（如「正在调用工具：read」）。
   String status = '';
@@ -111,6 +134,8 @@ class AssistantTurnRunner {
   final Completer<AssistantTurnOutcome> _done =
       Completer<AssistantTurnOutcome>();
   final AssistantTimelineAccumulator _timeline = AssistantTimelineAccumulator();
+  final Stopwatch _sincePublish = Stopwatch();
+  Timer? _pendingPublish;
   final Map<String, List<AssistantImage>> _toolImages = {};
   bool _started = false;
   bool _finished = false;
@@ -122,7 +147,7 @@ class AssistantTurnRunner {
 
   /// 本轮累计发生的工具调用，按发生顺序。
   List<AssistantToolCall> get toolCalls => <AssistantToolCall>[
-    for (final AssistantActivity activity in activities)
+    for (final AssistantActivity activity in _activities)
       if (activity.toolName.isNotEmpty && activity.toolCallId.isNotEmpty)
         AssistantToolCall(
           id: activity.toolCallId,
@@ -133,7 +158,7 @@ class AssistantTurnRunner {
 
   /// 工具调用 id → 工具结果文本。
   Map<String, String> get toolResults => <String, String>{
-    for (final AssistantActivity activity in activities)
+    for (final AssistantActivity activity in _activities)
       if (activity.toolCallId.isNotEmpty && activity.result.isNotEmpty)
         activity.toolCallId: activity.result,
   };
@@ -168,15 +193,14 @@ class AssistantTurnRunner {
   }
 
   void _syncTool(String id) {
-    for (final activity in activities) {
-      if (activity.toolCallId != id) continue;
-      _timeline.upsertTool(
-        activity,
-        running: !activity.finished,
-        images: _toolImages[id] ?? const [],
-      );
-      return;
-    }
+    final index = _activityIndex[id];
+    if (index == null) return;
+    final activity = _activities[index];
+    _timeline.upsertTool(
+      activity,
+      running: !activity.finished,
+      images: _toolImages[id] ?? const [],
+    );
   }
 
   /// 服务层投递一条运行中到达的会话消息（代理消息、提问回答）。
@@ -206,8 +230,24 @@ class AssistantTurnRunner {
     _timeline.markCommittedTools(toolIds);
   }
 
-  /// 立即把当前快照推给界面（不受节流限制）。
+  /// 窗口内合并增量。最后一条可能是耗时工具的开始，不能等下一条事件才发布。
+  void _schedulePublish() {
+    if (_pendingPublish != null) return;
+    final int remaining = 33 - _sincePublish.elapsedMilliseconds;
+    if (!_sincePublish.isRunning || remaining <= 0) {
+      _publishNow();
+    } else {
+      _pendingPublish = Timer(Duration(milliseconds: remaining), _publishNow);
+    }
+  }
+
+  /// 立即发布已包含全部增量的快照，同时撤销待发帧。
   void _publishNow() {
+    _pendingPublish?.cancel();
+    _pendingPublish = null;
+    _sincePublish
+      ..reset()
+      ..start();
     stream.value = _timeline.snapshot(status: status, retrying: _retrying);
   }
 
@@ -218,18 +258,6 @@ class AssistantTurnRunner {
   }
 
   Future<void> _consume() async {
-    int lastPublishMs = 0;
-    void publish({bool force = false}) {
-      final int nowMs = DateTime.now().millisecondsSinceEpoch;
-      if (!force && nowMs - lastPublishMs < 33) return;
-      lastPublishMs = nowMs;
-      _publishNow();
-    }
-
-    void appendThinking(String delta) => _timeline.appendThinking(delta);
-
-    void appendText(String delta) => _timeline.appendText(delta);
-
     String? runError;
     bool stoppedAtTurnLimit = false;
     String stopReason = '';
@@ -238,7 +266,7 @@ class AssistantTurnRunner {
       await for (final ChatChunk chunk in starter()) {
         if (chunk.reasoning.isNotEmpty) {
           _reasoning.write(chunk.reasoning);
-          appendThinking(chunk.reasoning);
+          _timeline.appendThinking(chunk.reasoning);
           _clearRetryStatus();
         }
         if (chunk.textReplacement != null) {
@@ -251,18 +279,25 @@ class AssistantTurnRunner {
         }
         if (chunk.text.isNotEmpty) {
           _content.write(chunk.text);
-          appendText(chunk.text);
+          _timeline.appendText(chunk.text);
           _clearRetryStatus();
         }
         if (chunk.toolCallId.isNotEmpty) {
           _mergeActivity(chunk);
           _syncTool(chunk.toolCallId);
         }
-        if (chunk.retryAttempt > 0 || chunk.retryFinished) {
-          _applyRetryStatus(chunk);
-          // 重试提示要立刻可见：退避期间没有后续增量，节流会把它压到下一次事件。
-          publish(force: true);
+        // 每次模型请求带回当次完整输入用量：覆盖式更新侧栏上下文与缓存。
+        final int chunkContext = chunk.promptTokens +
+            chunk.cachedTokens +
+            chunk.cacheWriteTokens;
+        if (chunkContext > 0) {
+          usage.value = AssistantTurnUsage(
+            contextTokens: chunkContext,
+            cachedTokens: chunk.cachedTokens,
+          );
         }
+        final bool retryEvent = chunk.retryAttempt > 0 || chunk.retryFinished;
+        if (retryEvent) _applyRetryStatus(chunk);
         if (chunk.toolStatus.isNotEmpty) {
           _clearRetryStatus();
           status = chunk.toolStatus;
@@ -272,7 +307,11 @@ class AssistantTurnRunner {
           stopReason = chunk.stopReason;
           if (chunk.stopKind.isNotEmpty) stopKind = chunk.stopKind;
         }
-        publish();
+        if (retryEvent) {
+          _publishNow();
+        } else {
+          _schedulePublish();
+        }
       }
     } on Object catch (error) {
       // 轮次上限停止不是失败：本轮已产生的正文、思考与工具调用照常保留，
@@ -284,7 +323,7 @@ class AssistantTurnRunner {
       }
     } finally {
       _finished = true;
-      publish(force: true);
+      _publishNow();
       if (!_done.isCompleted) {
         _done.complete(
           AssistantTurnOutcome(
@@ -305,10 +344,18 @@ class AssistantTurnRunner {
 
   /// 按 toolCallId 合并工具活动：参数、结果、状态与耗时就近覆盖。
   void _mergeActivity(ChatChunk chunk) {
-    final int index = activities.indexWhere(
-      (AssistantActivity activity) => activity.toolCallId == chunk.toolCallId,
-    );
-    final AssistantActivity? previous = index >= 0 ? activities[index] : null;
+    int index = _activityIndex[chunk.toolCallId] ?? -1;
+    // 调用标识可能在下一次模型响应中复用。终态后的新起点独立建卡，
+    // 同一次调用的参数、结果和重复终态仍归并到最近一张卡。
+    if (index >= 0 &&
+        _activities[index].finished &&
+        chunk.toolName.isNotEmpty &&
+        chunk.toolResult.isEmpty &&
+        !AssistantActivity.isTerminalStatus(chunk.toolStatus)) {
+      index = -1;
+      _toolImages.remove(chunk.toolCallId);
+    }
+    final AssistantActivity? previous = index >= 0 ? _activities[index] : null;
     final AssistantActivity merged = AssistantActivity(
       toolName: chunk.toolName.isEmpty
           ? (previous?.toolName ?? '')
@@ -327,13 +374,12 @@ class AssistantTurnRunner {
           ? (previous?.elapsedMs ?? 0)
           : chunk.elapsedMs,
     );
-    final List<AssistantActivity> next = List<AssistantActivity>.of(activities);
     if (index >= 0) {
-      next[index] = merged;
+      _activities[index] = merged;
     } else {
-      next.add(merged);
+      _activityIndex[chunk.toolCallId] = _activities.length;
+      _activities.add(merged);
     }
-    activities = next;
   }
 
   /// 把自动重试进度写进运行状态；重试收尾时回到正常状态。

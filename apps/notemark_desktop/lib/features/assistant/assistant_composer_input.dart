@@ -44,18 +44,13 @@ class AssistantComposerInput extends StatefulWidget {
   /// 输入框焦点节点；宿主据此把「正在输入」反映到整条胶囊的视觉上。
   final FocusNode? focusNode;
 
-  /// 正文的内边距；由宿主按「单行内联 / 工具栏下沉」两种排版给到，
-  /// 保证首字与工具行左缘、末字与右缘对齐。
+  /// 由宿主按工具栏和正文的对齐位置设置内边距。
   final EdgeInsets contentPadding;
 
   /// 正文右侧与输入框外缘的最小间距。
-  ///
-  /// 工具栏下沉时正文占满整条卡片宽度，传 0 让文字右缘与卡片内缘对齐；
-  /// 单行内联时正文紧邻模型入口，保留默认值让文字不被挤到控件上。
   final double rightGap;
 
-  /// 正文最大行数：输入胶囊的内联态传 1，从结构上杜绝「正文折行而工具栏
-  /// 仍内联」的第三态；下沉态用默认值允许多行。
+  /// 达到最大行数后，正文在输入框内滚动。
   final int maxLines;
 
   /// Cmd/Ctrl+Enter 的行为；为空时与 [onSubmit] 相同。
@@ -278,104 +273,111 @@ class _AssistantComposerInputState extends State<AssistantComposerInput> {
             link: _slashLink,
             child: TapRegion(
               groupId: _slashTapGroup,
-              child: Focus(
-                onKeyEvent: _onKey,
-                onFocusChange: (bool focused) {
-                  if (!focused) {
-                    _releaseCursor();
-                    widget.slashController?.dismiss();
-                  }
-                },
-                child: CallbackShortcuts(
-                  bindings: <ShortcutActivator, VoidCallback>{
-                    // 接管粘贴快捷键：剪贴板里的图片与附件由宿主导入。同时让
-                    // 标题栏右键菜单的「粘贴」按同一绑定执行，而不是只落纯文本。
-                    if (widget.onPasteClipboard !=
-                        null) ...<ShortcutActivator, VoidCallback>{
-                      const SingleActivator(
-                        LogicalKeyboardKey.keyV,
-                        control: true,
-                      ): () =>
-                          unawaited(widget.onPasteClipboard!()),
-                      const SingleActivator(
-                        LogicalKeyboardKey.keyV,
-                        meta: true,
-                      ): () =>
-                          unawaited(widget.onPasteClipboard!()),
-                    },
-                    const SingleActivator(LogicalKeyboardKey.enter): () {
-                      // 菜单展开时回车交给高亮项，不直接发送；禁用的命令不执行。
-                      final AssistantSlashController? menu =
-                          widget.slashController;
-                      if (menu != null && menu.isOpen) {
-                        final AssistantSlashCommand? active = menu.active;
-                        if (active != null) {
-                          if (!menu.isDisabled(active)) {
-                            _apply(active, submit: true);
-                          }
-                          return;
-                        }
-                      }
-                      widget.onSubmit();
-                    },
-                    const SingleActivator(LogicalKeyboardKey.numpadEnter): () {
-                      final AssistantSlashController? menu =
-                          widget.slashController;
-                      if (menu != null && menu.isOpen) {
-                        final AssistantSlashCommand? active = menu.active;
-                        if (active != null) {
-                          if (!menu.isDisabled(active)) {
-                            _apply(active, submit: true);
-                          }
-                          return;
-                        }
-                      }
-                      widget.onSubmit();
-                    },
-                    const SingleActivator(
-                      LogicalKeyboardKey.enter,
-                      control: true,
-                    ): alternate,
-                    const SingleActivator(LogicalKeyboardKey.enter, meta: true):
-                        alternate,
-                    const SingleActivator(
-                      LogicalKeyboardKey.numpadEnter,
-                      control: true,
-                    ): alternate,
-                    const SingleActivator(
-                      LogicalKeyboardKey.numpadEnter,
-                      meta: true,
-                    ): alternate,
+              child: FocusTraversalGroup(
+                child: Focus(
+                  onKeyEvent: _onKey,
+                  onFocusChange: (bool focused) {
+                    if (!focused) {
+                      _releaseCursor();
+                      widget.slashController?.dismiss();
+                    }
                   },
-                  child: NotemarkTextArea(
-                    controller: widget.controller,
-                    // 只响应用户实际编辑。移动选区、写入补全或恢复草稿时保持指针可见。
-                    onChanged: (String text) {
-                      if (widget.slashController?.isOpen ??
-                          text.trimLeft() == '/') {
-                        NotemarkCursorHider.instance.hide(owner: this);
-                      } else {
-                        _releaseCursor();
-                      }
+                  child: CallbackShortcuts(
+                    bindings: <ShortcutActivator, VoidCallback>{
+                      // 按住快捷键只导入一次，避免重复附件。
+                      if (widget.onPasteClipboard !=
+                          null) ...<ShortcutActivator, VoidCallback>{
+                        const SingleActivator(
+                          LogicalKeyboardKey.keyV,
+                          control: true,
+                          includeRepeats: false,
+                        ): () =>
+                            unawaited(widget.onPasteClipboard!()),
+                        const SingleActivator(
+                          LogicalKeyboardKey.keyV,
+                          meta: true,
+                          includeRepeats: false,
+                        ): () =>
+                            unawaited(widget.onPasteClipboard!()),
+                      },
+                      const SingleActivator(LogicalKeyboardKey.enter): () {
+                        // 菜单展开时回车交给高亮项，不直接发送；禁用的命令不执行。
+                        final AssistantSlashController? menu =
+                            widget.slashController;
+                        if (menu != null && menu.isOpen) {
+                          final AssistantSlashCommand? active = menu.active;
+                          if (active != null) {
+                            if (!menu.isDisabled(active)) {
+                              _apply(active, submit: true);
+                            }
+                            return;
+                          }
+                        }
+                        widget.onSubmit();
+                      },
+                      const SingleActivator(
+                        LogicalKeyboardKey.numpadEnter,
+                      ): () {
+                        final AssistantSlashController? menu =
+                            widget.slashController;
+                        if (menu != null && menu.isOpen) {
+                          final AssistantSlashCommand? active = menu.active;
+                          if (active != null) {
+                            if (!menu.isDisabled(active)) {
+                              _apply(active, submit: true);
+                            }
+                            return;
+                          }
+                        }
+                        widget.onSubmit();
+                      },
+                      const SingleActivator(
+                        LogicalKeyboardKey.enter,
+                        control: true,
+                      ): alternate,
+                      const SingleActivator(
+                        LogicalKeyboardKey.enter,
+                        meta: true,
+                      ): alternate,
+                      const SingleActivator(
+                        LogicalKeyboardKey.numpadEnter,
+                        control: true,
+                      ): alternate,
+                      const SingleActivator(
+                        LogicalKeyboardKey.numpadEnter,
+                        meta: true,
+                      ): alternate,
                     },
-                    focusNode: widget.focusNode,
-                    minLines: 1,
-                    maxLines: widget.maxLines,
-                    enabled: widget.enabled,
-                    rightGap: widget.rightGap,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: scheme.onSurface,
-                      height: 1.5,
-                    ),
-                    decoration: InputDecoration(
-                      hintText: widget.hintText,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      isDense: true,
-                      contentPadding: widget.contentPadding,
-                      hintStyle: theme.textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                    child: NotemarkTextArea(
+                      controller: widget.controller,
+                      // 只响应用户实际编辑。移动选区、写入补全或恢复草稿时保持指针可见。
+                      onChanged: (String text) {
+                        if (widget.slashController?.isOpen ??
+                            text.trimLeft() == '/') {
+                          NotemarkCursorHider.instance.hide(owner: this);
+                        } else {
+                          _releaseCursor();
+                        }
+                      },
+                      focusNode: widget.focusNode,
+                      minLines: 1,
+                      maxLines: widget.maxLines,
+                      enabled: widget.enabled,
+                      rightGap: widget.rightGap,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurface,
+                        height: 1.5,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: widget.hintText,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        isDense: true,
+                        contentPadding: widget.contentPadding,
+                        hintStyle: theme.textTheme.bodyMedium?.copyWith(
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                        ),
                       ),
                     ),
                   ),
@@ -389,7 +391,7 @@ class _AssistantComposerInputState extends State<AssistantComposerInput> {
   }
 }
 
-/// 对话输入区外框：与主对话一致的悬浮胶囊卡片。
+/// 团队对话的紧凑输入框。
 ///
 /// 大圆角取 [AppRadius.capsule]（单行时约等于卡片高度的一半），不描边也不投影，
 /// 靠整体填充色与画布的明度差把输入区从正文里分出来；画布取

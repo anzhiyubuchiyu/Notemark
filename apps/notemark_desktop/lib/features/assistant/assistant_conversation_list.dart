@@ -1,13 +1,79 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection, ScrollCacheExtent;
+import 'package:flutter/rendering.dart'
+    show ScrollDirection, ScrollCacheExtent, RenderSliver, RenderSliverList;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
 import 'assistant_message_view.dart';
+
+/// 首次布局已经知道滚动范围，在绘制前应用阅读位置，避免露出会话开头。
+class _ConversationController extends ScrollController {
+  double? restoreTarget;
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _ConversationPosition(
+    controller: this,
+    physics: physics,
+    context: context,
+    oldPosition: oldPosition,
+    keepScrollOffset: false,
+  );
+}
+
+class _ConversationPosition extends ScrollPositionWithSingleContext {
+  _ConversationPosition({
+    required this.controller,
+    required super.physics,
+    required super.context,
+    required super.oldPosition,
+    required super.keepScrollOffset,
+  });
+
+  final _ConversationController controller;
+  int _corrections = 0;
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    final target = controller.restoreTarget;
+    // 惰性列表在到达尾部后会修订总高度，给修订后的落点再做校准。
+    if (target != null && maxScrollExtent.isFinite && _corrections < 3) {
+      final offset = target.clamp(minScrollExtent, maxScrollExtent);
+      if ((pixels - offset).abs() > 0.5) {
+        _corrections++;
+        correctPixels(offset);
+        return false;
+      }
+    }
+    _corrections = 0;
+    controller.restoreTarget = null;
+    return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+  }
+
+  @override
+  bool correctForNewDimensions(
+    ScrollMetrics oldPosition,
+    ScrollMetrics newPosition,
+  ) {
+    if (oldPosition.viewportDimension != newPosition.viewportDimension &&
+        oldPosition.extentAfter <= 0.5 &&
+        !isScrollingNotifier.value &&
+        newPosition.maxScrollExtent.isFinite &&
+        (pixels - newPosition.maxScrollExtent).abs() > 0.5) {
+      correctPixels(newPosition.maxScrollExtent);
+      return false;
+    }
+    return super.correctForNewDimensions(oldPosition, newPosition);
+  }
+}
 
 /// 对话滚动列表的控制器：持有滚动跟随、实测高度台账与宽度锚点。
 ///
@@ -15,7 +81,7 @@ import 'assistant_message_view.dart';
 ///
 /// - 运行中自动贴底，用户上翻超过 [leaveDistance] 后停止跟随；
 /// - 条目高度按实测值累加成总高，滚动条长度在整段滚动中保持恒定；
-/// - 宽度变化期间冻结贴底与台账重建，停稳后按锚点恢复阅读位置；
+/// - 宽度变化期间暂停贴底，停稳后按锚点恢复阅读位置；
 /// - 外层持续滚动、停在内层详情才换层，避免一次滑动穿透两层。
 ///
 /// 宿主通过 [AssistantConversationList] 渲染条目，通过 [AssistantConversationScroll]
@@ -35,7 +101,8 @@ class AssistantConversationScroll extends ChangeNotifier {
   /// 宽度停稳的判定时长：连续变化时顺延，停稳后统一校准一次。
   final Duration resizeSettle;
 
-  final ScrollController controller = ScrollController();
+  final _controller = _ConversationController();
+  ScrollController get controller => _controller;
 
   /// 消息区跨层滚动的连续滑动协调：外层持续滚动、停在内层才换层。
   final AssistantScrollCoordination coordination =
@@ -64,27 +131,14 @@ class AssistantConversationScroll extends ChangeNotifier {
   double? _lastOffset;
   final Set<int> _pointers = <int>{};
 
-  /// 高度台账有变化，下一次构建时据此刷新列表的总高。
-  bool _ledgerDirty = false;
-
-  /// 因总高变化重建列表的次数；长对话滚动期间它必须基本不动。
-  ///
-  /// 滚动中新条目陆续被实测，但它们的估算值本来就是本批基线，总高不会因此变化；
-  /// 若每次实测都重建整页，滚动就变成每帧重排。
-  int get ledgerRebuilds => _ledgerRebuilds;
-  int _ledgerRebuilds = 0;
-
-  /// 记一次「总高变化触发列表重建」。
-  void noteLedgerRebuild() => _ledgerRebuilds++;
-
   /// 列表当前可用宽度；宽度只由本面板决定，与整窗宽度无必然关系。
   double _viewportWidth = 0;
 
-  /// 正在拖动调整宽度。期间冻结贴底与台账重建，宽度停稳后统一校准。
+  /// 正在拖动调整宽度。期间暂停贴底，宽度停稳后统一校准。
   bool _resizing = false;
   Timer? _resizeSettleTimer;
   _Anchor? _resizeAnchor;
-  _Anchor? _lastStableAnchor;
+  final GlobalKey _historyKey = GlobalKey();
 
   /// 上一次构建的条目签名顺序：捕获/恢复锚点时核对列表是否仍是同一批。
   List<String> _lastItemKeys = const <String>[];
@@ -103,6 +157,14 @@ class AssistantConversationScroll extends ChangeNotifier {
   bool get leftBottom =>
       controller.hasClients && controller.position.extentAfter > leaveDistance;
 
+  /// 流尾作为独立 sliver 布局。即使用户在读历史，插入卡片后也有真实高度。
+  final GlobalKey _streamKey = GlobalKey();
+
+  double get dynamicExtent {
+    final render = _streamKey.currentContext?.findRenderObject();
+    return render is RenderSliver ? render.geometry?.scrollExtent ?? 0 : 0;
+  }
+
   void attach() => controller.addListener(_onScrollChanged);
 
   @override
@@ -114,78 +176,25 @@ class AssistantConversationScroll extends ChangeNotifier {
     super.dispose();
   }
 
-  /// 记下一条已完成布局的条目高度；返回是否需要重建列表的总高。
-  ///
-  /// 只有总高确实变化才重建：滚动中新条目陆续被实测，它们的估算值本来就是本批
-  /// 冻结的补齐基线，换成实测值往往分毫不动；此时若每帧重建，长对话滚动期间会
-  /// 反复重排整页。已测条目的高度再次变化才真正改变总高，必须重建。
-  bool recordExtent(String key, double extent) {
-    final bool known = extents.extentOf(key) != null;
-    if (!extents.record(key, extent)) return false;
-    // 宽度调整期间只累积实测值，停稳后由宿主统一重建一次。
-    if (_resizing || known) {
-      _ledgerDirty = true;
-      return true;
-    }
-    // 基线冻结前估算总高只能随实测累积，这一阶段需要重建。
-    if (extents.baselineExtent == null) {
-      _ledgerDirty = true;
-      return true;
-    }
-    return false;
-  }
-
-  /// 丢弃全部实测高度：换了一屏内容后，旧条目的测量值不再适用。
-  ///
-  /// 条目键按内容身份生成，两屏之间可能重复（例如同为 `turn:1000` 的新一轮），
-  /// 残留值会让总高把这一屏的条目按上一屏的高度算，因此整份丢弃。
   void resetExtents() {
     extents.clear();
-    _ledgerDirty = true;
+    _lastItemKeys = const [];
+    _resizeAnchor = null;
   }
 
-  /// 登记本次构建的条目顺序，并取出整批条目的估算总高。
-  ///
-  /// 调用方在构建列表时调用：它同时刷新锚点缓存与「台账有新增值」的重建信号。
-  /// 总高按整批条目给出（未测条目用本批冻结的补齐基线），因此滚动中新条目被
-  /// 实测只替换自身那一份估值，总高不随滚动位置增长。
+  /// 同一批历史复用测量结果。换批判断只扫描一次，避免逐键在旧列表中查找。
   double commitItems(List<String> keys) {
-    final List<String> previous = _lastItemKeys;
+    final previous = _lastItemKeys;
+    if (listEquals(previous, keys)) return extents.estimatedTotalFor(previous);
     if (previous.isNotEmpty &&
-        keys.isNotEmpty &&
-        !keys.any((String key) => previous.contains(key))) {
-      // 整批换成另一批条目（同一会话里内容被整段替换、或从别处切回同一份滚动
-      // 状态）：旧实测与冻结基线不再代表这一屏。沿用它们会把这一屏的总高按
-      // 上一批条目的高度补齐，滚动范围远超真实内容，滚到底时尾部留下一大片
-      // 空白。
-      extents.clear();
+        (keys.isEmpty ||
+            (keys.first != previous.first &&
+                !keys.any(previous.toSet().contains)))) {
+      resetExtents();
     }
     _lastItemKeys = keys;
-    if (!_resizing) _lastStableAnchor = _captureAnchor();
     return extents.estimatedTotalFor(keys);
   }
-
-  /// 单条条目的估算高度：与列表总高同一口径（基线内条目按实测，其余按基线均高）。
-  ///
-  /// 锚点按条目顺序逐条累加，单条口径必须与 [commitItems] 的总高一致，否则累加
-  /// 结果与实际总高对不上，恢复位置会偏移。
-  double _estimatedExtentOf(String key) =>
-      extents.baselineExtentFor(key) ??
-      extents.extentOf(key) ??
-      extents.averageMeasuredExtent;
-
-  /// 取走「台账有新增实测值」的标记；宿主据此决定是否在下一帧重建。
-  bool takeLedgerDirty() {
-    final bool dirty = _ledgerDirty;
-    _ledgerDirty = false;
-    return dirty;
-  }
-
-  /// 本帧是否该重建列表：台账有新增实测值且不在宽度调整中。
-  ///
-  /// 宽度调整进行中不重建：让台账在后台累积，结束后统一重建一次，
-  /// 断开「测量→重排→再测量」的每帧反馈环。
-  bool get needsLedgerRebuild => _ledgerDirty && !_resizing;
 
   void _onScrollChanged() {
     if (!controller.hasClients) return;
@@ -212,6 +221,7 @@ class AssistantConversationScroll extends ChangeNotifier {
   /// 作废已排队的贴底任务，用户操作之后旧帧不能再写滚动位置。
   void cancelScrollToEnd() {
     _generation++;
+    _controller.restoreTarget = null;
     _scrollToEndScheduled = false;
     _animating = false;
   }
@@ -275,8 +285,6 @@ class AssistantConversationScroll extends ChangeNotifier {
       if (leftBottom) setFollowBottom(false);
     } else if (notification is ScrollEndNotification) {
       _userScrolling = false;
-      // 滚动静止时刷新稳定态锚点：下次宽度调整直接复用这个准确位置。
-      if (!_resizing) _lastStableAnchor = _captureAnchor();
       if (_pointers.isEmpty && atBottom) {
         setFollowBottom(true);
         scrollToEnd();
@@ -306,16 +314,12 @@ class AssistantConversationScroll extends ChangeNotifier {
     final bool firstLayout = _viewportWidth == 0;
     _viewportWidth = width;
     if (firstLayout) return;
-    // 宽度变化发生在构建期：把真正的状态切换推迟到帧末，避免构建中 setState。
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _beginResize(onSettled),
-    );
-  }
-
-  void _beginResize(VoidCallback onSettled) {
+    // 此时子列表仍保留上一次布局的偏移，不需要从第一条消息起累加估值。
     if (!_resizing) {
-      // 复用稳定态缓存的锚点（宽度变化前的换算）：现场再算会读到变化后的新高度。
-      _resizeAnchor = _lastStableAnchor;
+      final history = _historyKey.currentContext?.findRenderObject();
+      _resizeAnchor = history is _RenderHistory
+          ? history.visibleAnchor()
+          : null;
       _resizing = true;
     }
     _resizeSettleTimer?.cancel();
@@ -338,44 +342,20 @@ class AssistantConversationScroll extends ChangeNotifier {
     });
   }
 
-  /// 捕获滚动锚点：滚动偏移落在哪一条（索引 + 条内偏移）。
-  ///
-  /// 依据实测台账逐条累加高度定位；可见区域内的条目都已测量，因此命中精确。
-  /// 返回 null 表示无法定位（无客户端、列表空、越界），此时停稳后只做贴底/clamp。
-  _Anchor? _captureAnchor() {
-    if (!controller.hasClients) return null;
-    final List<String> keys = _lastItemKeys;
-    if (keys.isEmpty) return null;
-    final double offset = controller.offset;
-    // 从内容顶部（列表上内边距）逐条累加定位；offset 落在 padding 区时条内
-    // 偏移为负，经同样补偿仍能精确还原到原位置。
-    double acc = AppSpacing.md;
-    for (int i = 0; i < keys.length; i++) {
-      final double h = _estimatedExtentOf(keys[i]);
-      if (h <= 0) return null;
-      if (acc + h > offset) {
-        return _Anchor(
-          index: i,
-          offsetWithin: offset - acc,
-          keys: List<String>.of(keys),
-        );
-      }
-      acc += h;
-    }
-    return null;
-  }
-
-  /// 停稳后按新台账恢复锚点：让视口顶部仍落在同一条的同一位置。
+  /// 宽度停稳后只按仍在布局中的同一条消息校准，换批或移出缓存则沿用自然位置。
   void _applyResizeAnchor() {
-    final _Anchor? anchor = _resizeAnchor;
+    final anchor = _resizeAnchor;
     _resizeAnchor = null;
-    if (anchor == null || !controller.hasClients) return;
-    // 列表条目增删过（例如流式落库）就不是同一批，放弃锚定，交给自然 clamp。
-    if (!listEquals(anchor.keys, _lastItemKeys)) return;
-    double acc = AppSpacing.md;
-    for (int i = 0; i < anchor.index && i < _lastItemKeys.length; i++) {
-      acc += _estimatedExtentOf(_lastItemKeys[i]);
+    if (anchor == null ||
+        !controller.hasClients ||
+        !identical(anchor.keys, _lastItemKeys)) {
+      return;
     }
+    final history = _historyKey.currentContext?.findRenderObject();
+    if (history is! _RenderHistory) return;
+    final start = history.itemStart(anchor.index);
+    if (start == null) return;
+    final acc = controller.offset - history.constraints.scrollOffset + start;
     final double max = controller.position.maxScrollExtent;
     final double target = (acc + anchor.offsetWithin).clamp(0.0, max);
     if ((target - controller.offset).abs() <= 0.5) return;
@@ -385,8 +365,6 @@ class AssistantConversationScroll extends ChangeNotifier {
     } finally {
       _applyingScroll = false;
     }
-    // 跳跃后刷新稳定态锚点，供下一次宽度调整复用准确位置。
-    _lastStableAnchor = _captureAnchor();
   }
 
   /// 恢复滚动位置：首次打开跳到最底部，再打开回到上次离开的偏移量。
@@ -402,14 +380,20 @@ class AssistantConversationScroll extends ChangeNotifier {
     cancelScrollToEnd();
     _userScrolling = false;
     _lastOffset = null;
+    _controller.restoreTarget = followBottom || offset == null
+        ? double.infinity
+        : offset;
     final int generation = _generation;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (generation == _generation) _controller.restoreTarget = null;
       if (!controller.hasClients ||
           generation != _generation ||
           !stillCurrent()) {
         return;
       }
       final double max = controller.position.maxScrollExtent;
+      // 布局期 correctPixels 不派发滚动事件，首次用户上翻仍需要参照点。
+      _lastOffset = controller.offset;
       if (offset == null || followBottom || offset >= max) {
         scrollToEnd(force: true);
         return;
@@ -533,16 +517,12 @@ class AssistantItemEntrance extends StatefulWidget {
     super.key,
     required this.child,
     this.animate = true,
-    this.onMeasured,
   });
 
   final Widget child;
 
   /// 是否播放进场过渡；历史与已展示条目直接以终态出现。
   final bool animate;
-
-  /// 本条目完成布局后的实际高度；用于给滚动条提供精确的内容总高。
-  final ValueChanged<double>? onMeasured;
 
   @override
   State<AssistantItemEntrance> createState() => _AssistantItemEntranceState();
@@ -560,73 +540,177 @@ class _AssistantItemEntranceState extends State<AssistantItemEntrance>
     end: Offset.zero,
   ).animate(_curve);
   bool _started = false;
+  bool _animated = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    final Duration duration = AppMotion.of(context, AppDuration.normal);
+    if (!widget.animate) return;
+    final duration = AppMotion.of(context, AppDuration.normal);
+    if (duration == Duration.zero) return;
+    _animated = true;
     _controller.duration = duration;
-    if (!widget.animate || duration == Duration.zero) {
-      _controller.value = 1;
-    } else {
-      _controller.forward();
-    }
+    _controller.forward();
   }
 
   @override
   void dispose() {
-    _curve.dispose();
-    _controller.dispose();
+    if (_animated) {
+      _curve.dispose();
+      _controller.dispose();
+    }
     super.dispose();
   }
 
-  /// 取本 State 自己的渲染对象尺寸并上报；已停用时静默跳过。
-  void _reportCurrentSize() {
-    if (!mounted) return;
-    final RenderObject? box = context.findRenderObject();
-    if (box is! RenderBox || !box.hasSize) return;
-    _reportSize(box.size);
-  }
+  @override
+  Widget build(BuildContext context) => !_animated
+      ? widget.child
+      : FadeTransition(
+          opacity: _curve,
+          child: SlideTransition(position: _slide, child: widget.child),
+        );
+}
 
-  /// 上报自身高度：只在尺寸确实变化时回调，避免每帧重复写台账。
-  void _reportSize(Size size) {
-    final ValueChanged<double>? onMeasured = widget.onMeasured;
-    if (onMeasured == null) return;
-    if (size.height <= 0 || size.height == _reportedHeight) return;
-    _reportedHeight = size.height;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      onMeasured(size.height);
-    });
-  }
+/// 与历史、页脚区分，保持同一轮的流式气泡状态。
+class AssistantStreamItemKey extends ValueKey<Object> {
+  const AssistantStreamItemKey(super.value);
+}
 
-  double? _reportedHeight;
+/// 历史只测量本次布局的子项，不经逐项帧末回调重建整个消息区。
+class _HistorySliver extends SliverList {
+  const _HistorySliver({
+    super.key,
+    required super.delegate,
+    required this.scroll,
+  });
+  final AssistantConversationScroll scroll;
 
   @override
-  Widget build(BuildContext context) {
-    // 用自身 State 的 context 上报：LayoutBuilder 的 builder context 在列表回收
-    // 后变成已停用元素，跨帧再取 renderObject 会抛错。
-    return NotificationListener<SizeChangedLayoutNotification>(
-      onNotification: (SizeChangedLayoutNotification notification) {
-        _reportCurrentSize();
-        return true;
-      },
-      child: SizeChangedLayoutNotifier(
-        child: LayoutBuilder(
-          builder: (BuildContext context, BoxConstraints constraints) {
-            // 首次布局不触发 SizeChanged，这里补一次上报（只在高度与上次不同时才写）。
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) _reportCurrentSize();
-            });
-            return FadeTransition(
-              opacity: _curve,
-              child: SlideTransition(position: _slide, child: widget.child),
-            );
-          },
-        ),
-      ),
-    );
+  RenderSliverList createRenderObject(BuildContext context) => _RenderHistory(
+    childManager: context as SliverMultiBoxAdaptorElement,
+    scroll: scroll,
+  );
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderHistory renderObject) {
+    renderObject.bind(scroll);
+  }
+}
+
+class _RenderHistory extends RenderSliverList {
+  _RenderHistory({
+    required super.childManager,
+    required AssistantConversationScroll scroll,
+  }) : _scroll = scroll,
+       _keys = scroll.itemKeys;
+
+  AssistantConversationScroll _scroll;
+  List<String> _keys;
+  double? _extent;
+  double? _width;
+  bool _reachedEnd = false;
+
+  void bind(AssistantConversationScroll scroll) {
+    if (identical(_scroll, scroll) && identical(_keys, scroll.itemKeys)) return;
+    _scroll = scroll;
+    _keys = scroll.itemKeys;
+    _extent = null;
+    _reachedEnd = false;
+    markNeedsLayout();
+  }
+
+  _Anchor? visibleAnchor() {
+    final offset = constraints.scrollOffset;
+    for (
+      RenderBox? child = firstChild;
+      child != null;
+      child = childAfter(child)
+    ) {
+      final start = childScrollOffset(child)!;
+      final height = _scroll.extents.extentOf(_keys[indexOf(child)]) ?? 0;
+      if (start + height > offset) {
+        return _Anchor(
+          index: indexOf(child),
+          offsetWithin: offset - start,
+          keys: _keys,
+        );
+      }
+    }
+    if (_reachedEnd && _extent != null && offset >= _extent!) {
+      return _Anchor(
+        index: _keys.length,
+        offsetWithin: offset - _extent!,
+        keys: _keys,
+      );
+    }
+    return null;
+  }
+
+  double? itemStart(int index) {
+    if (index == _keys.length) return _extent;
+    for (
+      RenderBox? child = firstChild;
+      child != null;
+      child = childAfter(child)
+    ) {
+      if (indexOf(child) == index) return childScrollOffset(child);
+    }
+    return null;
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final current = geometry;
+    final last = lastChild;
+    if (current == null ||
+        current.scrollOffsetCorrection != null ||
+        last == null) {
+      return;
+    }
+    if (_width != constraints.crossAxisExtent) {
+      if (_width != null) _scroll.extents.clear();
+      _width = constraints.crossAxisExtent;
+      _extent = null;
+      _reachedEnd = false;
+    }
+    final ledger = _scroll.extents;
+    final sampling = ledger.baselineExtent == null;
+    double delta = 0;
+    for (
+      RenderBox? child = firstChild;
+      child != null;
+      child = childAfter(child)
+    ) {
+      final key = _keys[indexOf(child)];
+      final height = paintExtentOf(child);
+      final before = ledger.extentOf(key);
+      if (ledger.record(key, height) && before != null) {
+        delta += height - before;
+      }
+    }
+    // 到达末条后，真实底部优先于任何估算。回看历史时保留它，已知卡片的
+    // 展开和收起只增减自身高度，不能随当前可见条目的平均高度改写整段范围。
+    final bottom = childScrollOffset(last)! + paintExtentOf(last);
+    if (indexOf(last) == _keys.length - 1) {
+      _extent = bottom;
+      _reachedEnd = true;
+    } else {
+      if (!_reachedEnd &&
+          (_extent == null || sampling) &&
+          ledger.baselineExtent != null) {
+        _extent = ledger.estimatedTotalFor(_keys);
+      } else if (_extent != null) {
+        _extent = _extent! + delta;
+      }
+      _extent = math.max(bottom, _extent ?? current.scrollExtent);
+    }
+    final extent = _extent!;
+    if (current.scrollExtent != extent) {
+      geometry = current.copyWith(scrollExtent: extent, maxPaintExtent: extent);
+    }
   }
 }
 
@@ -649,19 +733,20 @@ class AssistantConversationList extends StatelessWidget {
 
   final AssistantConversationScroll scroll;
 
-  /// 本帧的条目；每条须带 [ValueKey<String>]，其值即条目签名。
+  /// 历史条目使用字符串键，后面可附流式气泡和页脚。
   final List<Widget> items;
 
   final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
-    final List<String> keys = <String>[
-      for (final Widget item in items)
-        if (item.key case final ValueKey<String> key)
-          if (key.value.isNotEmpty) key.value,
-    ];
-    final double totalExtent = scroll.commitItems(keys);
+    final keys = <String>[];
+    for (final item in items) {
+      final key = item.key;
+      if (key is! ValueKey<String> || key.value.isEmpty) break;
+      keys.add(key.value);
+    }
+    scroll.commitItems(keys);
     // 滚动区底部留出与渐隐带等高的内边距：停在底部时最后一条正文完整可见，
     // 只有滚动途中的正文穿过渐隐带时变淡。
     return AssistantMessageScrollScope(
@@ -687,16 +772,26 @@ class AssistantConversationList extends StatelessWidget {
                 slivers: <Widget>[
                   SliverPadding(
                     padding: padding,
-                    // 内容总高交给实测台账。稳定 extent sliver 把 scrollExtent
-                    // 固定为台账总高，消除 reachedEnd 分支在真实底部与估算值
-                    // 之间硬跳导致的滚动条拇指长度突变。
-                    sliver: NotemarkStableExtentSliver(
-                      totalExtent: totalExtent,
-                      delegate: NotemarkMeasuredExtentChildDelegate(
-                        (BuildContext context, int index) => items[index],
-                        childCount: items.length,
-                        totalExtent: totalExtent,
-                      ),
+                    sliver: SliverMainAxisGroup(
+                      slivers: [
+                        if (keys.isNotEmpty)
+                          _HistorySliver(
+                            key: scroll._historyKey,
+                            scroll: scroll,
+                            delegate: SliverChildBuilderDelegate(
+                              (context, index) => items[index],
+                              childCount: keys.length,
+                              addRepaintBoundaries: false,
+                            ),
+                          ),
+                        for (final item in items.skip(keys.length))
+                          SliverToBoxAdapter(
+                            key: item.key is AssistantStreamItemKey
+                                ? scroll._streamKey
+                                : null,
+                            child: item,
+                          ),
+                      ],
                     ),
                   ),
                 ],

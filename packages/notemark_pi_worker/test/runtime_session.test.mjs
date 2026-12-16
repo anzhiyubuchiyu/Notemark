@@ -744,6 +744,63 @@ test('系统提示词每轮变化都会生效且历史不重放', async () => {
   }
 });
 
+test('provider 请求会移除严格 schema 不支持的 not，同时保留工具可调用性', async () => {
+  const workspace = await makeWorkspace();
+  const provider = await startFixtureProvider((_body, index) => (index === 0
+    ? { toolCall: { id: 'call-1', name: 'lookup', arguments: { query: '笔记' } }, usage: usageFixture }
+    : { text: '查到了。', usage: usageFixture }));
+  try {
+    const host = new SessionHost();
+    const toolCalls = [];
+    const wireBodies = [];
+    const recorder = createHostRecorder({
+      tool: payload => {
+        toolCalls.push(payload);
+        return { text: '结果正文' };
+      },
+      wire: payload => {
+        wireBodies.push(payload.requestBody);
+        return { ok: true };
+      },
+    });
+    await runStart(host, {
+      conversationId: 'conv-provider-schema',
+      agentDir: workspace.dir,
+      config: configFor(provider.baseUrl),
+      request: requestFor({ tools: [{
+        name: 'lookup',
+        description: '查询',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { query: { type: 'string' } },
+          required: ['query'],
+          oneOf: [{ not: { required: ['other'] }, required: ['query'] }],
+        },
+      }] }),
+      input: { text: '帮我查', images: [] },
+      maxTurns: 4,
+    }, recorder);
+    assert.equal(toolCalls.length, 1);
+    assert.deepEqual(JSON.parse(toolCalls[0].arguments), { query: '笔记' });
+    assert.equal(provider.requests.length, 2);
+    const sentTools = provider.requests[0].body.tools ?? [];
+    const lookup = sentTools.find(tool => (tool.function?.name ?? tool.name) === 'lookup');
+    assert.ok(lookup);
+    const parameters = lookup.function?.parameters ?? lookup.parameters;
+    assert.equal(JSON.stringify(parameters).includes('"not"'), false, JSON.stringify(parameters));
+    const sentWire = wireBodies.map(body => JSON.parse(body));
+    const wireTools = sentWire.flatMap(body => body.tools ?? []);
+    const wireLookup = wireTools.find(tool => (tool.function?.name ?? tool.name) === 'lookup');
+    assert.ok(wireLookup);
+    assert.equal(JSON.stringify(wireLookup.function?.parameters ?? wireLookup.parameters).includes('"not"'), false);
+    await host.dispose();
+  } finally {
+    await provider.close();
+    await workspace.cleanup();
+  }
+});
+
 function textOfContent(content) {
   if (typeof content === 'string') { return content; }
   if (!Array.isArray(content)) { return ''; }

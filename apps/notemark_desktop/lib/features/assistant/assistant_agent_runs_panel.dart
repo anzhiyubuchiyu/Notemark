@@ -68,7 +68,9 @@ class _AssistantAgentRunsPanelState extends State<AssistantAgentRunsPanel> {
             setState(() {});
           }),
     );
-    _sub = widget.service.subAgentRegistry.changes.listen((_) {
+    _sub = widget.service.subAgentRegistry.summaryChanges.listen((id) {
+      final owner = widget.service.subAgentRegistry.conversationOf(id);
+      if (owner != null && owner != widget.conversationId) return;
       _scheduleRefresh();
     });
   }
@@ -117,7 +119,7 @@ class _AssistantAgentRunsPanelState extends State<AssistantAgentRunsPanel> {
     for (final String id in registry.idsFor(
       conversationId: widget.conversationId,
     )) {
-      final Map<String, dynamic> activity = registry.activity(id);
+      final Map<String, dynamic> activity = registry.status(id);
       if (activity['exists'] == false) continue;
       final AssistantSubAgentResult? result = registry.result(id);
       final bool running = activity['finished'] != true;
@@ -342,7 +344,7 @@ class _AgentRunEntry {
       : failed
       ? theme.colorScheme.error
       : running
-      ? AppToneColor.of(AppTone.blue, theme.brightness)
+      ? theme.colorScheme.primary
       : Colors.green.shade600;
 }
 
@@ -468,7 +470,7 @@ class _KindChip extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final bool team = kind == AssistantSubAgentKind.team;
     final Color color = team
-        ? AppToneColor.of(AppTone.blue, theme.brightness)
+        ? theme.colorScheme.primary
         : theme.colorScheme.onSurfaceVariant;
     return Container(
       padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 6, vertical: 1),

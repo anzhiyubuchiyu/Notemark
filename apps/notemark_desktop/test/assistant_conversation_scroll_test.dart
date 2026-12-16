@@ -1,20 +1,26 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_application/notemark_application.dart';
 import 'package:notemark_core/notemark_core.dart';
+import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:notemark_desktop/bootstrap/app_dependencies.dart';
+import 'package:notemark_desktop/features/assistant/assistant_attachment_strip.dart';
 import 'package:notemark_desktop/features/assistant/assistant_conversation_list.dart';
 import 'package:notemark_desktop/features/assistant/assistant_message_view.dart';
 import 'package:notemark_desktop/features/assistant/assistant_page.dart';
 import 'package:notemark_desktop/features/assistant/assistant_turn_runner.dart';
 import 'package:notemark_desktop/features/assistant/assistant_service.dart';
+import 'package:notemark_desktop/infrastructure/attachment_clipboard.dart';
+import 'package:notemark_desktop/shared/file_drop_target.dart';
 import 'package:notemark_diagnostics/notemark_diagnostics.dart';
 
 const ValueKey<String> _messageListKey = ValueKey<String>(
@@ -137,8 +143,14 @@ void main() {
     );
   }
 
-  Widget buildApp(_Harness harness, Widget page) => ProviderScope(
+  Widget buildApp(
+    _Harness harness,
+    Widget page, {
+    Future<AttachmentClipboardData> Function()? clipboard,
+  }) => ProviderScope(
     overrides: [
+      if (clipboard != null)
+        assistantClipboardProvider.overrideWithValue(clipboard),
       appDependenciesProvider.overrideWithValue(harness.dependencies),
       assistantServiceProvider.overrideWithValue(harness.service),
     ],
@@ -437,6 +449,166 @@ void main() {
     expect(find.byTooltip('回到最新'), findsOneWidget);
   });
 
+  testWidgets('进入长会话首个可见帧已贴底，输入区在读取前后保持原位', (tester) async {
+    final harness = await prepare(
+      tester,
+      'notemark_first_frame_',
+      multiTurn: true,
+    );
+    await tester.pumpWidget(
+      buildApp(
+        harness,
+        AssistantPage(
+          conversationId: harness.conversation.id,
+          showConversationList: false,
+        ),
+      ),
+    );
+    final composer = find.byKey(const ValueKey('assistant-composer-capsule'));
+    final Rect? initial = composer.evaluate().isEmpty
+        ? null
+        : tester.getRect(composer);
+    for (
+      int i = 0;
+      i < 100 && find.byKey(_messageListKey).evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 12)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final ScrollPosition position = controllerOf(tester).position;
+    expect(position.maxScrollExtent, greaterThan(0));
+    expect(position.extentAfter, lessThan(1), reason: '不能先显示历史开头再跳到底部');
+    expect(initial, tester.getRect(composer));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.getRect(composer), initial);
+    expect(position.extentAfter, lessThan(1));
+  });
+
+  testWidgets('Ctrl+V 与拖放共用附件行，切走标签和缩窄窗口保留草稿及滚动位置', (tester) async {
+    final harness = await prepare(tester, 'notemark_input_');
+    final visible = ValueNotifier(true);
+    addTearDown(visible.dispose);
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNgAAIA'
+      'AAUAAen63NgAAAAASUVORK5CYII=',
+    );
+    int reads = 0;
+    final image = Completer<AttachmentClipboardData>();
+    await tester.pumpWidget(
+      buildApp(
+        harness,
+        ValueListenableBuilder<bool>(
+          valueListenable: visible,
+          builder: (_, value, child) => NotemarkRetainedPage(
+            visible: value,
+            child: NotemarkDropAcceptance(accepted: value, child: child!),
+          ),
+          child: AssistantPage(
+            conversationId: harness.conversation.id,
+            showConversationList: false,
+          ),
+        ),
+        clipboard: () async {
+          if (++reads == 1) return image.future;
+          return (files: <String>[], image: null, text: '中');
+        },
+      ),
+    );
+    await waitForMessages(tester);
+    final field = find.byType(TextField);
+    final controller = tester.widget<TextField>(field).controller!;
+    final position = controllerOf(tester).position;
+    final send = find.byTooltip('发送');
+    final y = tester.getCenter(send).dy;
+    await tester.enterText(field, '左右');
+    controller.selection = const TextSelection.collapsed(offset: 1);
+    await tester.pump();
+    Future<void> paste() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+    }
+
+    Future<void> waitFor(Finder finder) async {
+      for (int i = 0; i < 80 && finder.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.pumpAndSettle();
+      expect(finder, findsOneWidget);
+    }
+
+    await paste();
+    await paste();
+    expect(reads, 1);
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(tester.getCenter(send).dy, y);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(controller.text, '左右');
+    image.complete((files: <String>[], image: png, text: '图片说明'));
+    await waitFor(find.byTooltip('预览 pasted.png'));
+    expect(controller.text, '左右');
+    final attachments = tester
+        .widget<AssistantAttachmentStrip>(find.byType(AssistantAttachmentStrip))
+        .items;
+    final prepared = await tester.runAsync(
+      () => harness.service.prepareUserMessage(
+        harness.space.id,
+        text: '',
+        createdMs: 10,
+        attachments: attachments,
+      ),
+    );
+    expect(base64Decode(prepared!.images.single.dataBase64), png);
+    expect(position.extentAfter, lessThan(1));
+    expect(tester.getCenter(send).dy, y);
+    await paste();
+    expect(controller.text, '左中右');
+    final drop = tester.widget<NotemarkFileDropTarget>(
+      find.byType(NotemarkFileDropTarget),
+    );
+    drop.onDragEntered!(Offset.zero);
+    await tester.pump();
+    expect(find.text('松开以添加附件'), findsOneWidget);
+    drop.onDragDone!(
+      NotemarkDropDetails(
+        files: [NotemarkDroppedFile(File('pubspec.yaml').absolute.path)],
+      ),
+    );
+    await waitFor(find.byTooltip('移除 pubspec.yaml'));
+    expect(find.text('松开以添加附件'), findsNothing);
+    expect(tester.getCenter(send).dy, y);
+    visible.value = false;
+    await tester.pump();
+    expect(find.text('剪贴板图片'), findsNothing);
+    visible.value = true;
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller, same(controller));
+    expect(controller.text, '左中右');
+    expect(find.text('剪贴板图片'), findsOneWidget);
+    await tester.tap(find.byTooltip('预览 pasted.png'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('关闭预览'));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const ui.Size(360, 640);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('后一个附件'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('移除 pubspec.yaml'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('移除 pasted.png'));
+    await tester.pumpAndSettle();
+    expect(find.text('剪贴板图片'), findsNothing);
+    expect(controller.text, '左中右');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('首次打开停在底部，关闭后重新打开恢复上次滚动位置', (WidgetTester tester) async {
     final _Harness harness = await prepare(tester, 'notemark_scroll_memory_');
     await tester.pumpWidget(
@@ -656,8 +828,7 @@ void main() {
     expect(find.byTooltip('回到最新'), findsOneWidget);
   });
 
-  testWidgets('Pi 自动重试回退半截正文时不拽回已上翻的阅读位置',
-      (WidgetTester tester) async {
+  testWidgets('Pi 自动重试回退半截正文时不拽回已上翻的阅读位置', (WidgetTester tester) async {
     final _Harness harness = await prepare(
       tester,
       'notemark_scroll_auto_retry_',
@@ -709,9 +880,7 @@ void main() {
       reason: '自动重试进度应带 retrying 标记，气泡据此保持峰值高度',
     );
     // 重试收尾成功后标记复位，气泡恢复跟随最新正文。
-    harness.chunks!.add(
-      ChatChunk(retryFinished: true, retrySucceeded: true),
-    );
+    harness.chunks!.add(ChatChunk(retryFinished: true, retrySucceeded: true));
     await pumpFrames(tester);
     expect(
       runner.stream.value.retrying,

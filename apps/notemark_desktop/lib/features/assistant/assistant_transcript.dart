@@ -708,7 +708,9 @@ class AssistantAgentNoticeBubbleState
     double maxWidth,
   ) {
     if (maxWidth <= 0 || !maxWidth.isFinite) return false;
-    final int lines = '\n'.allMatches(text).length + 1;
+    if ('\n'.allMatches(text).take(_collapsedLines).length == _collapsedLines) {
+      return true;
+    }
     final TextPainter painter = TextPainter(
       text: TextSpan(text: text, style: style),
       maxLines: _collapsedLines,
@@ -716,7 +718,7 @@ class AssistantAgentNoticeBubbleState
     )..layout(maxWidth: maxWidth);
     final bool overflows = painter.didExceedMaxLines;
     painter.dispose();
-    return overflows || lines > _collapsedLines;
+    return overflows;
   }
 }
 

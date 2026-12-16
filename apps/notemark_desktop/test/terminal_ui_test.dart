@@ -596,6 +596,49 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('已保存主机悬停出现删除入口，点击触发删除回调',
+      (WidgetTester tester) async {
+    const SshHost saved = SshHost(
+      id: 'h-del',
+      name: '待删除主机',
+      host: '10.0.0.9',
+      userName: 'root',
+    );
+    SshHost? deleted;
+    await pumpSurface(
+      tester,
+      Scaffold(
+        body: SizedBox(
+          width: AppLayout.listPanel,
+          child: TerminalSessionList(
+            sessions: const <TerminalSession>[],
+            savedHosts: const <SshHost>[saved],
+            newTerminalAnchor: GlobalKey(),
+            onSelect: (String id) {},
+            onClose: (String id) {},
+            onNew: () {},
+            onDeleteHost: (SshHost host) => deleted = host,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('待删除主机'), findsOneWidget);
+    // 删除入口始终在树中（隐藏时淡出并让出指针）。直接调用其 onPressed
+    // 验证回调绑定，避免依赖 hover 指针模拟（测试环境不稳）。
+    final Finder deleteButton = find.byTooltip('删除连接');
+    expect(deleteButton, findsOneWidget);
+    final IconButton button = tester.widget<IconButton>(
+      find.ancestor(
+        of: deleteButton,
+        matching: find.byType(IconButton),
+      ),
+    );
+    expect(button.onPressed, isNotNull);
+    button.onPressed!();
+    expect(deleted?.id, 'h-del');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('终端页空态与新建终端菜单', (WidgetTester tester) async {
     await pumpSurface(tester, const Scaffold(body: TerminalPage()));
 

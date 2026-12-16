@@ -43,7 +43,7 @@ class RemoteEntryTable extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     if (loading && entries.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: NotemarkLoading());
     }
     if (entries.isEmpty) {
       return Center(
@@ -186,10 +186,7 @@ class _EntryRow extends StatelessWidget {
                             data: IconThemeData(
                               size: 18,
                               color: item.isDirectory
-                                  ? AppToneColor.of(
-                                      AppTone.blue,
-                                      theme.brightness,
-                                    )
+                                  ? theme.colorScheme.primary
                                   : scheme.onSurfaceVariant,
                             ),
                             child: LucideIcon(

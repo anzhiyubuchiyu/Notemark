@@ -773,7 +773,7 @@ class _AssistantMemoryGraphPageState
                 ),
               Expanded(
                 child: _loading || (space != null && !currentSpace)
-                    ? const Center(child: CircularProgressIndicator())
+                    ? const Center(child: NotemarkLoading())
                     : canvas.nodes.isEmpty
                     ? _emptyGraph(space, lens)
                     : viewMode == _GraphViewMode.flat

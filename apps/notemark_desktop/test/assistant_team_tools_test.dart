@@ -306,6 +306,19 @@ void main() {
     expect(seenTarget, 'member-x', reason: '任务投给刚建好的成员');
     expect(seenKind, AssistantTeamMessageKind.taskAssignment);
     expect(delivered, <String>['实现登录']);
+    for (final option in ['"allowed_tools":[]', '"fork_from":"none"']) {
+      final refused =
+          jsonDecode(
+                await call(
+                  tools,
+                  'sub_agent',
+                  '{"action":"run","task":"受限任务","persistent":true,$option}',
+                ),
+              )
+              as Map<String, dynamic>;
+      expect(refused['code'], 'invalid_persistent');
+    }
+    expect(delivered, <String>['实现登录']);
   });
 
   test('persistent 只支持 action=run，且需要团队上下文', () async {
@@ -410,6 +423,173 @@ void main() {
       '{"title":"改登录","write_scopes":["lib/auth","lib/session"]}',
     );
     expect(seen, <String>['lib/auth', 'lib/session']);
+  });
+
+  group('sub_agent 派发额度', () {
+    late AssistantSubAgentRegistry registry;
+    late DesktopToolExecutor executor;
+    late List<String> started;
+
+    setUp(() {
+      registry = AssistantSubAgentRegistry();
+      started = [];
+      executor = DesktopToolExecutor(
+        paths: paths,
+        spaceId: 's1',
+        conversationId: 'lead',
+        turnId: 'turn',
+        mode: AssistantPermissionMode.readonly,
+        subAgentRegistry: registry,
+        subAgentStarter: (task, tools, attachments, name, runId, fork) async {
+          started.add(task);
+          return 'new-${started.length}';
+        },
+      );
+    });
+    tearDown(() => registry.dispose());
+
+    Future<Map<String, dynamic>> dispatch(String args) async =>
+        jsonDecode(await call(executor, 'sub_agent', args))
+            as Map<String, dynamic>;
+
+    test('并发只剩一个位置时整批拒绝两个新任务', () async {
+      for (
+        var i = 0;
+        i < AssistantSubAgentRegistry.defaultConcurrencyLimit - 1;
+        i++
+      ) {
+        registry.registerStart(
+          'other-$i',
+          conversationId: 'lead',
+          turnId: 'old',
+        );
+      }
+      final result = await dispatch(
+        '{"action":"delegate","tasks":[{"task":"检查界面"},{"task":"检查数据"}]}',
+      );
+      expect(started, isEmpty);
+      expect(result['ok'], isFalse);
+      expect(result['error'], contains('并发'));
+    });
+
+    test('满额时可复用同一运行，但不能再派发新任务', () async {
+      for (var i = 0; i < maxSubAgentDispatchesPerTurn; i++) {
+        registry.registerStart(
+          'job-$i',
+          conversationId: 'lead',
+          turnId: 'turn',
+          task: '任务$i',
+        );
+      }
+      final reused = await dispatch('{"task":"任务0","allowed_tools":[]}');
+      expect(reused['reused'], ['job-0']);
+      final refused = await dispatch('{"task":"额外任务"}');
+      expect(refused['remaining'], 0);
+      expect(started, isEmpty);
+    });
+
+    test('同批重复任务只占一次额度，顺序不同的同一组工具可复用', () async {
+      for (var i = 0; i < maxSubAgentDispatchesPerTurn - 1; i++) {
+        registry.registerStart(
+          'job-$i',
+          conversationId: 'lead',
+          turnId: 'turn',
+        );
+      }
+      final result = await dispatch(
+        '{"action":"delegate","tasks":['
+        '{"task":"检查界面","allowed_tools":["read","grep"]},'
+        '{"task":"检查界面","allowed_tools":["grep","read"]}]}',
+      );
+      expect(started, ['检查界面']);
+      expect(result['ids'], ['new-1', 'new-1']);
+      expect(result['reused'], ['new-1']);
+    });
+
+    test('批内后续任务参数无效时，前面的任务也不启动', () async {
+      final result = await dispatch(
+        '{"action":"delegate","tasks":[{"task":"检查界面"},{"task":"其他","allowed_tools":"read"}]}',
+      );
+      expect(result['ok'], isFalse);
+      expect(started, isEmpty);
+    });
+
+    test('混入非对象、非法名称或重复名称不派发半批任务', () async {
+      for (final second in [
+        'false',
+        '{"task":"乙","name":"lead"}',
+        '{"task":"乙","name":"first"}',
+      ]) {
+        final result = await dispatch(
+          '{"action":"delegate","tasks":[{"task":"甲","name":"first"},$second]}',
+        );
+        expect(result['ok'], isFalse);
+        expect(started, isEmpty);
+      }
+    });
+
+    test('空上下文派发不复用继承父会话的同文任务', () async {
+      registry.registerStart(
+        'from-parent',
+        conversationId: 'lead',
+        turnId: 'turn',
+        task: '复核',
+      );
+      final result = await dispatch(
+        '{"task":"复核","allowed_tools":[],"fork_from":"none"}',
+      );
+      expect(result['ids'], ['new-1']);
+      expect(started, ['复核']);
+    });
+
+    test('并行派发的两批任务共用同一轮额度', () async {
+      final tools = DesktopToolExecutor(
+        paths: paths,
+        spaceId: 's1',
+        conversationId: 'lead',
+        turnId: 'turn',
+        mode: AssistantPermissionMode.readonly,
+        subAgentRegistry: registry,
+        subAgentStarter: (task, tools, attachments, name, runId, fork) async {
+          await Future<void>.delayed(Duration.zero);
+          registry.registerStart(task, conversationId: 'lead', turnId: 'turn');
+          return task;
+        },
+      );
+      Future<String> batch(String name) => call(
+        tools,
+        'sub_agent',
+        jsonEncode({
+          'action': 'delegate',
+          'tasks': [
+            for (var i = 0; i < 4; i++) {'task': '$name-$i'},
+          ],
+        }),
+      );
+      final answers = await Future.wait([batch('A'), batch('B')]);
+      expect(registry.ids, hasLength(4));
+      expect(answers.where((value) => value.contains('派发额度')), hasLength(1));
+    });
+
+    test('已结束的团队成员不占新一轮的一次性派发额度', () async {
+      for (var i = 0; i < maxSubAgentDispatchesPerTurn; i++) {
+        registry.registerStart(
+          'member-$i',
+          conversationId: 'lead',
+          kind: AssistantSubAgentKind.team,
+        );
+        registry.registerResult(
+          AssistantSubAgentResult(
+            id: 'member-$i',
+            text: '已完成',
+            toolCalls: 0,
+            cancelled: false,
+          ),
+        );
+      }
+      final result = await dispatch('{"task":"检查界面"}');
+      expect(result['ids'], ['new-1']);
+    });
   });
 
   test('sub_agent 把 fork_from 交给宿主解析', () async {
