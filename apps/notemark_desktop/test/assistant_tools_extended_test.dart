@@ -189,35 +189,21 @@ void main() {
     );
     final String conversationId = created['id'] as String;
 
-    final List<dynamic> found =
-        jsonDecode(
-              await executor.execute(
-                const AssistantToolCall(
-                  id: 'search',
-                  name: 'search_conversations',
-                  argumentsJson: '{"query":"新主题"}',
-                ),
-              ),
-            )
-            as List<dynamic>;
-    expect(found, hasLength(1));
+    final found = await call(executor, 'search_conversations', {
+      'query': '新主题',
+    });
+    expect(found['items'], hasLength(1));
+    expect(found['items'].single['id'], conversationId);
 
     await call(executor, 'rename_conversation', {
       'id': conversationId,
       'title': '改名后',
     });
-    final List<dynamic> renamed =
-        jsonDecode(
-              await executor.execute(
-                const AssistantToolCall(
-                  id: 'search2',
-                  name: 'search_conversations',
-                  argumentsJson: '{"query":"改名后"}',
-                ),
-              ),
-            )
-            as List<dynamic>;
-    expect(renamed, hasLength(1));
+    final renamed = await call(executor, 'search_conversations', {
+      'query': '改名后',
+    });
+    expect(renamed['items'], hasLength(1));
+    expect(renamed['items'].single['id'], conversationId);
   });
 
   test('搜索按类型下推：知识库只出文档，笔记搜索尊重 limit', () async {
@@ -234,32 +220,28 @@ void main() {
       });
     }
 
-    final List<dynamic> libraryHits =
-        jsonDecode(
-              await executor.execute(
-                const AssistantToolCall(
-                  id: 'sl',
-                  name: 'search_library',
-                  argumentsJson: '{"query":"季度目标"}',
-                ),
-              ),
-            )
-            as List<dynamic>;
+    final List<dynamic> libraryHits = jsonDecode(
+      await executor.execute(
+        const AssistantToolCall(
+          id: 'sl',
+          name: 'search_library',
+          argumentsJson: '{"query":"季度目标"}',
+        ),
+      ),
+    ) as List<dynamic>;
     // 知识库搜索不应把命中同一关键词的笔记带出来。
     expect(libraryHits, hasLength(1));
     expect((libraryHits.single as Map<String, dynamic>)['title'], '会议纪要');
 
-    final List<dynamic> limitedNotes =
-        jsonDecode(
-              await executor.execute(
-                const AssistantToolCall(
-                  id: 'sn',
-                  name: 'search_notes',
-                  argumentsJson: '{"query":"季度目标","limit":2}',
-                ),
-              ),
-            )
-            as List<dynamic>;
+    final List<dynamic> limitedNotes = jsonDecode(
+      await executor.execute(
+        const AssistantToolCall(
+          id: 'sn',
+          name: 'search_notes',
+          argumentsJson: '{"query":"季度目标","limit":2}',
+        ),
+      ),
+    ) as List<dynamic>;
     // limit 必须真正生效，而不是固定返回全部命中。
     expect(limitedNotes, hasLength(2));
   });
@@ -369,12 +351,9 @@ void main() {
       <String, dynamic>{},
     );
     final List<dynamic> items = library['items'] as List<dynamic>;
-    final Map<String, dynamic> child =
-        items.firstWhere(
-              (dynamic item) =>
-                  (item as Map<String, dynamic>)['id'] == 'doc-in-folder',
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> child = items.firstWhere(
+      (dynamic item) => (item as Map<String, dynamic>)['id'] == 'doc-in-folder',
+    ) as Map<String, dynamic>;
     // 子项被上提到外层文件夹，而不是留在已删除的内层下变成孤儿。
     expect(child['parentId'], 'folder-outer');
     // 文件夹随列表一起返回，模型才拿得到可移动的目标 id。

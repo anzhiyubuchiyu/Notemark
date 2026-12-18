@@ -53,8 +53,8 @@ class AssistantSubAgentSpec {
 
 /// 父代理派发子代理的行为规范。
 String subAgentDelegationInstructionFor({bool canPersist = false}) =>
-    '只有相互独立、可并行的工作才派发子代理。写清目标、边界、附件和交付物。'
-    '${canPersist ? '需长期联系才注册常驻成员。' : ''}'
+    '只有相互独立、可并行的工作才派发子代理。用 tasks 写清目标、边界、附件和交付物。按 run_id 核对每次运行。'
+    '${canPersist ? '需长期联系时用团队成员管理工具注册常驻成员。' : ''}'
     '交付前核对子代理结果、文件冲突和验证证据。';
 
 /// 子代理运行结果。
@@ -105,6 +105,9 @@ class AssistantSubAgentRuntime {
   static const Set<String> _leadOnlyNames = <String>{
     'sub_agent',
     'wait_agent',
+    'agent_result',
+    'team.manage_member',
+    'team.update_goal',
     'interrupt_agent',
     'ask_user_question',
     'team.create_team',
@@ -120,7 +123,6 @@ class AssistantSubAgentRuntime {
     'team.snapshot',
     'team.create_task',
     'team.update_task',
-    'team.update_goal',
   };
 
   /// 团队成员可用的团队工具。
@@ -164,6 +166,11 @@ class AssistantSubAgentRuntime {
     void Function()? onModelReceived,
     Future<void> Function(AssistantMessage message)? onMessage,
   }) async {
+    // 网关的异步宿主请求可能晚于事件流结束。只允许本轮处理回调。
+    final runId = registry?.runIdOf(spec.id);
+    var open = true;
+    bool current() => registry?.runIdOf(spec.id) == runId;
+    bool acceptsCallback() => open && current();
     final Set<String> whitelist = whitelistFor(
       spec.allowedTools,
       teamMember: spec.teamMember,
@@ -185,8 +192,11 @@ class AssistantSubAgentRuntime {
     final Set<int> recordedMessages = <int>{};
     final AssistantChatGateway runGateway = _SubAgentGateway(
       parentGateway,
-      onStarted: () => registry?.recordModelRequest(spec.id),
+      onStarted: () {
+        if (acceptsCallback()) registry?.recordModelRequest(spec.id);
+      },
       onReceived: () {
+        if (!acceptsCallback()) return;
         onModelReceived?.call();
         if (inflightMessages.isEmpty) return;
         acceptedMessages.addAll(inflightMessages);
@@ -200,7 +210,7 @@ class AssistantSubAgentRuntime {
     );
     final AssistantAgentRuntime runtime = AssistantAgentRuntime(
       gateway: runGateway,
-      executor: _WhitelistExecutor(parentExecutor, whitelist),
+      executor: _WhitelistExecutor(parentExecutor, whitelist, acceptsCallback),
       maxTurns: spec.maxTurns,
     );
     final StringBuffer text = StringBuffer();
@@ -229,6 +239,7 @@ class AssistantSubAgentRuntime {
         input: taskMessage,
         requestConfig: requestConfig,
         onMessage: (AssistantMessage message) async {
+          if (!acceptsCallback()) return;
           originalHistory.add(message);
           registry?.recordMessage(spec.id, message);
           if (message.role == AssistantRole.assistant) {
@@ -240,14 +251,17 @@ class AssistantSubAgentRuntime {
         // 直到模型真正接收（onReceived）才标记送达；失败重试会重新注入。
         // 已接收的补充指令在本子任务余下每一轮继续投影，避免工具轮后模型遗忘。
         prepareInject: () async {
+          if (!acceptsCallback()) return const [];
           final List<AssistantMessage> inject = <AssistantMessage>[
             ...?await prepareInject?.call(),
           ];
+          if (!acceptsCallback()) return const [];
           final Set<int> accepted = <int>{
             ...acceptedMessages,
             ...?registry?.pendingMessageIds(spec.id),
           };
           for (final int index in accepted) {
+            if (!acceptsCallback()) return const [];
             final AssistantMessage? pending = registry?.messageContentAt(
               spec.id,
               index,
@@ -267,6 +281,10 @@ class AssistantSubAgentRuntime {
           return inject;
         },
       )) {
+        if (!current()) {
+          cancelled = true;
+          break;
+        }
         registry?.recordEvent(spec.id, event);
         if (event.textReplacement != null) {
           text
@@ -294,8 +312,10 @@ class AssistantSubAgentRuntime {
     } catch (caught) {
       error = '$caught';
       cancelled = cancellation?.isCancelled ?? false;
+    } finally {
+      open = false;
     }
-    if (canonicalText.isEmpty && text.isNotEmpty) {
+    if (current() && canonicalText.isEmpty && text.isNotEmpty) {
       final message = AssistantMessage(
         role: AssistantRole.assistant,
         content: text.toString(),
@@ -321,13 +341,15 @@ class AssistantSubAgentRuntime {
 }
 
 class _WhitelistExecutor implements AssistantToolExecutor {
-  _WhitelistExecutor(this.parent, this.whitelist);
+  _WhitelistExecutor(this.parent, this.whitelist, this.acceptsCallback);
 
   final AssistantToolExecutor parent;
   final Set<String> whitelist;
+  final bool Function() acceptsCallback;
 
   @override
   Future<String> execute(AssistantToolCall call) async {
+    if (!acceptsCallback()) throw const AssistantChatException('运行已结束。');
     if (!whitelist.contains(call.name)) {
       return '子代理未获准调用工具：${call.name}';
     }

@@ -43,17 +43,19 @@ class AssistantTeamCoordinator {
       <String, Future<void>>{};
   final Set<String> _pendingMembers = <String>{};
 
-  /// 每个 teamId 的调度总开关；pause/complete 后不再自动唤醒。
-  final Map<String, bool> _schedulingEnabled = <String, bool>{};
+  /// 每个空间内独立控制团队调度，暂停或关闭后停止自动唤醒。
+  final Set<(String, String)> _disabledTeams = {};
 
   bool _disposed = false;
   Future<void>? _shutdown;
 
-  void enable(String teamId) => _schedulingEnabled[teamId] = true;
-  void disable(String teamId) => _schedulingEnabled[teamId] = false;
+  void enable(String spaceId, String teamId) =>
+      _disabledTeams.remove((spaceId, teamId));
+  void disable(String spaceId, String teamId) =>
+      _disabledTeams.add((spaceId, teamId));
 
-  /// 是否允许该团队自动唤醒；未登记时默认允许。
-  bool isSchedulingEnabled(String teamId) => _schedulingEnabled[teamId] ?? true;
+  bool isSchedulingEnabled(String spaceId, String teamId) =>
+      !_disabledTeams.contains((spaceId, teamId));
 
   bool get disposed => _disposed;
 
@@ -63,7 +65,7 @@ class AssistantTeamCoordinator {
     required String spaceId,
     required AssistantTeamRunRequest request,
   }) async {
-    if (_disposed || !isSchedulingEnabled(request.teamId)) return;
+    if (_disposed || !isSchedulingEnabled(spaceId, request.teamId)) return;
     final String memberKey = '$spaceId:${request.teamId}:${request.memberId}';
     if (!_pendingMembers.add(memberKey)) return;
     final String key = '$spaceId:${request.conversationId}';
@@ -74,7 +76,7 @@ class AssistantTeamCoordinator {
     final Future<void> next = previous.then((_) async {
       // pending 只表示"排队去重"：一旦轮到执行（或已暂停/关闭而放弃），立即清除，
       // 让活动态由会话锁与成员 busy 保障，而不是被 pending 标记贯穿整个 run。
-      if (_disposed || !isSchedulingEnabled(request.teamId)) {
+      if (_disposed || !isSchedulingEnabled(spaceId, request.teamId)) {
         _pendingMembers.remove(memberKey);
         return;
       }

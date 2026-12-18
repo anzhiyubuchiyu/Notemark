@@ -130,7 +130,8 @@ void main() {
     );
   });
 
-  test('子任务使用独立会话，不与父会话共享', () async {    final _RecordingExecutor executor = _RecordingExecutor();
+  test('子任务使用独立会话，不与父会话共享', () async {
+    final _RecordingExecutor executor = _RecordingExecutor();
     final _FakeGateway gateway = _FakeGateway();
     await runtimeFor(gateway, executor).run(
       const AssistantSubAgentSpec(
@@ -185,6 +186,54 @@ void main() {
     expect(result.text, contains('结论'));
   });
 
+  test('常驻成员换轮后忽略旧网关的消息、工具、模型接收和注入回调', () async {
+    final registry = AssistantSubAgentRegistry();
+    addTearDown(registry.dispose);
+    void start() => registry.registerStart(
+      'm',
+      conversationId: 'c',
+      kind: AssistantSubAgentKind.team,
+    );
+    start();
+    final first = registry.runIdOf('m')!;
+    final gateway = _StoppedGateway();
+    final executor = _RecordingExecutor();
+    final saved = <AssistantMessage>[];
+    int received = 0;
+    final result = await runtimeFor(gateway, executor, registry: registry).run(
+      const AssistantSubAgentSpec(
+        id: 'm',
+        task: '核对',
+        model: 'fixture',
+        teamMember: true,
+        allowedTools: {'lookup'},
+        tools: [
+          AssistantTool(name: 'lookup', description: 'd', parameters: {}),
+        ],
+      ),
+      session: const AssistantPiSessionRef(
+        conversationId: 'member',
+        agentDir: 'agent',
+      ),
+      onMessage: (message) async => saved.add(message),
+      onModelReceived: () => received++,
+    );
+    registry.registerResult(result);
+    start();
+    final second = registry.runIdOf('m')!;
+    final savedCount = saved.length;
+    final receivedCount = received;
+    registry.sendMessage('m', '本轮补充');
+    await gateway.lateCallbacks();
+    expect(registry.runHistory(second), isEmpty);
+    expect(registry.runInfo(second)!['status'], 'queued');
+    expect(registry.pendingMessageIds('m'), hasLength(1));
+    expect(registry.runText(first), '结论');
+    expect(saved, hasLength(savedCount));
+    expect(received, receivedCount);
+    expect(executor.calls, isEmpty);
+  });
+
   test('提前收尾原因随结果进入注册表，活动快照也可读', () {
     final AssistantSubAgentRegistry registry = AssistantSubAgentRegistry()
       ..registerStart('s4', conversationId: 'conv', agentName: 'stopper');
@@ -206,6 +255,7 @@ void main() {
 
 /// 提前收尾的假网关：写出结论后以重复调用保护结束，不产生 error。
 class _StoppedGateway implements AssistantAgentGateway {
+  late Future<void> Function() lateCallbacks;
   @override
   Stream<ChatChunk> stream(ChatRequest request) =>
       Stream<ChatChunk>.fromIterable(<ChatChunk>[
@@ -229,6 +279,20 @@ class _StoppedGateway implements AssistantAgentGateway {
     AssistantMessage? input,
     AiProviderConfig? requestConfig,
   }) async* {
+    lateCallbacks = () async {
+      await prepareInject?.call();
+      onModelStarted?.call();
+      onModelReceived?.call();
+      await onMessage?.call(
+        const AssistantMessage(role: AssistantRole.assistant, content: '迟到的消息'),
+      );
+      await expectLater(
+        executor.execute(
+          AssistantToolCall(id: 'late', name: 'lookup', argumentsJson: '{}'),
+        ),
+        throwsA(isA<AssistantChatException>()),
+      );
+    };
     onModelStarted?.call();
     yield const AssistantRunEvent(text: '结论');
     onModelReceived?.call();

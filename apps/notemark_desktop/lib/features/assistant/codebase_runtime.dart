@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:notemark_ai/notemark_ai.dart';
 import 'package:path/path.dart' as p;
 
+import 'tools/tool_failure.dart';
+
 /// 本机引擎保存的一个索引项目。
 class CodebaseIndexedProject {
   const CodebaseIndexedProject({
@@ -139,7 +141,9 @@ class CodebaseRuntime {
       data = structured;
     } else {
       final content = response['content'];
-      final first = content is List && content.isNotEmpty ? content.first : null;
+      final first = content is List && content.isNotEmpty
+          ? content.first
+          : null;
       final text = first is Map ? first['text'] : null;
       if (text is String && text.isNotEmpty) {
         try {
@@ -205,9 +209,8 @@ class CodebaseRuntime {
         offset += rows.length;
       }
       projects.sort(
-        (CodebaseIndexedProject a, CodebaseIndexedProject b) => a.rootPath
-            .toLowerCase()
-            .compareTo(b.rootPath.toLowerCase()),
+        (CodebaseIndexedProject a, CodebaseIndexedProject b) =>
+            a.rootPath.toLowerCase().compareTo(b.rootPath.toLowerCase()),
       );
       return projects;
     });
@@ -219,12 +222,9 @@ class CodebaseRuntime {
   /// 项目文件本身不改动。关闭会话连接避免守护进程继续监听并重建索引。
   Future<void> deleteIndexedProject(CodebaseIndexedProject project) async {
     await _withAdmin((AssistantMcpClient client) async {
-      await _adminCall(
-        client,
-        'delete_project',
-        {'project': project.name},
-        allowMissing: true,
-      );
+      await _adminCall(client, 'delete_project', {
+        'project': project.name,
+      }, allowMissing: true);
     });
     final key = _rootKey(project.rootPath);
     final open = key == null ? null : _projects[key];
@@ -412,16 +412,37 @@ class CodebaseProject {
     if (_closed || _failure != null) {
       throw const FormatException('项目索引不可用，请刷新索引');
     }
-    return _invoke(name, {...args, 'project': root, 'format': 'json'});
+    final params = {...args, 'project': root, 'format': 'json'};
+    if (name == 'search_graph') {
+      final query = params['query'];
+      final semantic = params['semantic_query'];
+      if (query == null || (query is String && query.trim().isEmpty)) {
+        params.remove('query');
+      }
+      if (semantic == null || (semantic is List && semantic.isEmpty)) {
+        params.remove('semantic_query');
+      }
+      if (params.containsKey('query') && params.containsKey('semantic_query')) {
+        throw const FormatException('query 与 semantic_query 只能提供一项。');
+      }
+    }
+    return _invoke(name, params);
   }
 
   Future<String> call(AssistantToolCall call) async {
-    if (_indexing != null) return '正在建立项目索引，可先读取源码。';
+    if (_indexing != null) {
+      return toolFailure('index_pending', '正在建立项目索引，可先读取源码。', retriable: true);
+    }
+    if (_closed || _failure != null) {
+      return toolFailure('index_unavailable', '项目索引不可用，请刷新索引。');
+    }
     try {
       final name = call.name.substring('codebase_'.length);
       return jsonEncode(await query(name, call.arguments));
+    } on FormatException catch (error) {
+      return toolFailure('invalid_arguments', error.message);
     } catch (error) {
-      return '项目认知查询失败。$error';
+      return toolFailure('query_failed', '项目认知查询失败。$error');
     }
   }
 

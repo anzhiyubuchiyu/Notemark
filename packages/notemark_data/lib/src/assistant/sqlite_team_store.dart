@@ -7,11 +7,21 @@ import '../database/database.dart';
 
 /// 团队持久化存储：团队、成员、任务、共享目标与收件箱均落在空间库中。
 ///
-/// 所有写操作带 revision CAS，冲突时抛 [FormatException] 供上层转成可读提示。
+/// 任务、通知状态和收件箱在同一次写事务中提交。修订冲突抛出 [FormatException]。
 class AssistantTeamStore {
-  AssistantTeamStore(this._database);
+  AssistantTeamStore(this._database, {this.onQueued});
 
   final NotemarkDatabase _database;
+
+  /// 事务提交后通知宿主唤醒收件人。重启时仍可通过 [unread] 继续处理。
+  final void Function(List<AssistantTeamMessage> messages)? onQueued;
+
+  T _withNotifications<T>(T Function(List<AssistantTeamMessage>) action) {
+    final List<AssistantTeamMessage> queued = <AssistantTeamMessage>[];
+    final T value = _atomically(() => action(queued));
+    if (queued.isNotEmpty) onQueued?.call(queued);
+    return value;
+  }
 
   /// 写事务必须是纯同步体：BEGIN 与 COMMIT 之间不能有 await，否则同 isolate
   /// 另一连接会 sync 阻塞在 busy_timeout，持锁事务反而无法提交。
@@ -117,7 +127,9 @@ class AssistantTeamStore {
       'team_goals',
       'team_members',
     ]) {
-      _database.execute('DELETE FROM $table WHERE team_id=?', <Object?>[teamId]);
+      _database.execute('DELETE FROM $table WHERE team_id=?', <Object?>[
+        teamId,
+      ]);
     }
     _database.execute('DELETE FROM team_rows WHERE id=?', <Object?>[teamId]);
   }
@@ -228,74 +240,106 @@ class AssistantTeamStore {
     return <AssistantTeamMember>[for (final Row row in rows) _memberOf(row)];
   }
 
-  Future<AssistantTeamMember?> member(String id) async {
-    final ResultSet rows = _database.select(
-      'SELECT * FROM team_members WHERE id=?',
-      <Object?>[id],
-    );
-    return rows.isEmpty ? null : _memberOf(rows.first);
+  Future<AssistantTeamMember?> member(String id) async => _memberSync(id);
+
+  AssistantTeamMember _requireMember(
+    String teamId,
+    String id, {
+    bool enabled = true,
+  }) {
+    final AssistantTeamMember? member = _memberSync(id);
+    if (member == null || member.teamId != teamId) {
+      throw FormatException('成员不属于该团队：$id');
+    }
+    if (enabled && !member.isEnabled) throw FormatException('成员已停用：$id');
+    return member;
   }
 
   Future<AssistantTeamMember> addMember({
     required AssistantTeamMember member,
     required int nowMs,
   }) async {
-    _database.execute(
-      'INSERT INTO team_members('
-      'id,team_id,name,role,conversation_id,status,last_active_ms,revision,error'
-      ') VALUES (?,?,?,?,?,?,?,?,?)',
-      <Object?>[
-        member.id,
-        member.teamId,
-        member.name,
-        member.role.wireName,
-        member.conversationId,
-        member.status.wireName,
-        nowMs,
-        1,
-        member.error,
-      ],
-    );
-    return member.copyWith(lastActiveMs: nowMs, revision: 1);
-  }
-
-  /// 成员状态 CAS；失败态可带错误文案。
-  Future<AssistantTeamMember> updateMember({
-    required String id,
-    required String teamId,
-    required int expectedRevision,
-    AssistantTeamMemberStatus? status,
-    String? error,
-    bool clearError = false,
-    int? lastActiveMs,
-  }) async {
     return _atomically(() {
-      final AssistantTeamMember? current = _memberSync(id);
-      if (current == null) throw FormatException('成员不存在：$id');
-      if (current.teamId != teamId) throw FormatException('成员不属于该团队。');
-      _checkRevision(current.revision, expectedRevision, '成员');
-      final AssistantTeamMember next = current.copyWith(
-        status: status,
-        error: clearError ? null : error,
-        clearError: clearError,
-        lastActiveMs: lastActiveMs,
-        revision: current.revision + 1,
-      );
+      final AssistantTeam? team = _teamSync(member.teamId);
+      if (team == null) throw FormatException('团队不存在：${member.teamId}');
+      if (member.isLead &&
+          (!member.isEnabled ||
+              member.conversationId != team.leadConversationId ||
+              _lead(member.teamId) != null)) {
+        throw FormatException('团队负责人必须唯一、启用且绑定主会话。');
+      }
       _database.execute(
-        'UPDATE team_members SET status=?,error=?,last_active_ms=?,revision=? '
-        'WHERE id=? AND revision=?',
+        'INSERT INTO team_members('
+        'id,team_id,name,role,duties,write_scopes,conversation_id,status,last_active_ms,revision,error'
+        ') VALUES (?,?,?,?,?,?,?,?,?,?,?)',
         <Object?>[
-          next.status.wireName,
-          next.error,
-          next.lastActiveMs,
-          next.revision,
-          id,
-          expectedRevision,
+          member.id,
+          member.teamId,
+          member.name,
+          member.role.wireName,
+          member.duties,
+          jsonEncode(member.writeScopes),
+          member.conversationId,
+          member.status.wireName,
+          nowMs,
+          1,
+          member.error,
         ],
       );
-      if (_lastChangeCount() != 1) {
-        throw FormatException('成员状态已被其他操作更新，请重试。');
+      return member.copyWith(lastActiveMs: nowMs, revision: 1);
+    });
+  }
+
+  AssistantTeamMember? _lead(String teamId) {
+    final ResultSet rows = _database.select(
+      "SELECT * FROM team_members WHERE team_id=? AND role='lead'",
+      <Object?>[teamId],
+    );
+    return rows.isEmpty ? null : _memberOf(rows.first);
+  }
+
+  Future<AssistantTeamMember> setMemberEnabled({
+    required String spaceId,
+    required String teamId,
+    required String memberId,
+    required String actorMemberId,
+    required bool enabled,
+    required int nowMs,
+  }) async {
+    return _withNotifications((queued) {
+      _requireTeam(_teamSync(teamId), teamId, spaceId);
+      if (!_requireMember(teamId, actorMemberId).isLead) {
+        throw FormatException('只有团队负责人可以管理成员。');
       }
+      final AssistantTeamMember member = _requireMember(
+        teamId,
+        memberId,
+        enabled: false,
+      );
+      if (member.isLead && !enabled) throw FormatException('不能停用团队负责人。');
+      if (member.isEnabled == enabled) return member;
+      final AssistantTeamMember next = member.copyWith(
+        status: enabled
+            ? AssistantTeamMemberStatus.idle
+            : AssistantTeamMemberStatus.disabled,
+        lastActiveMs: nowMs,
+        revision: member.revision + 1,
+        clearError: true,
+      );
+      _database.execute(
+        'UPDATE team_members SET status=?,error=NULL,last_active_ms=?,revision=? '
+        'WHERE team_id=? AND id=? AND revision=?',
+        <Object?>[
+          next.status.wireName,
+          nowMs,
+          next.revision,
+          teamId,
+          memberId,
+          member.revision,
+        ],
+      );
+      if (_lastChangeCount() != 1) throw FormatException('成员状态已被其他操作更新，请重试。');
+      if (enabled) _deliverReady(teamId, nowMs, queued);
       return next;
     });
   }
@@ -367,102 +411,261 @@ class AssistantTeamStore {
     return <AssistantTeamTask>[for (final Row row in rows) _taskOf(row)];
   }
 
-  Future<AssistantTeamTask?> task(String id) async {
-    final ResultSet rows = _database.select(
-      'SELECT * FROM team_tasks WHERE id=?',
-      <Object?>[id],
-    );
-    return rows.isEmpty ? null : _taskOf(rows.first);
-  }
+  Future<AssistantTeamTask?> task(String id) async => _taskSync(id);
 
   Future<AssistantTeamTask> createTask({
     required AssistantTeamTask task,
     required int nowMs,
+    bool notify = false,
   }) async {
-    _database.execute(
-      'INSERT INTO team_tasks('
-      'id,team_id,title,description,owner_member_id,created_by,depends_on,write_scopes,status,created_ms,updated_ms,revision'
-      ') VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-      <Object?>[
-        task.id,
+    return _withNotifications((queued) {
+      final AssistantTeamMember creator = _requireMember(
         task.teamId,
-        task.title,
-        task.description,
-        task.ownerMemberId,
         task.createdBy,
-        jsonEncode(task.dependsOn),
-        jsonEncode(task.writeScopes),
-        task.status.wireName,
-        nowMs,
-        nowMs,
-        1,
-      ],
-    );
-    return AssistantTeamTask(
-      id: task.id,
-      teamId: task.teamId,
-      title: task.title,
-      description: task.description,
-      ownerMemberId: task.ownerMemberId,
-      createdBy: task.createdBy,
-      dependsOn: task.dependsOn,
-      writeScopes: task.writeScopes,
-      status: task.status,
-      createdMs: nowMs,
-      updatedMs: nowMs,
-      revision: 1,
-    );
+      );
+      if (task.title.trim().isEmpty) throw FormatException('任务标题不能为空。');
+      if (task.status != AssistantTeamTaskStatus.pending) {
+        throw FormatException('新建任务必须是待处理状态。');
+      }
+      if (task.ownerMemberId.isNotEmpty) {
+        _requireMember(task.teamId, task.ownerMemberId);
+        if (!creator.isLead && task.ownerMemberId != creator.id) {
+          throw FormatException('成员不能给别人派工。');
+        }
+      }
+      _checkDependencies(task);
+      if (notify && task.ownerMemberId.isEmpty) {
+        throw FormatException('派工通知需要指定成员。');
+      }
+      final String notification = notify && task.ownerMemberId != creator.id
+          ? 'waiting'
+          : 'none';
+      _database.execute(
+        'INSERT INTO team_tasks('
+        'id,team_id,title,description,owner_member_id,created_by,depends_on,write_scopes,'
+        'status,notification,created_ms,updated_ms,revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)',
+        <Object?>[
+          task.id,
+          task.teamId,
+          task.title,
+          task.description,
+          task.ownerMemberId,
+          task.createdBy,
+          jsonEncode(task.dependsOn),
+          jsonEncode(task.writeScopes),
+          task.status.wireName,
+          notification,
+          nowMs,
+          nowMs,
+        ],
+      );
+      if (notification == 'waiting') _deliverReady(task.teamId, nowMs, queued);
+      return _taskSync(task.id)!;
+    });
   }
 
-  /// 任务的原子 CAS 更新；依赖校验由调用方在事务语义下完成。
   Future<AssistantTeamTask> updateTask({
     required String id,
     required String teamId,
     required int expectedRevision,
+    required String actorMemberId,
     String? title,
     String? description,
     String? ownerMemberId,
     AssistantTeamTaskStatus? status,
     List<String>? dependsOn,
     List<String>? writeScopes,
+    bool? notify,
     required int nowMs,
   }) async {
-    return _atomically(() {
+    return _withNotifications((queued) {
       final AssistantTeamTask? current = _taskSync(id);
-      if (current == null) throw FormatException('任务不存在：$id');
-      if (current.teamId != teamId) throw FormatException('任务不属于该团队。');
+      if (current == null || current.teamId != teamId) {
+        throw FormatException('任务不存在或不属于该团队。');
+      }
       _checkRevision(current.revision, expectedRevision, '任务');
-      final AssistantTeamTask next = current.copyWith(
+      final AssistantTeamMember actor = _requireMember(teamId, actorMemberId);
+      final AssistantTeamTask next = current.revise(
+        actor: actor,
+        ownerMemberId: ownerMemberId,
         title: title,
         description: description,
-        ownerMemberId: ownerMemberId,
         status: status,
         dependsOn: dependsOn,
         writeScopes: writeScopes,
-        updatedMs: nowMs,
-        revision: current.revision + 1,
+        notify: notify,
+        nowMs: nowMs,
       );
+      if (next.ownerMemberId.isNotEmpty &&
+          (next.ownerMemberId != current.ownerMemberId || notify == true)) {
+        _requireMember(teamId, next.ownerMemberId);
+      }
+      _checkDependencies(next);
       _database.execute(
-        'UPDATE team_tasks SET title=?,description=?,owner_member_id=?,status=?,'
-        'depends_on=?,write_scopes=?,updated_ms=?,revision=? WHERE id=? AND revision=?',
+        'UPDATE team_tasks SET title=?,description=?,owner_member_id=?,status=?,notification=?,'
+        'depends_on=?,write_scopes=?,updated_ms=?,revision=? WHERE id=? AND team_id=? AND revision=?',
         <Object?>[
           next.title,
           next.description,
           next.ownerMemberId,
           next.status.wireName,
+          next.notification,
           jsonEncode(next.dependsOn),
           jsonEncode(next.writeScopes),
-          next.updatedMs,
+          nowMs,
           next.revision,
           id,
+          teamId,
           expectedRevision,
         ],
       );
-      if (_lastChangeCount() != 1) {
-        throw FormatException('任务已被其他操作更新，请重试。');
+      if (_lastChangeCount() != 1) throw FormatException('任务已被其他操作更新，请重试。');
+      if (current.ownerMemberId != next.ownerMemberId ||
+          current.status == AssistantTeamTaskStatus.submitted ||
+          next.status == AssistantTeamTaskStatus.submitted ||
+          next.status == AssistantTeamTaskStatus.completed) {
+        _withdrawUnread(teamId, id);
       }
-      return next;
+      if (next.status == AssistantTeamTaskStatus.submitted) {
+        final AssistantTeamMember? lead = _lead(teamId);
+        if (lead == null) throw FormatException('任务提交失败，找不到团队负责人。');
+        queued.add(
+          _queueTaskMessage(
+            next,
+            from: actor.id,
+            to: lead.id,
+            nowMs: nowMs,
+            review: true,
+          ),
+        );
+      }
+      if (next.notification == 'waiting' ||
+          next.status == AssistantTeamTaskStatus.completed ||
+          current.status == AssistantTeamTaskStatus.completed ||
+          dependsOn != null ||
+          next.status == AssistantTeamTaskStatus.blocked) {
+        _deliverReady(teamId, nowMs, queued);
+      }
+      return _taskSync(id)!;
     });
+  }
+
+  bool _checkDependencies(AssistantTeamTask task) {
+    if (task.dependsOn.isEmpty) return true;
+    if (task.dependsOn.toSet().length != task.dependsOn.length) {
+      throw FormatException('依赖任务重复。');
+    }
+    final bool mustBeReady = switch (task.status) {
+      AssistantTeamTaskStatus.inProgress ||
+      AssistantTeamTaskStatus.submitted ||
+      AssistantTeamTaskStatus.completed => true,
+      _ => false,
+    };
+    bool ready = true;
+    final List<String> remaining = [...task.dependsOn];
+    final Set<String> visited = <String>{};
+    while (remaining.isNotEmpty) {
+      final String id = remaining.removeLast();
+      if (id == task.id) throw FormatException('任务不能依赖自身或形成循环依赖。');
+      if (!visited.add(id)) continue;
+      final AssistantTeamTask? dep = _taskSync(id);
+      if (dep == null || dep.teamId != task.teamId) {
+        throw FormatException('依赖任务不存在或不属于该团队：$id');
+      }
+      if (dep.status != AssistantTeamTaskStatus.completed) {
+        if (mustBeReady) throw FormatException('依赖任务尚未完成：$id');
+        ready = false;
+      }
+      remaining.addAll(dep.dependsOn);
+    }
+    return ready;
+  }
+
+  /// 待发与未读任务通知跟随依赖状态变化，已确认的消息永不重发。
+  void _deliverReady(
+    String teamId,
+    int nowMs,
+    List<AssistantTeamMessage> queued,
+  ) {
+    final ResultSet rows = _database.select(
+      '''
+      SELECT t.*, m.status AS member_status FROM team_tasks t
+      JOIN team_members m ON m.team_id=t.team_id AND m.id=t.owner_member_id
+      WHERE t.team_id=? AND t.status IN ('pending','claimed','blocked')
+        AND (t.notification='waiting' OR (t.notification='queued' AND EXISTS (
+          SELECT 1 FROM team_messages msg WHERE msg.team_id=t.team_id
+            AND msg.task_id=t.id AND msg.read_ack_ms=0 AND msg.withdrawn=0
+        )))
+      ORDER BY t.created_ms,t.id
+    ''',
+      <Object?>[teamId],
+    );
+    if (rows.isEmpty) return;
+    final AssistantTeamMember? lead = _lead(teamId);
+    if (lead == null) throw FormatException('派工失败，找不到团队负责人。');
+    for (final Row row in rows) {
+      final AssistantTeamTask task = _taskOf(row);
+      if (task.status == AssistantTeamTaskStatus.blocked ||
+          !_checkDependencies(task)) {
+        if (task.notification == 'queued') {
+          _withdrawUnread(teamId, task.id);
+          _database.execute(
+            "UPDATE team_tasks SET notification='waiting',revision=revision+1,updated_ms=? WHERE id=?",
+            <Object?>[nowMs, task.id],
+          );
+        }
+        continue;
+      }
+      if (task.notification == 'queued' || row['member_status'] == 'disabled') {
+        continue;
+      }
+      _database.execute(
+        "UPDATE team_tasks SET notification='queued' WHERE id=? AND notification='waiting'",
+        <Object?>[task.id],
+      );
+      queued.add(
+        _queueTaskMessage(
+          task,
+          from: lead.id,
+          to: task.ownerMemberId,
+          nowMs: nowMs,
+        ),
+      );
+    }
+  }
+
+  void _withdrawUnread(String teamId, String taskId) {
+    _database.execute(
+      'UPDATE team_messages SET withdrawn=1 WHERE team_id=? AND task_id=? AND read_ack_ms=0',
+      <Object?>[teamId, taskId],
+    );
+  }
+
+  AssistantTeamMessage _queueTaskMessage(
+    AssistantTeamTask task, {
+    required String from,
+    required String to,
+    required int nowMs,
+    bool review = false,
+  }) {
+    final AssistantTeamMessageKind kind = review
+        ? AssistantTeamMessageKind.completion
+        : AssistantTeamMessageKind.taskAssignment;
+    final String label = review ? '任务已提交，请验收' : '新任务';
+    return _insertMessage(
+      AssistantTeamMessage(
+        id: '${kind.wireName}-${task.id}-${task.revision}',
+        teamId: task.teamId,
+        fromMemberId: from,
+        toMemberId: to,
+        body:
+            '$label：${task.title}（任务 ID：${task.id}，修订：${task.revision}）\n${task.description}',
+        kind: kind,
+        createdMs: nowMs,
+      ),
+      nowMs,
+      taskId: task.id,
+    );
   }
 
   // ── 收件箱 ────────────────────────────────────────────────────────────
@@ -470,11 +673,23 @@ class AssistantTeamStore {
     required AssistantTeamMessage message,
     required int nowMs,
   }) async {
+    return _atomically(() {
+      _requireMember(message.teamId, message.fromMemberId);
+      _requireMember(message.teamId, message.toMemberId);
+      return _insertMessage(message, nowMs);
+    });
+  }
+
+  AssistantTeamMessage _insertMessage(
+    AssistantTeamMessage message,
+    int nowMs, {
+    String? taskId,
+  }) {
     _database.execute(
       'INSERT INTO team_messages('
       'id,team_id,from_member_id,to_member_id,body,attachment_ids,'
-      'kind,created_ms,read_ack_ms'
-      ') VALUES (?,?,?,?,?,?,?,?,0)',
+      'kind,created_ms,task_id'
+      ') VALUES (?,?,?,?,?,?,?,?,?)',
       <Object?>[
         message.id,
         message.teamId,
@@ -484,6 +699,7 @@ class AssistantTeamStore {
         jsonEncode(message.attachmentIds),
         message.kind.wireName,
         nowMs,
+        taskId,
       ],
     );
     return AssistantTeamMessage(
@@ -500,7 +716,7 @@ class AssistantTeamStore {
 
   Future<List<AssistantTeamMessage>> messages(String teamId) async {
     final ResultSet rows = _database.select(
-      'SELECT * FROM team_messages WHERE team_id=? ORDER BY created_ms, id',
+      'SELECT * FROM team_messages WHERE team_id=? AND withdrawn=0 ORDER BY created_ms, id',
       <Object?>[teamId],
     );
     return <AssistantTeamMessage>[for (final Row row in rows) _messageOf(row)];
@@ -512,8 +728,11 @@ class AssistantTeamStore {
     String memberId,
   ) async {
     final ResultSet rows = _database.select(
-      'SELECT * FROM team_messages WHERE team_id=? AND to_member_id=? '
-      'AND from_member_id<>? AND read_ack_ms=0 ORDER BY created_ms, id',
+      'SELECT msg.* FROM team_messages msg JOIN team_members m '
+      'ON m.id=msg.to_member_id AND m.team_id=msg.team_id '
+      "WHERE msg.team_id=? AND msg.to_member_id=? AND m.status<>'disabled' "
+      'AND msg.withdrawn=0 AND msg.from_member_id<>? AND msg.read_ack_ms=0 '
+      'ORDER BY msg.created_ms, msg.id',
       <Object?>[teamId, memberId, memberId],
     );
     return <AssistantTeamMessage>[for (final Row row in rows) _messageOf(row)];
@@ -560,6 +779,10 @@ class AssistantTeamStore {
     teamId: row['team_id'] as String,
     name: row['name'] as String,
     role: AssistantTeamRole.fromWire(row['role'] as String?),
+    duties: row['duties'] as String,
+    writeScopes: List<String>.from(
+      jsonDecode(row['write_scopes'] as String) as List,
+    ),
     conversationId: row['conversation_id'] as String,
     status: AssistantTeamMemberStatus.fromWire(row['status'] as String?),
     lastActiveMs: (row['last_active_ms'] as num).toInt(),
@@ -590,14 +813,13 @@ class AssistantTeamStore {
         if (item is String) item,
     ],
     writeScopes: <String>[
-      for (final Object? item
-          in (jsonDecode(
-                    (row['write_scopes'] as String?) ?? '[]',
-                  )
-                  as List<dynamic>))
+      for (final Object? item in (jsonDecode(
+        (row['write_scopes'] as String?) ?? '[]',
+      ) as List<dynamic>))
         if (item is String) item,
     ],
     status: AssistantTeamTaskStatus.fromWire(row['status'] as String?),
+    notification: row['notification'] as String,
     createdMs: (row['created_ms'] as num).toInt(),
     updatedMs: (row['updated_ms'] as num).toInt(),
     revision: (row['revision'] as num).toInt(),
@@ -610,9 +832,9 @@ class AssistantTeamStore {
     toMemberId: row['to_member_id'] as String,
     body: row['body'] as String,
     attachmentIds: <String>[
-      for (final Object? item
-          in (jsonDecode((row['attachment_ids'] as String?) ?? '[]')
-              as List<dynamic>))
+      for (final Object? item in (jsonDecode(
+        (row['attachment_ids'] as String?) ?? '[]',
+      ) as List<dynamic>))
         if (item is String && item.trim().isNotEmpty) item.trim(),
     ],
     kind: AssistantTeamMessageKind.fromWire(row['kind'] as String?),

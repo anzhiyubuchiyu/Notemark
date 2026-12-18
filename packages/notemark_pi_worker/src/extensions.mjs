@@ -11,6 +11,29 @@
 
 import { createCodemodeExtension, createMcpExtension, createToolSearchExtension } from '@earendil-works/pi-coding-agent';
 
+// Pi 将所有命中项暴露给下一次请求。完整名称只需要首项，重复查询避免加载近似名称。
+function exactToolSearch(pi) {
+  return createToolSearchExtension()({
+    ...pi,
+    registerTool(tool) {
+      if (tool.name !== 'tool_search') return pi.registerTool(tool);
+      return pi.registerTool({
+        ...tool,
+        async execute(id, args, ...rest) {
+          const name = args.query.trim();
+          if (pi.getActiveTools().includes(name)) {
+            return { content: [{ type: 'text', text: name + ' 已在工具表中。' }], details: { loaded: [] } };
+          }
+          const exact = pi.getAllTools().some(t => t.name === name &&
+            (t.exposure === 'deferred' || t.exposure === 'codemode'));
+          const validLimit = args.limit == null || (Number.isInteger(args.limit) && args.limit > 0);
+          return tool.execute(id, exact && validLimit ? { ...args, limit: 1 } : args, ...rest);
+        },
+      });
+    },
+  });
+}
+
 /** 工具在模型侧的可达方式；与 Pi 的 McpExposure 一致。 */
 export const MCP_EXPOSURES = new Set(['codemode', 'deferred', 'direct', 'hidden']);
 
@@ -132,7 +155,7 @@ export function extensionFactoriesOf(options = {}) {
     });
   }
   if (needs.toolSearch) {
-    factories.push({ name: 'tool_search', replaceable: true, factory: createToolSearchExtension() });
+    factories.push({ name: 'tool_search', replaceable: true, factory: exactToolSearch });
   }
   return factories;
 }

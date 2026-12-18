@@ -10,6 +10,7 @@ import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:notemark_richtext/notemark_richtext.dart';
 import 'package:notemark_desktop/features/assistant/assistant_activity_sidebar.dart';
 import 'package:notemark_desktop/features/assistant/assistant_agent_detail_view.dart';
+import 'package:notemark_desktop/features/assistant/assistant_agent_runs_panel.dart';
 import 'package:notemark_desktop/features/assistant/assistant_analysis_group.dart';
 import 'package:notemark_desktop/features/assistant/assistant_message_images.dart';
 import 'package:notemark_desktop/features/assistant/assistant_message_view.dart';
@@ -18,6 +19,17 @@ import 'package:notemark_desktop/features/assistant/assistant_task_tree.dart';
 import 'package:notemark_desktop/features/assistant/assistant_transcript_view.dart';
 import 'package:notemark_desktop/features/terminal/terminal_kind.dart';
 import 'package:notemark_desktop/features/terminal/terminal_session.dart';
+
+class _RunsService extends Fake implements AssistantService {
+  final _registries = <String, AssistantSubAgentRegistry>{};
+
+  @override
+  AssistantSubAgentRegistry subAgentRegistryFor(String spaceId) =>
+      _registries.putIfAbsent(spaceId, AssistantSubAgentRegistry.new);
+
+  @override
+  Future<void> restoreSubAgents(String spaceId, String conversationId) async {}
+}
 
 class _MemorySecureStorage implements SecureStoragePort {
   final Map<String, String> values = <String, String>{};
@@ -46,8 +58,12 @@ AssistantService _service() {
 void main() {
   testWidgets('点击普通子代理携带其 runId 打开对应详情', (WidgetTester tester) async {
     final AssistantService service = _service();
-    service.subAgentRegistry.registerStart('run-a', conversationId: 'conv-1');
-    service.subAgentRegistry.registerStart('run-b', conversationId: 'conv-1');
+    service
+        .subAgentRegistryFor('space-1')
+        .registerStart('run-a', conversationId: 'conv-1');
+    service
+        .subAgentRegistryFor('space-1')
+        .registerStart('run-b', conversationId: 'conv-1');
     String? opened;
     await tester.pumpWidget(
       MaterialApp(
@@ -56,6 +72,7 @@ void main() {
             width: 400,
             child: SingleChildScrollView(
               child: AssistantTaskTree(
+                spaceId: 'space-1',
                 service: service,
                 conversationId: 'conv-1',
                 onOpenSubAgent: () {},
@@ -81,7 +98,7 @@ void main() {
 
   testWidgets('后台任务层级展示状态点、当前工具与耗时，整行可点', (WidgetTester tester) async {
     final AssistantService service = _service();
-    service.subAgentRegistry
+    service.subAgentRegistryFor('space-1')
       ..registerStart('run-1', conversationId: 'conv-1')
       ..recordEvent(
         'run-1',
@@ -100,7 +117,7 @@ void main() {
           cancelled: false,
         ),
       );
-    service.subAgentRegistry
+    service.subAgentRegistryFor('space-1')
       ..registerStart('run-2', conversationId: 'conv-1')
       ..recordEvent(
         'run-2',
@@ -120,6 +137,7 @@ void main() {
             width: 400,
             child: SingleChildScrollView(
               child: AssistantTaskTree(
+                spaceId: 'space-1',
                 service: service,
                 conversationId: 'conv-1',
                 onOpenSubAgent: () => clicked++,
@@ -135,7 +153,13 @@ void main() {
     // 任务区只列真实运行：没有运行记录时不伪造「子代理 / 团队协作」两行入口。
     expect(find.text('子代理'), findsNothing);
     expect(find.byType(AssistantTaskRow), findsWidgets);
-    expect(find.textContaining('search_library'), findsWidgets);
+    // 运行结束后当前工具清空，保留调用次数和最终状态。
+    final completed = tester
+        .widget<AssistantTaskRow>(find.byType(AssistantTaskRow).first)
+        .node;
+    expect(completed.status, AssistantTaskStatus.completed);
+    expect(completed.detail, contains('1 次工具'));
+    expect(find.textContaining('search_library'), findsNothing);
     expect(find.textContaining('read_note'), findsWidgets);
     expect(find.textContaining('已完成'), findsWidgets);
     expect(find.textContaining('运行中'), findsWidgets);
@@ -153,72 +177,88 @@ void main() {
 
   testWidgets('只读详情按历史渲染用户、助手正文与分析步骤，无运行按钮', (WidgetTester tester) async {
     final AssistantService service = _service();
-    service.subAgentRegistry.registerStart(
-      'run-md',
-      conversationId: 'conv-1',
-      task: '【团队事件】整理资料',
-    );
-    service.subAgentRegistry.recordMessage(
-      'run-md',
-      const AssistantMessage(role: AssistantRole.user, content: '【团队事件】整理资料'),
-    );
-    service.subAgentRegistry.recordEvent(
-      'run-md',
-      const AssistantRunEvent(text: '# 标题\n\n**加粗**正文', done: true),
-    );
-    service.subAgentRegistry.recordEvent(
-      'run-md',
-      const AssistantRunEvent(
-        toolName: 'search_library',
-        toolCallId: 'c1',
-        toolStatus: '正在调用工具 search_library',
-      ),
-    );
-    service.subAgentRegistry.recordEvent(
-      'run-md',
-      const AssistantRunEvent(
-        toolName: 'search_library',
-        toolCallId: 'c1',
-        toolStatus: '工具完成 search_library',
-      ),
-    );
-    service.subAgentRegistry.recordMessage(
-      'run-md',
-      const AssistantMessage(
-        role: AssistantRole.assistant,
-        content: '# 标题\n\n**加粗**正文',
-        reasoning: '先查再写',
-        toolCalls: <AssistantToolCall>[
-          AssistantToolCall(
-            id: 'c1',
-            name: 'search_library',
-            argumentsJson: '{"query":"a"}',
+    service
+        .subAgentRegistryFor('space-1')
+        .registerStart('run-md', conversationId: 'conv-1', task: '【团队事件】整理资料');
+    service
+        .subAgentRegistryFor('space-1')
+        .recordMessage(
+          'run-md',
+          const AssistantMessage(
+            role: AssistantRole.user,
+            content: '【团队事件】整理资料',
           ),
-        ],
-      ),
-    );
-    service.subAgentRegistry.recordMessage(
-      'run-md',
-      const AssistantMessage(
-        role: AssistantRole.tool,
-        content: '工具结果正文',
-        toolCallId: 'c1',
-        toolName: 'search_library',
-      ),
-    );
-    service.subAgentRegistry.registerResult(
-      const AssistantSubAgentResult(
-        id: 'run-md',
-        text: '# 标题\n\n**加粗**正文',
-        toolCalls: 1,
-        cancelled: false,
-      ),
-    );
+        );
+    service
+        .subAgentRegistryFor('space-1')
+        .recordEvent(
+          'run-md',
+          const AssistantRunEvent(text: '# 标题\n\n**加粗**正文', done: true),
+        );
+    service
+        .subAgentRegistryFor('space-1')
+        .recordEvent(
+          'run-md',
+          const AssistantRunEvent(
+            toolName: 'search_library',
+            toolCallId: 'c1',
+            toolStatus: '正在调用工具 search_library',
+          ),
+        );
+    service
+        .subAgentRegistryFor('space-1')
+        .recordEvent(
+          'run-md',
+          const AssistantRunEvent(
+            toolName: 'search_library',
+            toolCallId: 'c1',
+            toolStatus: '工具完成 search_library',
+          ),
+        );
+    service
+        .subAgentRegistryFor('space-1')
+        .recordMessage(
+          'run-md',
+          const AssistantMessage(
+            role: AssistantRole.assistant,
+            content: '# 标题\n\n**加粗**正文',
+            reasoning: '先查再写',
+            toolCalls: <AssistantToolCall>[
+              AssistantToolCall(
+                id: 'c1',
+                name: 'search_library',
+                argumentsJson: '{"query":"a"}',
+              ),
+            ],
+          ),
+        );
+    service
+        .subAgentRegistryFor('space-1')
+        .recordMessage(
+          'run-md',
+          const AssistantMessage(
+            role: AssistantRole.tool,
+            content: '工具结果正文',
+            toolCallId: 'c1',
+            toolName: 'search_library',
+          ),
+        );
+    service
+        .subAgentRegistryFor('space-1')
+        .registerResult(
+          const AssistantSubAgentResult(
+            id: 'run-md',
+            text: '# 标题\n\n**加粗**正文',
+            toolCalls: 1,
+            cancelled: false,
+          ),
+        );
 
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             runId: 'run-md',
@@ -257,7 +297,7 @@ void main() {
 
   testWidgets('400px 窄屏层级任务与详情无渲染溢出异常', (WidgetTester tester) async {
     final AssistantService service = _service();
-    service.subAgentRegistry
+    service.subAgentRegistryFor('space-1')
       ..registerStart('run-narrow', conversationId: 'conv-1')
       ..recordEvent(
         'run-narrow',
@@ -265,8 +305,7 @@ void main() {
           toolName:
               'a_very_long_tool_name_that_must_not_overflow_narrow_screen',
           toolCallId: 'c1',
-          toolStatus:
-              '正在调用工具 a_very_long_tool_name_that_must_not_overflow_narrow_screen',
+          toolStatus: '正在调用工具 a_very_long_tool_name_that_must_not_overflow_narrow_screen',
         ),
       );
 
@@ -277,6 +316,7 @@ void main() {
             width: 400,
             child: SingleChildScrollView(
               child: AssistantTaskTree(
+                spaceId: 'space-1',
                 service: service,
                 conversationId: 'conv-1',
                 onOpenSubAgent: () {},
@@ -297,6 +337,7 @@ void main() {
             width: 400,
             height: 600,
             child: AssistantAgentDetailView(
+              spaceId: 'space-1',
               service: service,
               conversationId: 'conv-1',
               runId: 'run-narrow',
@@ -337,6 +378,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantTaskTree(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             onOpenSubAgent: () {},
@@ -360,14 +402,16 @@ void main() {
 
   testWidgets('注册表与快照成员按 id 去重，且排除 leader', (WidgetTester tester) async {
     final AssistantService service = _service();
-    // 团队成员的 runId 就是 member.id，conversationId 归属主会话。
-    service.subAgentRegistry.registerStart(
-      'm-worker',
-      conversationId: 'conv-1',
-      kind: AssistantSubAgentKind.team,
-      name: '执行者',
-      task: '【团队事件】整理资料',
-    );
+    // 团队成员按身份合并到一行，每次运行都有独立标识。
+    service
+        .subAgentRegistryFor('space-1')
+        .registerStart(
+          'm-worker',
+          conversationId: 'conv-1',
+          kind: AssistantSubAgentKind.team,
+          name: '执行者',
+          task: '【团队事件】整理资料',
+        );
     int memberOpened = 0;
     const List<AssistantTeamMember> members = <AssistantTeamMember>[
       AssistantTeamMember(
@@ -395,6 +439,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantTaskTree(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             onOpenSubAgent: () {},
@@ -414,16 +459,135 @@ void main() {
     expect(find.textContaining('主控'), findsNothing);
     expect(find.text('创建团队'), findsNothing);
 
+    final worker = tester
+        .widget<AssistantTaskRow>(find.byType(AssistantTaskRow).last)
+        .node;
+    expect(
+      worker.id,
+      service.subAgentRegistryFor('space-1').runIdOf('m-worker'),
+    );
+    expect(worker.id, isNot('m-worker'));
+    expect(worker.detail, contains('最近运行：排队中'));
     await tester.tap(find.text('执行者'));
     await tester.pump();
     expect(memberOpened, 1);
+  });
+
+  testWidgets('切换数据空间时，同名会话的运行列表和后续事件相互隔离', (tester) async {
+    final service = _RunsService();
+    Future<void> open(String space) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AssistantAgentRunsPanel(
+              service: service,
+              spaceId: space,
+              conversationId: 'conv',
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    service
+        .subAgentRegistryFor('a')
+        .registerStart('run-one', conversationId: 'conv');
+    await open('a');
+    expect(find.text('运行 ID：run-one'), findsOneWidget);
+    await open('b');
+    expect(find.text('运行 ID：run-one'), findsNothing);
+    expect(find.text('本会话暂无后台运行记录。'), findsOneWidget);
+    service
+        .subAgentRegistryFor('b')
+        .registerStart('run-two', conversationId: 'conv');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.text('运行 ID：run-two'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('运行面板在窄窗跟随选中成员的新一轮，排除仅登记的成员', (tester) async {
+    tester.view.physicalSize = const Size(400, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final service = _RunsService();
+    final registry = service.subAgentRegistryFor('space-1');
+    registry.restore('empty', {
+      'id': 'empty',
+      'name': '未派工',
+      'kind': 'team',
+      'conversationId': 'conv-1',
+      'finished': true,
+    });
+    registry.registerStart(
+      'other',
+      conversationId: 'conv-1',
+      kind: AssistantSubAgentKind.team,
+      name: 'A',
+    );
+    void start() => registry.registerStart(
+      'worker',
+      conversationId: 'conv-1',
+      kind: AssistantSubAgentKind.team,
+      name: 'B',
+    );
+    start();
+    registry.registerResult(
+      const AssistantSubAgentResult(
+        id: 'worker',
+        text: '已交付',
+        toolCalls: 0,
+        cancelled: false,
+      ),
+    );
+    final first = registry.runIdOf('worker')!;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AssistantAgentRunsPanel(
+            service: service,
+            spaceId: 'space-1',
+            conversationId: 'conv-1',
+            initialRunId: first,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('未派工'), findsNothing);
+    expect(find.text('运行 ID：$first'), findsOneWidget);
+    expect(find.textContaining('最近运行：已完成'), findsOneWidget);
+    start();
+    final second = registry.runIdOf('worker')!;
+    expect(second, isNot(first));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.text('运行 ID：$second'), findsOneWidget);
+    expect(find.textContaining('最近运行：排队中'), findsOneWidget);
+    registry.recordEvent('worker', const AssistantRunEvent(text: '本轮输出'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.textContaining('最近运行：运行中'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is NotemarkMarkdownView && widget.markdown == '本轮输出',
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('旧历史无事件时，新 started/response 仍即时显示当前流', (
     WidgetTester tester,
   ) async {
     final AssistantService service = _service();
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      'space-1',
+    );
     // 旧的一轮：canonical 历史有正文，但事件早已裁剪/未恢复。
     registry.registerStart('run-wake', conversationId: 'conv-1');
     registry.recordMessage(
@@ -450,6 +614,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             runId: 'run-wake',
@@ -478,7 +643,9 @@ void main() {
 
   testWidgets('助手消息提交后流尾清空，下一轮正文不重复上一轮流式内容', (WidgetTester tester) async {
     final AssistantService service = _service();
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      'space-1',
+    );
     registry.registerStart('run-turn', conversationId: 'conv-1');
     registry.recordEvent('run-turn', const AssistantRunEvent(text: '第一轮流式正文'));
     // 提交第一条助手消息：registry 会发出 assistant_committed 清理当前流尾。
@@ -495,6 +662,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             runId: 'run-turn',
@@ -530,30 +698,39 @@ void main() {
 
   testWidgets('完成态状态区分已取消与失败', (WidgetTester tester) async {
     final AssistantService service = _service();
-    service.subAgentRegistry.registerStart('run-cancel', conversationId: 'c9');
-    service.subAgentRegistry.registerResult(
-      const AssistantSubAgentResult(
-        id: 'run-cancel',
-        text: '',
-        toolCalls: 0,
-        cancelled: true,
-      ),
-    );
-    service.subAgentRegistry.registerStart('run-fail', conversationId: 'c9');
-    service.subAgentRegistry.registerResult(
-      const AssistantSubAgentResult(
-        id: 'run-fail',
-        text: '',
-        toolCalls: 0,
-        cancelled: false,
-        error: '连接中断',
-      ),
-    );
+    service
+        .subAgentRegistryFor('space-1')
+        .registerStart('run-cancel', conversationId: 'c9');
+    service
+        .subAgentRegistryFor('space-1')
+        .registerResult(
+          const AssistantSubAgentResult(
+            id: 'run-cancel',
+            text: '',
+            toolCalls: 0,
+            cancelled: true,
+          ),
+        );
+    service
+        .subAgentRegistryFor('space-1')
+        .registerStart('run-fail', conversationId: 'c9');
+    service
+        .subAgentRegistryFor('space-1')
+        .registerResult(
+          const AssistantSubAgentResult(
+            id: 'run-fail',
+            text: '',
+            toolCalls: 0,
+            cancelled: false,
+            error: '连接中断',
+          ),
+        );
 
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'c9',
             runId: 'run-cancel',
@@ -568,6 +745,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'c9',
             runId: 'run-fail',
@@ -582,7 +760,9 @@ void main() {
 
   testWidgets('旧历史与新流使用同名工具时各自成块，不互相吞掉', (WidgetTester tester) async {
     final AssistantService service = _service();
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      'space-1',
+    );
     // 旧的一轮：read_note 已提交到 canonical 并带工具结果，run 已结束。
     registry.registerStart('run-scope', conversationId: 'conv-1');
     registry.recordMessage(
@@ -635,6 +815,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             runId: 'run-scope',
@@ -664,11 +845,11 @@ void main() {
     expect(find.byType(AssistantToolCallCard), findsNothing);
   });
 
-  testWidgets('运行中已提交的工具步骤与流式思考合成同一个分析块', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('运行中已提交的工具步骤与流式思考合成同一个分析块', (WidgetTester tester) async {
     final AssistantService service = _service();
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      'space-1',
+    );
     registry.registerStart('run-live', conversationId: 'conv-1');
     registry.recordMessage(
       'run-live',
@@ -699,6 +880,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             runId: 'run-live',
@@ -752,7 +934,9 @@ void main() {
 
   testWidgets('子代理详情复用主对话的时间线、分析块与状态行', (WidgetTester tester) async {
     final AssistantService service = _service();
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      'space-1',
+    );
     registry.registerStart('run-reuse', conversationId: 'conv-1');
     registry.recordMessage(
       'run-reuse',
@@ -795,6 +979,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             runId: 'run-reuse',
@@ -818,12 +1003,13 @@ void main() {
 
   testWidgets('子代理增量超过事件窗口，丢帧和重新打开都能还原分析块且不重复', (tester) async {
     final service = _service();
-    final registry = service.subAgentRegistry;
+    final registry = service.subAgentRegistryFor('space-1');
     const id = 'live-overflow';
     registry.registerStart(id, conversationId: 'conv-1');
     Widget page() => MaterialApp(
       home: Scaffold(
         body: AssistantAgentDetailView(
+          spaceId: 'space-1',
           service: service,
           conversationId: 'conv-1',
           runId: id,
@@ -891,7 +1077,7 @@ void main() {
   testWidgets('子代理重试不重放已提交正文，工具与新分析仍在原位', (tester) async {
     final service = _service();
     const id = 'live-retry';
-    service.subAgentRegistry
+    service.subAgentRegistryFor('space-1')
       ..registerStart(id, conversationId: 'conv-1')
       ..recordMessage(
         id,
@@ -919,6 +1105,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             runId: id,
@@ -941,7 +1128,7 @@ void main() {
   testWidgets('重新唤醒子代理时旧轮工具标识不能吞掉本轮分析块', (tester) async {
     final service = _service();
     const id = 'reused-tool';
-    service.subAgentRegistry
+    service.subAgentRegistryFor('space-1')
       ..registerStart(id, conversationId: 'conv-1')
       ..recordMessage(
         id,
@@ -970,6 +1157,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             runId: id,
@@ -990,7 +1178,9 @@ void main() {
 
   testWidgets('子代理连续追加正文和思考只更新气泡，历史提交时刷新列表', (WidgetTester tester) async {
     final AssistantService service = _service();
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      'space-1',
+    );
     const String id = 'live-history';
     registry.registerStart(id, conversationId: 'conv-1');
     for (int i = 0; i < 100; i++) {
@@ -1007,6 +1197,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             runId: id,
@@ -1043,7 +1234,9 @@ void main() {
 
   testWidgets('运行中的子代理详情共用流式气泡并在追加内容时贴底', (WidgetTester tester) async {
     final AssistantService service = _service();
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      'space-1',
+    );
     registry.registerStart('run-tail', conversationId: 'conv-1');
     registry.recordMessage(
       'run-tail',
@@ -1060,6 +1253,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             runId: 'run-tail',
@@ -1110,7 +1304,7 @@ void main() {
 
   testWidgets('空态与失败态用设计系统组件表达', (WidgetTester tester) async {
     final AssistantService service = _service();
-    service.subAgentRegistry
+    service.subAgentRegistryFor('space-1')
       ..registerStart('run-empty', conversationId: 'conv-9')
       ..registerResult(
         const AssistantSubAgentResult(
@@ -1125,6 +1319,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-9',
             runId: 'run-empty',
@@ -1136,7 +1331,7 @@ void main() {
     expect(find.byType(NotemarkEmptyState), findsOneWidget);
     expect(find.text('暂无运行记录'), findsOneWidget);
 
-    service.subAgentRegistry
+    service.subAgentRegistryFor('space-1')
       ..registerStart('run-error', conversationId: 'conv-9')
       ..registerResult(
         const AssistantSubAgentResult(
@@ -1152,6 +1347,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-9',
             runId: 'run-error',
@@ -1169,7 +1365,9 @@ void main() {
     WidgetTester tester,
   ) async {
     final AssistantService service = _service();
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      'space-1',
+    );
     registry.registerStart('run-latest', conversationId: 'conv-1');
     for (int i = 0; i < 30; i++) {
       registry.recordMessage(
@@ -1194,6 +1392,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             runId: 'run-latest',
@@ -1227,11 +1426,11 @@ void main() {
     expect(find.byTooltip('回到最新'), findsNothing);
   });
 
-  testWidgets('只读详情与主对话共用滚动位置记忆：切走后回来仍停在原处', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('只读详情与主对话共用滚动位置记忆：切走后回来仍停在原处', (WidgetTester tester) async {
     final AssistantService service = _service();
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      'space-1',
+    );
     registry.registerStart('run-mem', conversationId: 'conv-1');
     for (int i = 0; i < 30; i++) {
       registry.recordMessage(
@@ -1255,6 +1454,7 @@ void main() {
     Widget build() => MaterialApp(
       home: Scaffold(
         body: AssistantAgentDetailView(
+          spaceId: 'space-1',
           service: service,
           conversationId: 'conv-1',
           runId: 'run-mem',
@@ -1287,19 +1487,15 @@ void main() {
     final ScrollController second = tester
         .widget<CustomScrollView>(listFinder)
         .controller!;
-    expect(
-      second.offset,
-      closeTo(expected, 2),
-      reason: '重新打开同一运行应恢复上次离开的偏移量',
-    );
+    expect(second.offset, closeTo(expected, 2), reason: '重新打开同一运行应恢复上次离开的偏移量');
     expect(find.byTooltip('回到最新'), findsOneWidget);
   });
 
-  testWidgets('只读详情把工具产出的图片内联到对应工具步骤，与主对话同一规则', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('只读详情把工具产出的图片内联到对应工具步骤，与主对话同一规则', (WidgetTester tester) async {
     final AssistantService service = _service();
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      'space-1',
+    );
     const String pngBase64 =
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     registry
@@ -1344,6 +1540,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AssistantAgentDetailView(
+            spaceId: 'space-1',
             service: service,
             conversationId: 'conv-1',
             runId: 'run-img',

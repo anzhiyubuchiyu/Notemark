@@ -3,9 +3,9 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { collapseSystemMessages, validateToolArguments } from '@earendil-works/pi-ai';
-import { formatSkillsForPrompt } from '@earendil-works/pi-coding-agent';
+import { createEditToolDefinition, createWriteToolDefinition, formatSkillsForPrompt } from '@earendil-works/pi-coding-agent';
 import { withCommandTracking } from './commands.mjs';
-import { withWorkspaceConcurrency } from './concurrency.mjs';
+import { observeFileMutation, withWorkspaceConcurrency, WRITE_TOOL_NAMES } from './concurrency.mjs';
 import { configureHostGroups } from './capability_discovery.mjs';
 import { GROUP_TOOL, groupToolDefinition, registeredGroupOf } from './tools.mjs';
 
@@ -17,7 +17,7 @@ import { GROUP_TOOL, groupToolDefinition, registeredGroupOf } from './tools.mjs'
  * 「调用中」。每次调用按当前运行配置设定期限：到期后中止派生 signal（尽力终止进程树），
  * 并以抛出错误结束，由 Pi 记为工具失败结果交给模型与界面。
  */
-function withToolDeadline(tool, timeoutMs) {
+function withToolDeadline(tool, timeoutMs, mutation) {
   if (!tool || typeof tool.execute !== 'function') { return tool; }
   const execute = tool.execute;
   return {
@@ -29,7 +29,8 @@ function withToolDeadline(tool, timeoutMs) {
       let timer;
       const deadline = new Promise((_, reject) => {
         timer = setTimeout(() => {
-          const error = new Error(`工具执行超时：超过 ${Math.round(timeoutMs / 1000)} 秒未返回，已中止。`);
+          const reason = `工具执行超时：超过 ${Math.round(timeoutMs / 1000)} 秒未返回。`;
+          const error = new Error(reason + (mutation ? mutation.status() : '已中止。'));
           reject(error);
           // 即使底层等待不能及时返回（例如后台进程仍持有管道），调用方也不再等待。
           controller.abort(error);
@@ -48,8 +49,21 @@ function withToolDeadline(tool, timeoutMs) {
   };
 }
 
+// 脚本结束时 Pi 可先把仍在执行的调用标为 cancelled，写入结果随后才能确定。
+function noteCancelledWrites(result) {
+  if (!result?.details?.calls?.some(call => call.status === 'cancelled' && WRITE_TOOL_NAMES.has(call.name))) {
+    return result;
+  }
+  return {
+    ...result,
+    content: [...result.content, {
+      type: 'text', text: '取消的 edit/write 仍可能完成写入，请稍后重新 read 相关文件，核对后再修改。',
+    }],
+  };
+}
+
 /** 只在实际调用时取本轮配置，避免复用会话时沿用上轮的 signal、期限或工作区记录。 */
-function withRunPolicy(definition, runtime, host) {
+function withRunPolicy(definition, runtime, host, createFileTool, operations) {
   return {
     ...definition,
     execute(...args) {
@@ -58,11 +72,20 @@ function withRunPolicy(definition, runtime, host) {
         conversationId: runtime.conversationId, cwd: runtime.cwd, run: runtime.run,
         enabled: runtime.fileGuardEnabled,
       };
+      if (createFileTool && host.workspaceGuard && context.enabled !== false) {
+        const mutation = observeFileMutation(operations);
+        const tool = createFileTool(context.cwd, { operations: mutation.operations });
+        // 超时只结束调用方的等待。Pi 仍可能落笔，认领与基线由实际执行完成后收尾。
+        const guarded = withWorkspaceConcurrency(tool, host.workspaceGuard, { ...context, mutation });
+        const timed = runtime.toolTimeoutMs > 0 ? withToolDeadline(guarded, runtime.toolTimeoutMs, mutation) : guarded;
+        return timed.execute(...args);
+      }
       // 提问等待的是用户输入，退出由取消和宿主的提问期限控制。
       const timed = runtime.toolTimeoutMs > 0 && definition.name !== 'ask_user_question'
         ? withToolDeadline(definition, runtime.toolTimeoutMs) : definition;
       const tracked = withCommandTracking(timed, host.commands, context);
-      return withWorkspaceConcurrency(tracked, host.workspaceGuard, context).execute(...args);
+      const execution = withWorkspaceConcurrency(tracked, host.workspaceGuard, context).execute(...args);
+      return definition.name === 'codemode' ? execution.then(noteCancelledWrites) : execution;
     },
   };
 }
@@ -79,11 +102,12 @@ export function sessionTools(runtime, host, hostDefinitions) {
     if (hasGroups) pi.registerTool(groupToolDefinition(pi, names));
   }
 
-  function installBuiltins(session, builtinNames) {
+  function installBuiltins(session, builtinNames, operations) {
     for (const name of builtinNames) {
       const definition = session.getToolDefinition(name);
       if (!definition) throw new Error(`Pi 未注册已授权的内置工具 ${name}`);
-      api.registerTool(protect(definition));
+      const factory = name === 'edit' ? createEditToolDefinition : name === 'write' ? createWriteToolDefinition : undefined;
+      api.registerTool(withRunPolicy(definition, runtime, host, factory, operations));
     }
   }
 

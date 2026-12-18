@@ -57,7 +57,22 @@ class _AssistantAgentRunsPanelState extends State<AssistantAgentRunsPanel> {
   @override
   void initState() {
     super.initState();
-    _selected = widget.initialRunId;
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(covariant AssistantAgentRunsPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.service != widget.service ||
+        oldWidget.spaceId != widget.spaceId ||
+        oldWidget.conversationId != widget.conversationId) {
+      _selected = null;
+      _sub?.cancel();
+      _listen();
+    }
+  }
+
+  void _listen() {
     // 注册表里通常只有本进程内的运行；先恢复持久化记录，旧会话也有详情可看。
     unawaited(
       widget.service
@@ -68,11 +83,16 @@ class _AssistantAgentRunsPanelState extends State<AssistantAgentRunsPanel> {
             setState(() {});
           }),
     );
-    _sub = widget.service.subAgentRegistry.summaryChanges.listen((id) {
-      final owner = widget.service.subAgentRegistry.conversationOf(id);
-      if (owner != null && owner != widget.conversationId) return;
-      _scheduleRefresh();
-    });
+    _sub = widget.service
+        .subAgentRegistryFor(widget.spaceId)
+        .summaryChanges
+        .listen((id) {
+          final owner = widget.service
+              .subAgentRegistryFor(widget.spaceId)
+              .conversationOf(id);
+          if (owner != null && owner != widget.conversationId) return;
+          _scheduleRefresh();
+        });
   }
 
   void _scheduleRefresh() {
@@ -95,9 +115,8 @@ class _AssistantAgentRunsPanelState extends State<AssistantAgentRunsPanel> {
           entry.id,
           entry.name,
           entry.kind,
-          entry.running,
-          entry.cancelled,
-          entry.failed,
+          entry.status,
+          entry.summary,
           entry.toolCalls,
           entry.elapsedMs ~/ 1000,
           entry.currentTool,
@@ -114,37 +133,33 @@ class _AssistantAgentRunsPanelState extends State<AssistantAgentRunsPanel> {
   }
 
   List<_AgentRunEntry> _entries() {
-    final AssistantSubAgentRegistry registry = widget.service.subAgentRegistry;
+    final AssistantSubAgentRegistry registry = widget.service
+        .subAgentRegistryFor(widget.spaceId);
     final List<_AgentRunEntry> entries = <_AgentRunEntry>[];
     for (final String id in registry.idsFor(
       conversationId: widget.conversationId,
     )) {
-      final Map<String, dynamic> activity = registry.status(id);
-      if (activity['exists'] == false) continue;
-      final AssistantSubAgentResult? result = registry.result(id);
-      final bool running = activity['finished'] != true;
-      final bool cancelled =
-          result?.cancelled ?? (activity['cancelled'] == true);
-      final String error = result?.error ?? '';
-      final String name = '${activity['name'] ?? ''}'.trim();
+      final String? runId = registry.runIdOf(id);
+      if (runId == null) continue;
+      final info = registry.runInfo(runId);
+      if (info == null) continue;
       entries.add(
         _AgentRunEntry(
-          id: id,
-          name: name.isEmpty ? id : name,
+          id: runId,
+          agentId: id,
+          name: info['name'] as String? ?? id,
           kind: registry.kindOf(id),
-          running: running,
-          cancelled: cancelled,
-          failed: !running && !cancelled && error.isNotEmpty,
-          toolCalls: result?.toolCalls ?? activity['toolCalls'] as int? ?? 0,
-          elapsedMs: activity['elapsedMs'] as int? ?? 0,
-          currentTool: registry.currentTool(id)?.toolName ?? '',
-          lastEvent: '${activity['lastEvent'] ?? ''}',
-          error: error,
+          status: AssistantTaskStatus.fromRun(info),
+          toolCalls: info['tool_calls'] as int? ?? 0,
+          elapsedMs: registry.status(id)['elapsedMs'] as int? ?? 0,
+          currentTool: info['current_tool'] as String? ?? '',
+          summary: info['summary'] as String? ?? '',
+          error: info['error'] as String? ?? '',
         ),
       );
     }
     entries.sort((_AgentRunEntry a, _AgentRunEntry b) {
-      if (a.running != b.running) return a.running ? -1 : 1;
+      if (a.status.active != b.status.active) return a.status.active ? -1 : 1;
       if (a.kind != b.kind) {
         return a.kind == AssistantSubAgentKind.team ? -1 : 1;
       }
@@ -160,11 +175,19 @@ class _AssistantAgentRunsPanelState extends State<AssistantAgentRunsPanel> {
     // 选中优先级：用户已选 > 外部指定的 initialRunId > 第一条。不把回退结果
     // 写回 _selected：持久化历史异步恢复后，initialRunId 仍能重新命中，避免
     // 首帧 entries 尚未包含目标 run 时被草率地选成第一条。
-    final String? prefer = _selected ?? widget.initialRunId;
+    final String? initial = widget.initialRunId;
+    final String? prefer =
+        _selected ??
+        (initial == null
+            ? null
+            : widget.service
+                      .subAgentRegistryFor(widget.spaceId)
+                      .runInfo(initial)?['agent_id']
+                  as String?);
     _AgentRunEntry? selected;
     if (prefer != null) {
       for (final _AgentRunEntry entry in entries) {
-        if (entry.id == prefer) {
+        if (entry.agentId == prefer) {
           selected = entry;
           break;
         }
@@ -197,21 +220,36 @@ class _AssistantAgentRunsPanelState extends State<AssistantAgentRunsPanel> {
                 title: '本会话暂无后台运行记录。',
                 message: '子代理与团队成员的运行会出现在这里，选中一项查看其只读详情。',
               )
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  // 列表与详情各自重绘隔离：详情流式更新时不会连带重绘左侧列表。
-                  SizedBox(
-                    width: 220,
-                    child: RepaintBoundary(
-                      child: _runList(theme, entries, selected!),
-                    ),
-                  ),
-                  const VerticalDivider(width: 1),
-                  Expanded(
-                    child: RepaintBoundary(child: _runDetail(theme, selected)),
-                  ),
-                ],
+            : LayoutBuilder(
+                builder: (context, constraints) {
+                  final list = RepaintBoundary(
+                    child: _runList(theme, entries, selected!),
+                  );
+                  final detail = RepaintBoundary(
+                    child: _runDetail(theme, selected),
+                  );
+                  if (constraints.maxWidth < 560) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          height: math.min(128, constraints.maxHeight * 0.27),
+                          child: list,
+                        ),
+                        const Divider(height: 1),
+                        Expanded(child: detail),
+                      ],
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      SizedBox(width: 220, child: list),
+                      const VerticalDivider(width: 1),
+                      Expanded(child: detail),
+                    ],
+                  );
+                },
               ),
       ),
       actions: <Widget>[
@@ -236,7 +274,7 @@ class _AssistantAgentRunsPanelState extends State<AssistantAgentRunsPanel> {
         return _AgentRunRow(
           entry: entry,
           selected: entry.id == selected.id,
-          onTap: () => setState(() => _selected = entry.id),
+          onTap: () => setState(() => _selected = entry.agentId),
         );
       },
     );
@@ -244,7 +282,7 @@ class _AssistantAgentRunsPanelState extends State<AssistantAgentRunsPanel> {
 
   Widget _runDetail(ThemeData theme, _AgentRunEntry entry) {
     final ColorScheme scheme = theme.colorScheme;
-    final Color statusColor = entry.statusColor(theme);
+    final Color statusColor = entry.status.color(theme);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -255,23 +293,38 @@ class _AssistantAgentRunsPanelState extends State<AssistantAgentRunsPanel> {
             AppSpacing.md,
             AppSpacing.sm,
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Expanded(
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      entry.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  _KindChip(kind: entry.kind),
+                ],
+              ),
+              Text(
+                '最近运行：${entry.status.label} · ${entry.toolCalls} 次工具 · ${formatElapsed(entry.elapsedMs)}',
+                style: theme.textTheme.labelSmall?.copyWith(color: statusColor),
+              ),
+              Tooltip(
+                message: '成员 ID：${entry.agentId}\n运行 ID：${entry.id}',
                 child: Text(
-                  entry.name,
+                  '运行 ID：${entry.id}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
-              ),
-              _KindChip(kind: entry.kind),
-              const SizedBox(width: AppSpacing.sm),
-              Text(
-                '${entry.statusLabel} · ${entry.toolCalls} 次工具 · ${formatElapsed(entry.elapsedMs)}',
-                style: theme.textTheme.labelSmall?.copyWith(color: statusColor),
               ),
             ],
           ),
@@ -301,64 +354,34 @@ class _AgentRunEntry {
     required this.id,
     required this.name,
     required this.kind,
-    required this.running,
-    required this.cancelled,
-    required this.failed,
+    required this.agentId,
+    required this.status,
     required this.toolCalls,
     required this.elapsedMs,
     required this.currentTool,
-    required this.lastEvent,
+    required this.summary,
     required this.error,
   });
 
   final String id;
   final String name;
   final AssistantSubAgentKind kind;
-  final bool running;
-  final bool cancelled;
-  final bool failed;
+  final String agentId;
+  final AssistantTaskStatus status;
   final int toolCalls;
   final int elapsedMs;
   final String currentTool;
-  final String lastEvent;
+  final String summary;
   final String error;
 
-  String get statusLabel => cancelled
-      ? '已取消'
-      : failed
-      ? '失败'
-      : running
-      ? '运行中'
-      : '已完成';
-
   String get subtitle {
-    if (running) {
-      return currentTool.isEmpty ? '准备中' : '正在调用 $currentTool';
+    if (status == AssistantTaskStatus.running && currentTool.isNotEmpty) {
+      return '正在调用 $currentTool';
     }
-    if (error.isNotEmpty) return error;
-    return lastEvent.isEmpty ? '已完成' : shortEventLabel(lastEvent);
+    final text = error.isEmpty ? summary : error;
+    return text.isEmpty ? status.label : '${status.label} · $text';
   }
-
-  Color statusColor(ThemeData theme) => cancelled
-      ? theme.colorScheme.onSurfaceVariant
-      : failed
-      ? theme.colorScheme.error
-      : running
-      ? theme.colorScheme.primary
-      : Colors.green.shade600;
 }
-
-String shortEventLabel(String event) => switch (event) {
-  'tool' => '调用工具',
-  'reasoning' => '思考中',
-  'response' => '生成回复',
-  'request' => '请求模型',
-  'started' => '准备中',
-  'completed' => '已完成',
-  'error' => '发生错误',
-  'cancelled' => '已取消',
-  final other => other,
-};
 
 /// 左侧运行行：状态点 + 名称/类型 + 当前动作与用量。
 class _AgentRunRow extends StatelessWidget {
@@ -376,7 +399,7 @@ class _AgentRunRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final Color statusColor = entry.statusColor(theme);
+    final Color statusColor = entry.status.color(theme);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       child: Material(

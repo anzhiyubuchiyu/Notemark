@@ -2154,9 +2154,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     }
   }
 
-  /// 打开某个团队成员的运行详情；lead 是主 agent，没有独立运行记录。
-  ///
-  /// 团队成员的 runId 就是 member.id，与普通子代理共用只读详情视图与注册表。
+  /// 打开某个团队成员最近一次运行的详情。
   void _openMemberDetail(AssistantTeamMember member) {
     if (member.role == AssistantTeamRole.lead) return;
     final AssistantService service = ref.read(assistantServiceProvider);
@@ -2166,7 +2164,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
           .showSnackBar(const SnackBar(content: Text('请先选择数据空间。')));
       return;
     }
-    if (!service.subAgentRegistry.contains(member.id)) {
+    final String? runId = service
+        .subAgentRegistryFor(spaceId)
+        .runIdOf(member.id);
+    if (runId == null) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('该成员暂无可查看的运行记录')));
       return;
@@ -2178,7 +2179,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
           service: service,
           spaceId: spaceId,
           conversationId: _conversationId ?? '',
-          initialRunId: member.id,
+          initialRunId: runId,
           workspaceDirectory: _markdownWorkspace,
           attachmentsDirectory: _markdownAttachments,
         ),
@@ -2196,7 +2197,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     await showNotemarkDialog<void>(
       context: context,
       builder: (BuildContext context) => AssistantTeamPanel(
-        port: AssistantTeamServiceAdapter(ref.read(assistantServiceProvider)),
+        port: AssistantTeamServiceAdapter(
+          ref.read(assistantServiceProvider),
+          spaceId,
+        ),
         spaceId: spaceId,
         conversationId: _conversationId ?? '',
         projectId: widget.projectId,

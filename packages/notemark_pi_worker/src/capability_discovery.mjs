@@ -92,7 +92,7 @@ export function configureHostGroups(options, tools, active) {
   if (!groups.length) return;
   options.sections.notemark_tools = [
     `NoteMark 按需工具组：${groups.join('、')}。`,
-    '需要的操作尚未声明时，先用 tool_search 搜索动作和对象或确切工具名，再按下一次请求中的参数调用。',
+    '仅搜索未声明的工具。已知完整工具名时直接用它作 tool_search 查询，否则用动作和对象并设 limit 为 1–3。按下次请求的声明调用。',
     active.includes(GROUP_TOOL) ? `同组多项操作可用 ${GROUP_TOOL} 加载整组，group 须填上列组名。` : '',
   ].join('\n');
 }

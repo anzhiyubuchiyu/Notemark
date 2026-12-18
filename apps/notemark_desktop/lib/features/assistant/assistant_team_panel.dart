@@ -5,6 +5,7 @@ import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
 import 'assistant_service.dart';
+import 'assistant_task_tree.dart';
 import 'assistant_team_conversation_view.dart';
 
 /// 团队面板所需的 service 能力子集。
@@ -13,6 +14,31 @@ import 'assistant_team_conversation_view.dart';
 /// 实现，无需触碰数据层。面板不直接读写任何持久化。
 abstract class AssistantTeamServicePort {
   Stream<AssistantTeamChange> get teamChanges;
+  Stream<String> get runChanges;
+  Map<String, dynamic>? latestRun(String memberId);
+  Future<AssistantTeamMember> setTeamMemberEnabled({
+    required String spaceId,
+    required String teamId,
+    required String memberId,
+    required bool enabled,
+  });
+  Future<AssistantTeamTask> createTeamTask({
+    required String spaceId,
+    required String teamId,
+    required String actorMemberId,
+    required String title,
+    required String description,
+    required String assignedTo,
+    bool notify = false,
+  });
+  Future<AssistantTeamTask> updateTeamTask({
+    required String spaceId,
+    required String teamId,
+    required String actorMemberId,
+    required String taskId,
+    required int expectedRevision,
+    required AssistantTeamTaskStatus status,
+  });
   Future<AssistantTeamSnapshot> teamSnapshot(
     String spaceId,
     String conversationId,
@@ -36,12 +62,73 @@ abstract class AssistantTeamServicePort {
 
 /// 把现有 [AssistantService] 的方法原样暴露给面板。
 class AssistantTeamServiceAdapter implements AssistantTeamServicePort {
-  const AssistantTeamServiceAdapter(this._service);
+  const AssistantTeamServiceAdapter(this._service, this._spaceId);
+  final String _spaceId;
 
   final AssistantService _service;
 
   @override
   Stream<AssistantTeamChange> get teamChanges => _service.teamChanges;
+
+  @override
+  Stream<String> get runChanges =>
+      _service.subAgentRegistryFor(_spaceId).summaryChanges;
+
+  @override
+  Map<String, dynamic>? latestRun(String memberId) {
+    final registry = _service.subAgentRegistryFor(_spaceId);
+    final String? runId = registry.runIdOf(memberId);
+    return runId == null ? null : registry.runInfo(runId);
+  }
+
+  @override
+  Future<AssistantTeamMember> setTeamMemberEnabled({
+    required String spaceId,
+    required String teamId,
+    required String memberId,
+    required bool enabled,
+  }) => _service.setTeamMemberEnabled(
+    spaceId: spaceId,
+    teamId: teamId,
+    memberId: memberId,
+    enabled: enabled,
+  );
+
+  @override
+  Future<AssistantTeamTask> createTeamTask({
+    required String spaceId,
+    required String teamId,
+    required String actorMemberId,
+    required String title,
+    required String description,
+    required String assignedTo,
+    bool notify = false,
+  }) => _service.createTeamTask(
+    spaceId: spaceId,
+    teamId: teamId,
+    actorMemberId: actorMemberId,
+    title: title,
+    description: description,
+    assignedTo: assignedTo,
+    notify: notify,
+  );
+
+  @override
+  Future<AssistantTeamTask> updateTeamTask({
+    required String spaceId,
+    required String teamId,
+    required String actorMemberId,
+    required String taskId,
+    required int expectedRevision,
+    required AssistantTeamTaskStatus status,
+  }) => _service.updateTeamTask(
+    spaceId: spaceId,
+    teamId: teamId,
+    actorMemberId: actorMemberId,
+    taskId: taskId,
+    expectedRevision: expectedRevision,
+    status: status,
+  );
 
   @override
   Future<AssistantTeamSnapshot> teamSnapshot(
@@ -82,11 +169,7 @@ class AssistantTeamServiceAdapter implements AssistantTeamServicePort {
       _service.completeTeam(spaceId, teamId);
 }
 
-/// 团队协作面板：只读查看共享目标、成员与任务板，并与成员互发消息。
-///
-/// 建团、加成员、派发任务与状态推进由主 agent（lead）通过团队工具完成；
-/// 面板不提供任何手工管理入口。身份由后端依据 [conversationId] 注入，
-/// 面板只从快照派生「当前成员」，不伪造身份。
+/// 团队协作面板。主会话可管理成员和任务，成员身份从会话对应的快照派生。
 class AssistantTeamPanel extends StatefulWidget {
   const AssistantTeamPanel({
     super.key,
@@ -121,8 +204,10 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
   bool _busy = false;
   String? _error;
 
+  bool _creatingTask = false;
   String _recipient = '';
   StreamSubscription<AssistantTeamChange>? _changes;
+  StreamSubscription<String>? _runChanges;
 
   /// 团队变更驱动的重读去抖：一次团队动作会连发多条成员/任务/目标变更，
   /// 逐个事件重读快照会把主线程压满。改为停顿后合并成一次重读。
@@ -134,8 +219,19 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
   @override
   void initState() {
     super.initState();
-    _changes = widget.port.teamChanges.listen(_onTeamChange);
+    _listen();
     unawaited(_load());
+  }
+
+  void _listen() {
+    _changes?.cancel();
+    _runChanges?.cancel();
+    _changes = widget.port.teamChanges.listen(_onTeamChange);
+    _runChanges = widget.port.runChanges.listen((String id) {
+      if (_snapshot.members.any((member) => member.id == id)) {
+        _scheduleReload();
+      }
+    });
   }
 
   @override
@@ -145,8 +241,9 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
         oldWidget.spaceId != widget.spaceId ||
         oldWidget.conversationId != widget.conversationId) {
       _reloadTimer?.cancel();
-      _changes?.cancel();
-      _changes = widget.port.teamChanges.listen(_onTeamChange);
+      _listen();
+      _creatingTask = false;
+      _recipient = '';
       _snapshot = const AssistantTeamSnapshot();
       _loading = true;
       unawaited(_load());
@@ -157,6 +254,7 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
   void dispose() {
     _reloadTimer?.cancel();
     _changes?.cancel();
+    _runChanges?.cancel();
     super.dispose();
   }
 
@@ -204,42 +302,18 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
     }
   }
 
-  /// 接收人默认取 lead 的真实 memberId；成员变化后回退到仍存在的成员。
+  /// 收件人必须是当前可用的其他成员，默认优先选主代理。
   void _syncRecipient() {
-    if (_snapshot.team == null) {
-      _recipient = '';
-      return;
-    }
-    final AssistantTeamMember? me = _currentMember;
-    String leadId = '';
-    for (final AssistantTeamMember member in _snapshot.members) {
-      if (member.role == AssistantTeamRole.lead && member.id != me?.id) {
-        leadId = member.id;
-        break;
-      }
-    }
-    final bool exists = _snapshot.members.any(
-      (AssistantTeamMember member) => member.id == _recipient,
-    );
-    if (_recipient.isNotEmpty && exists) return;
-    _recipient = leadId.isNotEmpty
-        ? leadId
-        : _snapshot.members
-              .firstWhere(
-                (AssistantTeamMember member) => member.id != me?.id,
-                orElse: () => const AssistantTeamMember(
-                  id: '',
-                  teamId: '',
-                  name: '',
-                  role: AssistantTeamRole.lead,
-                  conversationId: '',
-                  status: AssistantTeamMemberStatus.idle,
-                  lastActiveMs: 0,
-                  revision: 0,
-                ),
-              )
-              .id;
+    final recipients = teamRecipients(_snapshot.members, _currentMember?.id);
+    if (recipients.any((member) => member.id == _recipient)) return;
+    _recipient =
+        recipients.where((member) => member.isLead).firstOrNull?.id ??
+        recipients.firstOrNull?.id ??
+        '';
   }
+
+  bool get _isLead => _currentMember?.isLead == true;
+  bool get _canManage => _isLead && _snapshot.team?.isActive == true;
 
   AssistantTeamMember? get _currentMember {
     final String conversationId = widget.conversationId;
@@ -286,7 +360,7 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     final AssistantTeam? team = _snapshot.team;
-    // 全屏二级页：左侧只读团队视图，右侧对话；对话复用主对话的输入与消息排版。
+    // 全屏二级页，管理区和成员对话共用团队快照。
     return Dialog.fullscreen(
       child: Scaffold(
         backgroundColor: scheme.surface,
@@ -465,8 +539,7 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
-            '团队由主 agent 创建和推进：在对话中让主 agent 建立团队、添加成员并派发任务。'
-            '这里只用于查看共享目标、成员与任务板，并与成员互发消息。',
+            '在主对话中让主代理创建团队并添加成员，即可在这里查看分工、派发和验收任务。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
               height: 1.6,
@@ -490,41 +563,41 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
       icon: 'users-round',
       trailing: _TeamStatusChip(label: statusLabel, status: team.status),
       children: <Widget>[
-        Wrap(
-          spacing: AppSpacing.sm,
-          runSpacing: AppSpacing.xs,
-          children: <Widget>[
-            if (team.status == AssistantTeamStatus.active)
-              OutlinedButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () => unawaited(
-                        _lifecycle(
-                          (String spaceId, String teamId) =>
-                              widget.port.pauseTeam(spaceId, teamId),
+        if (_isLead && team.status != AssistantTeamStatus.completed)
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xs,
+            children: <Widget>[
+              if (team.status == AssistantTeamStatus.active)
+                OutlinedButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => unawaited(
+                          _lifecycle(
+                            (String spaceId, String teamId) =>
+                                widget.port.pauseTeam(spaceId, teamId),
+                          ),
                         ),
-                      ),
-                icon: const LucideIcon('pause', size: 14),
-                label: const Text('暂停'),
-              ),
-            if (team.status == AssistantTeamStatus.paused)
-              OutlinedButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () => unawaited(
-                        _lifecycle(
-                          (String spaceId, String teamId) =>
-                              widget.port.resumeTeam(
-                                spaceId,
-                                teamId,
-                                config: widget.config,
-                              ),
+                  icon: const LucideIcon('pause', size: 14),
+                  label: const Text('暂停'),
+                ),
+              if (team.status == AssistantTeamStatus.paused)
+                OutlinedButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => unawaited(
+                          _lifecycle(
+                            (String spaceId, String teamId) =>
+                                widget.port.resumeTeam(
+                                  spaceId,
+                                  teamId,
+                                  config: widget.config,
+                                ),
+                          ),
                         ),
-                      ),
-                icon: const LucideIcon('play', size: 14),
-                label: const Text('继续'),
-              ),
-            if (team.status != AssistantTeamStatus.completed)
+                  icon: const LucideIcon('play', size: 14),
+                  label: const Text('继续'),
+                ),
               OutlinedButton.icon(
                 onPressed: _busy
                     ? null
@@ -537,8 +610,8 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
                 icon: const LucideIcon('circle-check', size: 14),
                 label: const Text('结束'),
               ),
-          ],
-        ),
+            ],
+          ),
       ],
     );
   }
@@ -559,7 +632,19 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
     );
   }
 
-  /// 成员只读展示；点击非 lead 成员进入其自身运行详情。
+  Future<void> _toggleMember(AssistantTeamMember member) async {
+    if (!_canManage || member.isLead) return;
+    await _act(() async {
+      await widget.port.setTeamMemberEnabled(
+        spaceId: widget.spaceId,
+        teamId: member.teamId,
+        memberId: member.id,
+        enabled: member.status == AssistantTeamMemberStatus.disabled,
+      );
+    });
+  }
+
+  /// 成员身份独立于最近一次运行结果。
   Widget _buildMembers(ThemeData theme) {
     return _section(
       theme,
@@ -574,10 +659,12 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
               key: ValueKey<String>('team-member-${member.id}'),
               member: member,
               current: member.id == _currentMember?.id,
-              detailAvailable:
-                  member.role != AssistantTeamRole.lead &&
-                  widget.onOpenMemberDetail != null,
-              onOpenDetail: () => widget.onOpenMemberDetail?.call(member),
+              run: member.isLead ? null : widget.port.latestRun(member.id),
+              onOpenDetail: member.isLead || widget.onOpenMemberDetail == null
+                  ? null
+                  : () => widget.onOpenMemberDetail!(member),
+              canManage: _canManage && !member.isLead,
+              onToggle: _busy ? null : () => unawaited(_toggleMember(member)),
             ),
       ],
     );
@@ -591,7 +678,7 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
       currentMemberId: _currentMember?.id,
       recipient: _recipient,
       onRecipientChanged: (String value) => setState(() => _recipient = value),
-      busy: _busy,
+      busy: _busy || _snapshot.team?.isActive != true,
       onSend: _sendTeamMessage,
       onOpenMember: widget.onOpenMemberDetail,
     );
@@ -613,18 +700,78 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
     });
   }
 
-  /// 共享任务板只读展示；任务由主 agent 创建、认领与推进。
+  Future<void> _createTask(
+    String title,
+    String description,
+    String owner,
+    bool notify,
+  ) async {
+    if (!_canManage) return;
+    await _act(() async {
+      await widget.port.createTeamTask(
+        spaceId: widget.spaceId,
+        teamId: _snapshot.team!.id,
+        actorMemberId: _currentMember!.id,
+        title: title,
+        description: description,
+        assignedTo: owner,
+        notify: notify,
+      );
+      if (mounted) setState(() => _creatingTask = false);
+    });
+  }
+
+  Future<void> _reviewTask(
+    AssistantTeamTask task,
+    AssistantTeamTaskStatus status,
+  ) async {
+    if (!_canManage) return;
+    await _act(() async {
+      await widget.port.updateTeamTask(
+        spaceId: widget.spaceId,
+        teamId: task.teamId,
+        actorMemberId: _currentMember!.id,
+        taskId: task.id,
+        expectedRevision: task.revision,
+        status: status,
+      );
+    });
+  }
+
   Widget _buildTasks(ThemeData theme) {
     return _section(
       theme,
       title: '共享任务板（${_snapshot.tasks.length}）',
       icon: 'list-checks',
+      trailing: _canManage
+          ? TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => setState(() => _creatingTask = !_creatingTask),
+              child: Text(_creatingTask ? '取消' : '新建任务'),
+            )
+          : null,
       children: <Widget>[
-        if (_snapshot.tasks.isEmpty)
+        if (_canManage && _creatingTask)
+          _TaskComposer(
+            key: ValueKey(_snapshot.team!.id),
+            members: teamRecipients(_snapshot.members, _currentMember?.id),
+            busy: _busy,
+            onCreate: _createTask,
+          ),
+        if (_snapshot.tasks.isEmpty && !_creatingTask)
           const _Hint('暂无任务。')
         else
           for (final AssistantTeamTask task in _snapshot.tasks)
-            _TaskRow(task: task, members: _snapshot.members),
+            _TaskRow(
+              key: ValueKey('team-task-${task.id}'),
+              task: task,
+              members: _snapshot.members,
+              canManage: _canManage,
+              onReview: _busy
+                  ? null
+                  : (status) => unawaited(_reviewTask(task, status)),
+            ),
       ],
     );
   }
@@ -714,216 +861,128 @@ class _Hint extends StatelessWidget {
     ),
     child: Text(
       text,
-      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
+      style: Theme.of(context).textTheme.labelSmall
+          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
     ),
   );
 }
 
-/// 成员行：展示角色、状态与权限；非 lead 成员整行可点进入自身详情。
-class _MemberRow extends StatefulWidget {
+/// 右侧开关管理成员，点击左侧身份和运行摘要查看详情。
+class _MemberRow extends StatelessWidget {
   const _MemberRow({
     super.key,
     required this.member,
     required this.current,
-    required this.detailAvailable,
+    required this.run,
+    required this.canManage,
     required this.onOpenDetail,
+    required this.onToggle,
   });
 
   final AssistantTeamMember member;
   final bool current;
-  final bool detailAvailable;
-  final VoidCallback onOpenDetail;
-
-  @override
-  State<_MemberRow> createState() => _MemberRowState();
-}
-
-class _MemberRowState extends State<_MemberRow>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse;
-
-  @override
-  void initState() {
-    super.initState();
-    _pulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    );
-    _syncAnimation();
-  }
-
-  /// 只有运行中的成员才播放脉冲；空闲/失败成员保持静止，
-  /// 否则永续动画会让界面永不“稳定”，也会让测试的 pumpAndSettle 超时。
-  void _syncAnimation() {
-    final bool busy = widget.member.status == AssistantTeamMemberStatus.busy;
-    if (busy) {
-      if (!_pulse.isAnimating) _pulse.repeat();
-    } else if (_pulse.isAnimating) {
-      _pulse.stop();
-      _pulse.value = 0;
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _MemberRow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncAnimation();
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
+  final Map<String, dynamic>? run;
+  final bool canManage;
+  final VoidCallback? onOpenDetail;
+  final VoidCallback? onToggle;
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final bool failed =
-        widget.member.status == AssistantTeamMemberStatus.failed;
-    final bool busy = widget.member.status == AssistantTeamMemberStatus.busy;
-    final String statusLabel = failed
-        ? '失败'
-        : busy
-        ? '运行中'
-        : '空闲';
-    // 成员不再有独立写权限：统一继承主 agent 当前权限。
-    const String permissionLabel = '继承主权限';
-    final Color statusColor = failed
-        ? scheme.error
-        : busy
-        ? theme.colorScheme.primary
-        : Colors.green.shade600;
-    final bool tappable = widget.detailAvailable && !widget.current;
-    final Widget content = Padding(
-      padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final status = AssistantTaskStatus.fromMember(member.status);
+    final latest = AssistantTaskStatus.fromRun(run);
+    final summary = '${run?['summary'] ?? ''}'.trim();
+    final bool tappable = onOpenDetail != null && !current && run != null;
+    final caption = theme.textTheme.labelSmall?.copyWith(
+      color: scheme.onSurfaceVariant,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
       child: Row(
         children: <Widget>[
-          _teamStatusDot(statusColor, busy),
-          const SizedBox(width: 8),
           Expanded(
-            flex: 3,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(
-                  '${widget.member.name}${widget.current ? '（我）' : ''}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: tappable ? scheme.primary : scheme.onSurface,
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: tappable ? onOpenDetail : null,
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.xs),
+                  child: Row(
+                    children: <Widget>[
+                      status.dot(theme),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: Text(
+                                    '${member.name}${current ? '（我）' : ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: tappable
+                                          ? scheme.primary
+                                          : scheme.onSurface,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  status.label,
+                                  style: caption?.copyWith(
+                                    color: status.color(theme),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Text(
+                              member.isLead
+                                  ? 'lead · 主代理（主对话）'
+                                  : '成员 · ${member.id}',
+                              style: caption,
+                            ),
+                            if (member.duties.isNotEmpty)
+                              Text('职责：${member.duties}', style: caption),
+                            if (member.writeScopes.isNotEmpty)
+                              Text(
+                                '写入范围：${member.writeScopes.join('、')}',
+                                style: caption,
+                              ),
+                            if (!member.isLead)
+                              Text(
+                                run == null
+                                    ? '暂无运行记录'
+                                    : '最近运行：${latest.label}${summary.isEmpty ? '' : ' · $summary'}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: caption?.copyWith(
+                                  color: latest.color(theme),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (tappable) const LucideIcon('chevron-right', size: 12),
+                    ],
                   ),
                 ),
-                Text(
-                  widget.member.role == AssistantTeamRole.lead
-                      ? 'lead · 主 agent（主对话）'
-                      : '成员',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    fontSize: 10,
-                  ),
-                ),
-                if (failed && (widget.member.error ?? '').isNotEmpty)
-                  Text(
-                    widget.member.error!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: scheme.error,
-                      fontSize: 10,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            permissionLabel,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-              fontSize: 10,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            statusLabel,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: statusColor,
-              fontSize: 10,
-            ),
-          ),
-          if (tappable) ...<Widget>[
-            const SizedBox(width: 4),
-            IconTheme(
-              data: IconThemeData(size: 12, color: scheme.primary),
-              child: const LucideIcon('chevron-right'),
-            ),
-          ],
-        ],
-      ),
-    );
-    if (!tappable) {
-      return Material(color: Colors.transparent, child: content);
-    }
-    return Semantics(
-      button: true,
-      hint: '查看 ${widget.member.name} 的运行详情',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: widget.onOpenDetail,
-          borderRadius: BorderRadius.circular(6),
-          child: content,
-        ),
-      ),
-    );
-  }
-
-  Widget _teamStatusDot(Color color, bool busy) {
-    if (!busy) {
-      return Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-      );
-    }
-    return AnimatedBuilder(
-      animation: _pulse,
-      builder: (BuildContext context, Widget? child) {
-        final double scale = 0.75 + 0.25 * _teamSin(_pulse.value * 6.283);
-        return Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.25),
-            shape: BoxShape.circle,
-          ),
-          child: Center(
-            child: Transform.scale(
-              scale: scale,
-              child: Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
               ),
             ),
           ),
-        );
-      },
+          if (canManage)
+            TextButton(
+              key: ValueKey<String>('team-toggle-${member.id}'),
+              onPressed: onToggle,
+              child: Text(status == AssistantTaskStatus.disabled ? '恢复' : '停用'),
+            ),
+        ],
+      ),
     );
-  }
-
-  double _teamSin(double value) {
-    double x = value % 6.283185307179586;
-    if (x > 3.141592653589793) x -= 6.283185307179586;
-    return x - (x * x * x) / 6 + (x * x * x * x * x) / 120;
   }
 }
 
@@ -981,18 +1040,143 @@ class _GoalRow extends StatelessWidget {
   };
 }
 
-/// 共享任务行：只读标题、状态、负责人与依赖。
+/// 新建任务时显式选择是否通知负责人。
+class _TaskComposer extends StatefulWidget {
+  const _TaskComposer({
+    super.key,
+    required this.members,
+    required this.busy,
+    required this.onCreate,
+  });
+
+  final List<AssistantTeamMember> members;
+  final bool busy;
+  final Future<void> Function(
+    String title,
+    String description,
+    String owner,
+    bool notify,
+  )
+  onCreate;
+
+  @override
+  State<_TaskComposer> createState() => _TaskComposerState();
+}
+
+class _TaskComposerState extends State<_TaskComposer> {
+  String _title = '';
+  String _description = '';
+  String _owner = '';
+  bool _notify = false;
+
+  @override
+  void didUpdateWidget(covariant _TaskComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.members.any((member) => member.id == _owner)) {
+      _owner = '';
+      _notify = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          TextField(
+            enabled: !widget.busy,
+            decoration: const InputDecoration(labelText: '任务标题'),
+            onChanged: (value) => setState(() => _title = value.trim()),
+          ),
+          TextField(
+            enabled: !widget.busy,
+            decoration: const InputDecoration(labelText: '任务说明（可选）'),
+            maxLines: 3,
+            minLines: 1,
+            onChanged: (value) => _description = value.trim(),
+          ),
+          DropdownButtonFormField<String>(
+            key: const ValueKey('team-task-owner'),
+            isExpanded: true,
+            initialValue: _owner,
+            decoration: const InputDecoration(labelText: '负责人'),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('暂不指派')),
+              for (final member in widget.members)
+                DropdownMenuItem(
+                  value: member.id,
+                  child: Text(
+                    member.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: widget.busy
+                ? null
+                : (value) => setState(() {
+                    _owner = value ?? '';
+                    _notify = false;
+                  }),
+          ),
+          Material(
+            type: MaterialType.transparency,
+            child: CheckboxListTile(
+              value: _notify,
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: const Text('通知负责人'),
+              onChanged: widget.busy || _owner.isEmpty
+                  ? null
+                  : (value) => setState(() => _notify = value == true),
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton(
+              onPressed: widget.busy || _title.isEmpty
+                  ? null
+                  : () => unawaited(
+                      widget.onCreate(_title, _description, _owner, _notify),
+                    ),
+              child: const Text('创建任务'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 共享任务行。成员提交后由主代理验收，已提交和已验收的任务都可重开。
 class _TaskRow extends StatelessWidget {
-  const _TaskRow({required this.task, required this.members});
+  const _TaskRow({
+    super.key,
+    required this.task,
+    required this.members,
+    required this.canManage,
+    required this.onReview,
+  });
 
   final AssistantTeamTask task;
   final List<AssistantTeamMember> members;
+  final bool canManage;
+  final ValueChanged<AssistantTeamTaskStatus>? onReview;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     final String ownerName = _memberName(task.ownerMemberId);
+    final bool submitted = task.status == AssistantTeamTaskStatus.submitted;
+    final bool completed = task.status == AssistantTeamTaskStatus.completed;
+    final notification = switch (task.notification) {
+      'waiting' => '通知待投递',
+      'queued' => '通知已入队',
+      _ => '未通知',
+    };
     return Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.md,
@@ -1011,7 +1195,15 @@ class _TaskRow extends StatelessWidget {
                   ),
                 ),
               ),
-              NotemarkPill(label: _statusLabel(task.status)),
+              NotemarkPill(
+                label: _statusLabel(task.status),
+                toned: submitted || completed,
+                tone: submitted
+                    ? scheme.primary
+                    : completed
+                    ? AppToneColor.of(AppTone.green, theme.brightness)
+                    : null,
+              ),
             ],
           ),
           if (task.description.isNotEmpty)
@@ -1027,13 +1219,34 @@ class _TaskRow extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(
-              '负责人：${ownerName.isEmpty ? '未认领' : ownerName}'
-              '${task.dependsOn.isEmpty ? '' : ' · 依赖：${task.dependsOn.join(', ')}'}',
+              '负责人：${ownerName.isEmpty ? '未认领' : ownerName} · $notification'
+              '${task.dependsOn.isEmpty ? '' : ' · 依赖：${task.dependsOn.join('、')}'}'
+              '${task.writeScopes.isEmpty ? '' : ' · 写入范围：${task.writeScopes.join('、')}'}',
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
             ),
           ),
+          if (canManage && (submitted || completed))
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AppSpacing.sm,
+              children: <Widget>[
+                TextButton(
+                  onPressed: onReview == null
+                      ? null
+                      : () => onReview!(AssistantTeamTaskStatus.pending),
+                  child: const Text('重开'),
+                ),
+                if (submitted)
+                  OutlinedButton(
+                    onPressed: onReview == null
+                        ? null
+                        : () => onReview!(AssistantTeamTaskStatus.completed),
+                    child: const Text('验收'),
+                  ),
+              ],
+            ),
         ],
       ),
     );
@@ -1049,8 +1262,10 @@ class _TaskRow extends StatelessWidget {
   static String _statusLabel(AssistantTeamTaskStatus status) =>
       switch (status) {
         AssistantTeamTaskStatus.pending => '待处理',
+        AssistantTeamTaskStatus.claimed => '已认领',
         AssistantTeamTaskStatus.inProgress => '进行中',
-        AssistantTeamTaskStatus.completed => '已完成',
         AssistantTeamTaskStatus.blocked => '受阻',
+        AssistantTeamTaskStatus.submitted => '待验收',
+        AssistantTeamTaskStatus.completed => '已验收',
       };
 }

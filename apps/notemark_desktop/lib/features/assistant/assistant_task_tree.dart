@@ -31,7 +31,54 @@ class AssistantTaskNode {
   final VoidCallback? onOpenDetail;
 }
 
-enum AssistantTaskStatus { running, completed, failed, cancelled }
+/// 活动栏、团队面板与运行详情共用的展示状态。成员空闲和任务验收各自独立。
+enum AssistantTaskStatus {
+  idle('空闲'),
+  disabled('已停用'),
+  queued('排队中'),
+  running('运行中'),
+  cancelling('取消中'),
+  completed('已完成'),
+  failed('失败'),
+  cancelled('已取消'),
+  interrupted('已中断');
+
+  const AssistantTaskStatus(this.label);
+  final String label;
+
+  static AssistantTaskStatus fromRun(Map<String, dynamic>? info) =>
+      switch (info?['status']) {
+        'queued' => queued,
+        'running' => running,
+        'cancelling' => cancelling,
+        'succeeded' => completed,
+        'failed' => failed,
+        'cancelled' => cancelled,
+        'interrupted' => interrupted,
+        _ => idle,
+      };
+
+  static AssistantTaskStatus fromMember(AssistantTeamMemberStatus status) =>
+      switch (status) {
+        AssistantTeamMemberStatus.idle => idle,
+        AssistantTeamMemberStatus.busy => running,
+        AssistantTeamMemberStatus.disabled => disabled,
+      };
+
+  bool get active => this == queued || this == running || this == cancelling;
+
+  Widget dot(ThemeData theme) => _StatusDot(status: this, color: color(theme));
+
+  Color color(ThemeData theme) => switch (this) {
+    running => theme.colorScheme.primary,
+    completed => AppToneColor.of(AppTone.green, theme.brightness),
+    failed => theme.colorScheme.error,
+    queued ||
+    cancelling ||
+    interrupted => AppToneColor.of(AppTone.orange, theme.brightness),
+    idle || disabled || cancelled => theme.colorScheme.onSurfaceVariant,
+  };
+}
 
 /// 层级化后台任务列表：状态点 + 名称 + 当前工具/阶段 + 耗时，运行中带脉冲动效。
 ///
@@ -41,6 +88,7 @@ class AssistantTaskTree extends StatefulWidget {
   const AssistantTaskTree({
     super.key,
     required this.service,
+    required this.spaceId,
     required this.conversationId,
     required this.onOpenSubAgent,
     required this.onOpenTeam,
@@ -51,6 +99,7 @@ class AssistantTaskTree extends StatefulWidget {
   });
 
   final AssistantService service;
+  final String spaceId;
   final String conversationId;
   final VoidCallback onOpenSubAgent;
   final VoidCallback onOpenTeam;
@@ -80,23 +129,31 @@ class _AssistantTaskTreeState extends State<AssistantTaskTree> {
 
   void _listen() {
     _sub?.cancel();
-    _sub = widget.service.subAgentRegistry.summaryChanges.listen((id) {
-      final owner = widget.service.subAgentRegistry.conversationOf(id);
-      if (owner != null && owner != widget.conversationId) return;
-      // 事件很密集：合并到下一帧再重建，避免每次推送都 setState。
-      if (_frameScheduled || !mounted) return;
-      _frameScheduled = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _frameScheduled = false;
-        if (mounted) setState(() {});
-      });
-    });
+    _sub = widget.service
+        .subAgentRegistryFor(widget.spaceId)
+        .summaryChanges
+        .listen((id) {
+          final owner = widget.service
+              .subAgentRegistryFor(widget.spaceId)
+              .conversationOf(id);
+          if (owner != null && owner != widget.conversationId) return;
+          // 事件很密集：合并到下一帧再重建，避免每次推送都 setState。
+          if (_frameScheduled || !mounted) return;
+          _frameScheduled = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _frameScheduled = false;
+            if (mounted) setState(() {});
+          });
+        });
   }
 
   @override
   void didUpdateWidget(covariant AssistantTaskTree oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.service != widget.service) _listen();
+    if (oldWidget.service != widget.service ||
+        oldWidget.spaceId != widget.spaceId) {
+      _listen();
+    }
   }
 
   @override
@@ -106,12 +163,13 @@ class _AssistantTaskTreeState extends State<AssistantTaskTree> {
   }
 
   List<AssistantTaskNode> _collectNodes() {
-    final AssistantSubAgentRegistry registry = widget.service.subAgentRegistry;
+    final AssistantSubAgentRegistry registry = widget.service
+        .subAgentRegistryFor(widget.spaceId);
     final List<String> ids = registry.idsFor(
       conversationId: widget.conversationId,
     );
     final List<AssistantTaskNode> nodes = <AssistantTaskNode>[];
-    final Set<String> registryIds = <String>{...ids};
+    final Set<String> registryIds = <String>{};
     if (widget.teamMembers.isNotEmpty) {
       nodes.add(
         AssistantTaskNode(
@@ -123,12 +181,7 @@ class _AssistantTaskTreeState extends State<AssistantTaskTree> {
                     member.status == AssistantTeamMemberStatus.busy,
               )
               ? AssistantTaskStatus.running
-              : widget.teamMembers.any(
-                  (AssistantTeamMember member) =>
-                      member.status == AssistantTeamMemberStatus.failed,
-                )
-              ? AssistantTaskStatus.failed
-              : AssistantTaskStatus.completed,
+              : AssistantTaskStatus.idle,
           detail: '${widget.teamMembers.length} 位成员',
           depth: 0,
           onOpenDetail: widget.onOpenTeam,
@@ -136,52 +189,36 @@ class _AssistantTaskTreeState extends State<AssistantTaskTree> {
       );
     }
     for (final String id in ids) {
+      final String? runId = registry.runIdOf(id);
+      if (runId == null) continue;
+      final info = registry.runInfo(runId);
+      if (info == null) continue;
+      registryIds.add(id);
       final Map<String, dynamic> activity = registry.status(id);
-      if (activity['exists'] == false) continue;
       final bool isTeam = registry.kindOf(id) == AssistantSubAgentKind.team;
       final AssistantTeamMember? member = isTeam ? _memberOf(id) : null;
       // 成员由注册表统一承载；leader 是主 agent，不列入后台任务。
       if (isTeam && member != null && member.role == AssistantTeamRole.lead) {
         continue;
       }
-      final AssistantSubAgentResult? result = registry.result(id);
-      final bool running = activity['finished'] != true;
-      final AssistantTaskStatus status = result != null
-          ? result.cancelled
-                ? AssistantTaskStatus.cancelled
-                : result.error != null
-                ? AssistantTaskStatus.failed
-                : AssistantTaskStatus.completed
-          : activity['cancelled'] == true
-          ? AssistantTaskStatus.cancelled
-          : running
-          ? AssistantTaskStatus.running
-          : AssistantTaskStatus.completed;
+      final AssistantTaskStatus status = AssistantTaskStatus.fromRun(info);
       final int toolCalls = activity['toolCalls'] as int? ?? 0;
       final String event = '${activity['lastEvent'] ?? ''}';
       final String? currentTool = registry.currentTool(id)?.toolName;
       final int elapsedMs = activity['elapsedMs'] as int? ?? 0;
-      String teamLabel = member?.name ?? '';
-      if (teamLabel.trim().isEmpty) teamLabel = '${activity['name'] ?? ''}';
-      if (teamLabel.trim().isEmpty) teamLabel = widget.teamName;
-      final String preview = result?.text.trimLeft() ?? '';
-      final String rawLabel = isTeam
-          ? teamLabel.trim()
-          : (preview.isNotEmpty
-                ? preview
-                      .substring(0, preview.length.clamp(0, 25))
-                      .split('\n')
-                      .first
-                      .trimRight()
-                : '子代理 $id');
+      final String rawLabel = member?.name ?? '${info['name'] ?? id}';
+      final String label = !isTeam && rawLabel == id ? '子代理 $id' : rawLabel;
+      final String detail = member == null
+          ? currentTool ?? shortToolLabel(event)
+          : '最近运行：${status.label}${currentTool == null ? '' : ' · $currentTool'}';
       nodes.add(
         AssistantTaskNode(
-          id: id,
-          label: rawLabel.length > 24
-              ? '${rawLabel.substring(0, 24)}…'
-              : rawLabel,
-          status: status,
-          detail: '${currentTool ?? shortToolLabel(event)} · $toolCalls 次工具',
+          id: runId,
+          label: label,
+          status: member == null
+              ? status
+              : AssistantTaskStatus.fromMember(member.status),
+          detail: '$detail · $toolCalls 次工具',
           depth: 1,
           elapsedMs: elapsedMs,
           onOpenDetail: isTeam
@@ -189,7 +226,7 @@ class _AssistantTaskTreeState extends State<AssistantTaskTree> {
                     ? () => widget.onOpenMemberDetail!(member)
                     : widget.onOpenTeam)
               : (widget.onOpenAgentDetail != null
-                    ? () => widget.onOpenAgentDetail!(id)
+                    ? () => widget.onOpenAgentDetail!(runId)
                     : widget.onOpenSubAgent),
         ),
       );
@@ -198,23 +235,14 @@ class _AssistantTaskTreeState extends State<AssistantTaskTree> {
     for (final AssistantTeamMember member in widget.teamMembers) {
       if (member.role == AssistantTeamRole.lead) continue;
       if (registryIds.contains(member.id)) continue;
-      final bool canOpenDetail = widget.onOpenMemberDetail != null;
       nodes.add(
         AssistantTaskNode(
           id: 'team-member-${member.id}',
           label: member.name,
-          status: switch (member.status) {
-            AssistantTeamMemberStatus.busy => AssistantTaskStatus.running,
-            AssistantTeamMemberStatus.failed => AssistantTaskStatus.failed,
-            AssistantTeamMemberStatus.idle => AssistantTaskStatus.completed,
-          },
-          detail: member.error?.isNotEmpty == true
-              ? member.error!
-              : '继承主 agent 权限 · ${member.id}',
+          status: AssistantTaskStatus.fromMember(member.status),
+          detail: member.duties.isEmpty ? '暂无运行记录' : member.duties,
           depth: 1,
-          onOpenDetail: canOpenDetail
-              ? () => widget.onOpenMemberDetail!(member)
-              : widget.onOpenTeam,
+          onOpenDetail: widget.onOpenTeam,
         ),
       );
     }
@@ -532,24 +560,14 @@ class AssistantTaskRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final Color statusColor = switch (node.status) {
-      AssistantTaskStatus.running => theme.colorScheme.primary,
-      AssistantTaskStatus.completed => Colors.green.shade600,
-      AssistantTaskStatus.failed => scheme.error,
-      AssistantTaskStatus.cancelled => scheme.onSurfaceVariant,
-    };
-    final String statusLabel = switch (node.status) {
-      AssistantTaskStatus.running => '运行中',
-      AssistantTaskStatus.completed => '已完成',
-      AssistantTaskStatus.failed => '失败',
-      AssistantTaskStatus.cancelled => '已取消',
-    };
+    final Color statusColor = node.status.color(theme);
+    final String statusLabel = node.status.label;
     final double indent = 10.0 + node.depth * 14.0;
     final Widget content = Padding(
       padding: EdgeInsets.fromLTRB(indent, 6, 8, 6),
       child: Row(
         children: <Widget>[
-          _StatusDot(status: node.status, color: statusColor),
+          node.status.dot(theme),
           const SizedBox(width: 8),
           Expanded(
             flex: 3,

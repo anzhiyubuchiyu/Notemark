@@ -274,9 +274,8 @@ void main() {
     final NotemarkDatabase database = NotemarkDatabase.openSpace(
       paths.databaseFile(spaceId),
     );
-    await SqliteAssistantRepository(
-      database,
-    ).createConversation(id: conversationId, title: '会话1', nowMs: 1);
+    await SqliteAssistantRepository(database)
+        .createConversation(id: conversationId, title: '会话1', nowMs: 1);
     database.close();
   });
 
@@ -294,9 +293,8 @@ void main() {
       paths.databaseFile(spaceId),
     );
     try {
-      return await SqliteAssistantRepository(
-        database,
-      ).listMessages(conversationId);
+      return await SqliteAssistantRepository(database)
+          .listMessages(conversationId);
     } finally {
       database.close();
     }
@@ -714,7 +712,9 @@ void main() {
   });
 
   test('父给子代理发消息：进入成员收件箱并标明发送者', () async {
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      spaceId,
+    );
     final String root = AssistantSubAgentRegistry.rootIdFor(conversationId);
     registry.registerStart(
       'sub-a',

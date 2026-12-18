@@ -7,6 +7,7 @@ import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_data/notemark_data.dart';
 import 'package:notemark_desktop/features/assistant/assistant_service.dart';
+import 'package:notemark_desktop/features/assistant/assistant_tools.dart';
 
 class _Storage implements SecureStoragePort {
   final Map<String, String> values = <String, String>{};
@@ -498,8 +499,10 @@ void main() {
     await service.waitForIdle(spaceId, conversationId);
   });
 
-  test('wait_agent：默认等到结束，返回体不带任务全文与正文', () async {
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+  test('wait_agent：默认等到汇报或结束，返回体不带任务全文与正文', () async {
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      spaceId,
+    );
     registry.registerStart(
       'wait-target',
       conversationId: conversationId,
@@ -508,18 +511,21 @@ void main() {
       task: '带一段长任务描述${'x' * 400}',
     );
 
-    // 未结束：settled 等到超时，返回当前快照。
+    // 未结束：report 等到超时，返回当前快照。
     final Map<String, dynamic> running = jsonDecode(
-      await service.waitAgentActivityForTest(
-        conversationId: conversationId,
-        agentId: 'wait-target',
-        timeoutMs: 60,
+      await waitForAgentRuns(
+        service.subAgentRegistryFor(spaceId),
+        conversationId,
+        {
+          'run_ids': ['wait-target'],
+          'timeout_ms': 60,
+        },
       ),
     ) as Map<String, dynamic>;
     expect(running['timed_out'], isTrue);
-    expect(running['until'], 'settled');
+    expect(running['until'], 'report');
     final Map<String, dynamic> runningAgent =
-        (running['agents'] as List<dynamic>).single as Map<String, dynamic>;
+        (running['runs'] as List<dynamic>).single as Map<String, dynamic>;
     expect(runningAgent['finished'], isFalse);
     expect(runningAgent.containsKey('task'), isFalse);
     expect(runningAgent.containsKey('text'), isFalse);
@@ -535,23 +541,28 @@ void main() {
       ),
     );
     final Map<String, dynamic> settled = jsonDecode(
-      await service.waitAgentActivityForTest(
-        conversationId: conversationId,
-        agentId: 'wait-target',
-        timeoutMs: 5000,
+      await waitForAgentRuns(
+        service.subAgentRegistryFor(spaceId),
+        conversationId,
+        {
+          'run_ids': ['wait-target'],
+          'timeout_ms': 5000,
+        },
       ),
     ) as Map<String, dynamic>;
     expect(settled['timed_out'], isFalse);
     final Map<String, dynamic> settledAgent =
-        (settled['agents'] as List<dynamic>).single as Map<String, dynamic>;
+        (settled['runs'] as List<dynamic>).single as Map<String, dynamic>;
     expect(settledAgent['finished'], isTrue);
-    expect(settledAgent['toolCalls'], 0);
+    expect(settledAgent['tool_calls'], 0);
     expect(settledAgent.containsKey('text'), isFalse);
     expect(jsonEncode(settledAgent), isNot(contains('带一段长任务描述')));
   });
 
-  test('wait_agent：progress 保留任何进展即返回的旧语义', () async {
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+  test('wait_agent：progress 有进展即返回', () async {
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      spaceId,
+    );
     registry.registerStart(
       'progress-target',
       conversationId: conversationId,
@@ -570,22 +581,27 @@ void main() {
       }),
     );
     final Map<String, dynamic> progressed = jsonDecode(
-      await service.waitAgentActivityForTest(
-        conversationId: conversationId,
-        agentId: 'progress-target',
-        timeoutMs: 5000,
-        until: 'progress',
+      await waitForAgentRuns(
+        service.subAgentRegistryFor(spaceId),
+        conversationId,
+        {
+          'run_ids': ['progress-target'],
+          'timeout_ms': 5000,
+          'until': 'progress',
+        },
       ),
     ) as Map<String, dynamic>;
     expect(progressed['timed_out'], isFalse);
     expect(progressed['until'], 'progress');
     final Map<String, dynamic> progressedAgent =
-        (progressed['agents'] as List<dynamic>).single as Map<String, dynamic>;
+        (progressed['runs'] as List<dynamic>).single as Map<String, dynamic>;
     expect(progressedAgent['finished'], isFalse);
   });
 
-  test('wait_agent：按 list_agents 的名称解析到运行标识', () async {
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+  test('wait_agent：按运行标识返回名称与状态', () async {
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      spaceId,
+    );
     final String rootId = AssistantSubAgentRegistry.rootIdFor(conversationId);
     registry.registerStart(
       'by-name',
@@ -603,44 +619,49 @@ void main() {
       ),
     );
 
-    // 模型按名称等待：名称解析成运行标识后才参与等待。
     final Map<String, dynamic> byName = jsonDecode(
-      await service.waitAgentActivityForTest(
-        conversationId: conversationId,
-        agentId: 'reviewer',
-        timeoutMs: 200,
+      await waitForAgentRuns(
+        service.subAgentRegistryFor(spaceId),
+        conversationId,
+        {
+          'run_ids': ['by-name'],
+          'timeout_ms': 200,
+        },
       ),
     ) as Map<String, dynamic>;
     expect(byName['ok'], isTrue);
     expect(byName['timed_out'], isFalse);
     final Map<String, dynamic> agent =
-        (byName['agents'] as List<dynamic>).single as Map<String, dynamic>;
-    expect(agent['id'], 'by-name');
+        (byName['runs'] as List<dynamic>).single as Map<String, dynamic>;
+    expect(agent['run_id'], 'by-name');
     expect(agent['name'], 'reviewer');
     expect(agent['finished'], isTrue);
   });
 
-  test('wait_agent 按名称等待时，目标交棒立即返回且忽略其他会话', () async {
-    final registry = service.subAgentRegistry;
+  test('wait_agent 按运行等待时，目标交棒立即返回且忽略其他会话', () async {
+    final registry = service.subAgentRegistryFor(spaceId);
     registry.registerStart(
       'run-1',
       conversationId: conversationId,
       parentId: AssistantSubAgentRegistry.rootIdFor(conversationId),
       agentName: 'focus-chain',
     );
-    final pending = service.waitAgentActivityForTest(
-      conversationId: conversationId,
-      agentId: 'focus-chain',
-      timeoutMs: 500,
+    final pending = waitForAgentRuns(
+      service.subAgentRegistryFor(spaceId),
+      conversationId,
+      {
+        'run_ids': ['run-1'],
+        'timeout_ms': 500,
+      },
     );
     registry.registerStart('run-2', conversationId: 'other');
     registry.markAwaitingParent('run-1');
     final result = jsonDecode(await pending) as Map<String, dynamic>;
-    expect(result['timedOut'], isFalse);
+    expect(result['timed_out'], isFalse);
   });
 
   test('wait_agent 等任意代理时不被已结束的历史记录反复唤醒', () async {
-    final registry = service.subAgentRegistry;
+    final registry = service.subAgentRegistryFor(spaceId);
     registry.registerStart('old', conversationId: conversationId);
     registry.registerResult(
       AssistantSubAgentResult(
@@ -652,10 +673,10 @@ void main() {
     );
     registry.registerStart('running', conversationId: conversationId);
     Future<Map<String, dynamic>> poll() async => jsonDecode(
-      await service.waitAgentActivityForTest(
-        conversationId: conversationId,
-        agentId: '',
-        timeoutMs: 0,
+      await waitForAgentRuns(
+        service.subAgentRegistryFor(spaceId),
+        conversationId,
+        {'timeout_ms': 0},
       ),
     ) as Map<String, dynamic>;
     expect((await poll())['timed_out'], isTrue);
@@ -673,21 +694,26 @@ void main() {
     expect((await poll())['timed_out'], isFalse);
   });
 
-  test('wait_agent：未知名称直接报错，不空等到超时', () async {
+  test('wait_agent：未知运行直接报错，不空等到超时', () async {
     final Map<String, dynamic> unknown = jsonDecode(
-      await service.waitAgentActivityForTest(
-        conversationId: conversationId,
-        agentId: 'no-such-agent',
-        timeoutMs: 5000,
+      await waitForAgentRuns(
+        service.subAgentRegistryFor(spaceId),
+        conversationId,
+        {
+          'run_ids': ['no-such-agent'],
+          'timeout_ms': 5000,
+        },
       ),
     ) as Map<String, dynamic>;
     expect(unknown['ok'], isFalse);
-    expect(unknown['code'], 'unknown_agent');
+    expect(unknown['code'], 'unknown_run');
     expect(unknown['retriable'], isFalse);
   });
 
-  test('wait_agent：子代理给根发消息即视为已交棒，settled 提前返回', () async {
-    final AssistantSubAgentRegistry registry = service.subAgentRegistry;
+  test('wait_agent：子代理给根发消息即视为已交棒，report 提前返回', () async {
+    final AssistantSubAgentRegistry registry = service.subAgentRegistryFor(
+      spaceId,
+    );
     final String rootId = AssistantSubAgentRegistry.rootIdFor(conversationId);
     registry.registerStart(
       'handoff',
@@ -710,26 +736,32 @@ void main() {
       ),
     );
     final Map<String, dynamic> settled = jsonDecode(
-      await service.waitAgentActivityForTest(
-        conversationId: conversationId,
-        agentId: 'handoff',
-        timeoutMs: 5000,
+      await waitForAgentRuns(
+        service.subAgentRegistryFor(spaceId),
+        conversationId,
+        {
+          'run_ids': ['handoff'],
+          'timeout_ms': 5000,
+        },
       ),
     ) as Map<String, dynamic>;
     expect(settled['timed_out'], isFalse);
     final Map<String, dynamic> agent =
-        (settled['agents'] as List<dynamic>).single as Map<String, dynamic>;
+        (settled['runs'] as List<dynamic>).single as Map<String, dynamic>;
     // 运行本身没结束，但已经把消息送到根，等待即可返回。
     expect(agent['finished'], isFalse);
     final next = jsonDecode(
-      await service.waitAgentActivityForTest(
-        conversationId: conversationId,
-        agentId: 'handoff',
-        timeoutMs: 0,
+      await waitForAgentRuns(
+        service.subAgentRegistryFor(spaceId),
+        conversationId,
+        {
+          'run_ids': ['handoff'],
+          'timeout_ms': 0,
+        },
       ),
     ) as Map<String, dynamic>;
     expect(next['timed_out'], isTrue, reason: '同一条汇报只能唤醒一次等待');
-    expect(agent['awaitingParent'], isTrue);
+    expect(agent['awaiting_parent'], isTrue);
     Future<void> report(String text) async {
       await service.deliverAgentMessage(
         spaceId: spaceId,
@@ -748,10 +780,13 @@ void main() {
     );
     await report('需要确认下一步');
     final again = jsonDecode(
-      await service.waitAgentActivityForTest(
-        conversationId: conversationId,
-        agentId: 'handoff',
-        timeoutMs: 0,
+      await waitForAgentRuns(
+        service.subAgentRegistryFor(spaceId),
+        conversationId,
+        {
+          'run_ids': ['handoff'],
+          'timeout_ms': 0,
+        },
       ),
     ) as Map<String, dynamic>;
     expect(again['timed_out'], isFalse, reason: '新汇报仍须唤醒');
@@ -836,13 +871,15 @@ void main() {
     final String otherRoot = AssistantSubAgentRegistry.rootIdFor(
       otherConversation,
     );
-    service.subAgentRegistry.registerStart(
-      'foreign-agent',
-      conversationId: otherConversation,
-      parentId: otherRoot,
-      agentName: 'foreign-agent',
-      task: '其他会话的任务',
-    );
+    service
+        .subAgentRegistryFor(spaceId)
+        .registerStart(
+          'foreign-agent',
+          conversationId: otherConversation,
+          parentId: otherRoot,
+          agentName: 'foreign-agent',
+          task: '其他会话的任务',
+        );
 
     await expectLater(
       service.deliverAgentMessage(
@@ -861,7 +898,7 @@ void main() {
       ),
     );
     expect(
-      service.subAgentRegistry.pendingMessageIds('foreign-agent'),
+      service.subAgentRegistryFor(spaceId).pendingMessageIds('foreign-agent'),
       isEmpty,
     );
   });

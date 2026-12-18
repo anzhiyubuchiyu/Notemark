@@ -193,6 +193,13 @@ test('部分文本后流错误重试，最终只保留成功回答', async () =>
     const assistants = recorder.messages.filter(entry => entry.message.role === 'assistant');
     assert.equal(assistants.length, 1);
     assert.equal(assistants[0].message.content, '完整回答');
+    const trace = recorder.calls.filter(c => c.method === 'wire').map(c => c.payload.diagnostics);
+    assert.equal(trace.length, 2);
+    assert.equal(trace[0].stopReason, 'error');
+    assert.equal(trace[1].stopReason, 'stop');
+    assert.notEqual(trace[0].requestId, trace[1].requestId);
+    assert.equal(trace[0].runId, trace[1].runId);
+    assert.equal(trace[1].sequence, 2);
     await host.dispose();
   } finally {
     await provider.close();
@@ -223,6 +230,13 @@ test('每次模型请求都重新上报 started 与 received', async () => {
     const received = events.filter(entry => entry.kind === 'model_received');
     // 两次 provider 请求各一次 started/received；工具调用型响应也算已收到。
     assert.equal(started.length, 2, '每次请求都应有 model_started');
+    const wires = recorder.calls.filter(c => c.method === 'wire').map(c => c.payload);
+    assert.equal(wires.length, 2);
+    assert.ok(wires[0].diagnostics.tools.includes('lookup'));
+    assert.match(wires[0].diagnostics.toolsSha256, /^[0-9a-f]{64}$/);
+    assert.equal(wires[0].diagnostics.calls[0].id, 'call-1');
+    assert.equal(wires[0].diagnostics.calls[0].state, 'success');
+    assert.doesNotMatch(JSON.stringify(wires.map(w => w.diagnostics)), /工具结果|工具后回答|fixture-key/);
     assert.equal(received.length, 2, '工具调用响应也必须标记 model_received');
     await host.dispose();
   } finally {

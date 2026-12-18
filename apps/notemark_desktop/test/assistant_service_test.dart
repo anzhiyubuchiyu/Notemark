@@ -795,6 +795,7 @@ void main() {
       await gateway.executor!.execute(readSkill),
       contains('codebase_trace_path'),
     );
+    gateway.probe = readSkill;
     final result = await service.runSubAgent(
       spaceId: 's1',
       conversationId: 'project',
@@ -807,9 +808,16 @@ void main() {
     expect(gateway.session!.cwd, repo.path);
     expect(gateway.requestConfig!.workspaceDirectory, repo.path);
     expect(gateway.session!.skillFiles, {skillPath: 'codebase-memory'});
-    expect(
-      await gateway.executor!.execute(readSkill),
-      contains('codebase_trace_path'),
+    expect(gateway.probeResult, contains('codebase_trace_path'));
+    await expectLater(
+      gateway.executor!.execute(readSkill),
+      throwsA(
+        isA<AssistantChatException>().having(
+          (error) => error.message,
+          'message',
+          '运行已结束。',
+        ),
+      ),
     );
     expect(
       gateway.request!.tools.map((tool) => tool.name),
@@ -1034,7 +1042,7 @@ void main() {
     expect(prompt, isNot(contains('覆盖已有文件前先用 read')));
     expect(prompt, isNot(contains('编辑文件前先 read')));
     expect(prompt, isNot(contains('命令非零退出码不一定表示失败')));
-    expect(prompt, isNot(contains('一次性、非交互、耗时的命令使用后台任务')));
+    expect(prompt, isNot(contains('耗时命令使用后台任务')));
     expect(prompt, contains('只有相互独立、可并行的工作才派发子代理'));
   });
 
@@ -1080,7 +1088,7 @@ void main() {
     expect(prompt, contains('命令非零退出码不一定表示失败'));
     expect(prompt, contains('文件按内容用 grep'));
     expect(prompt, contains('文件按路径用 find'));
-    expect(prompt, contains('一次性、非交互、耗时的命令使用后台任务'));
+    expect(prompt, contains('耗时命令使用后台任务'));
     expect(prompt, contains('需要 stdin、TUI、REPL'));
     expect(prompt, contains('不代输密码、验证码或密钥'));
     expect(prompt, contains('环境：Windows'));
@@ -1195,9 +1203,11 @@ void main() {
   });
 }
 
-/// 记录本轮运行配置与工具执行器的假网关：只回一句话就结束。
+/// 记录本轮运行配置与工具执行器的假网关，可在运行中执行一个工具调用。
 class _WorkspaceGateway implements AssistantAgentGateway {
   AssistantToolExecutor? executor;
+  AssistantToolCall? probe;
+  String? probeResult;
   AiProviderConfig? requestConfig;
   AssistantPiSessionRef? session;
   ChatRequest? request;
@@ -1228,6 +1238,9 @@ class _WorkspaceGateway implements AssistantAgentGateway {
     this.requestConfig = requestConfig;
     this.session = session;
     this.request = request;
+    if (probe case final call?) {
+      probeResult = await executor.execute(call);
+    }
     yield const AssistantRunEvent(text: '好的', done: true);
   }
 

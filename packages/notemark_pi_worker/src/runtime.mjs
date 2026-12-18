@@ -21,6 +21,7 @@ import { CommandTracker } from './commands.mjs';
 import { WorkspaceGuard, fileGuardEnabledOf } from './concurrency.mjs';
 import { extensionFactoriesOf, extensionToolNamesOf, mcpServersOf } from './extensions.mjs';
 import { sanitizeProviderPayload } from './provider_schema.mjs';
+import { WireDiagnostics } from './wire_diagnostics.mjs';
 import {
   applySkillPolicies, configureHostGroups, configureSkillCatalog, directMcpSection, skillPolicy, TurnSkillMentions,
 } from './capability_discovery.mjs';
@@ -241,7 +242,15 @@ function isWireToolName(name) {
   return TOOL_NAME_PATTERN.test(String(name ?? ''));
 }
 const MAX_TIMEOUT_MS = 2_147_483_647;
-/** 等待用户回答的宿主工具：不受工具执行期限约束。 */
+async function flushWire(runtime) {
+  const run = runtime.run;
+  const wire = runtime.wire.take(run.signal.aborted);
+  if (!wire || run.signal.aborted) return;
+  try { await run.host('wire', wire); } catch (error) {
+    if (!isCancellation(error)) runtime.runError ??= String(error?.message || error);
+  }
+}
+
 /** wire 请求/响应体留存上限（单侧）：只收首尾各一段，避免巨大报文撑爆记录。 */
 const WIRE_BODY_SIDE_LIMIT = 32 * 1024;
 
@@ -456,7 +465,7 @@ class ConversationRuntime {
     this.awaitingInput = false;
     this.requestStarted = false;
     this.requestReceived = false;
-    this.pendingWire = undefined;
+    this.wire = new WireDiagnostics();
     this.pendingMessages = undefined;
     // 本 run 已交给 Pi、尚未回显的引导（正文 + 图片 + 图片数），按投递顺序。
     // 回显时按同一顺序认领，宿主据此把它标记成「引导」；取消时据此精确重投其余项。
@@ -600,14 +609,23 @@ export class SessionHost {
         configureSkillCatalog(options, options.skills, active, config.contextBudget);
         const tools = pi.getAllTools();
         configureHostGroups(options, tools, active);
+        if (process.platform === 'win32' && active.includes('powershell')) {
+          options.sections.windows_shell = [
+            'Windows 本机命令优先用 powershell，使用 PowerShell 语法。中文乱码时先核对输出编码，读取 UTF-8 文本显式指定 -Encoding UTF8。',
+            active.includes('bash') ? 'bash 使用 POSIX 语法，勿混用盘符反斜杠路径或 PowerShell 命令。' : '',
+          ].filter(Boolean).join('');
+        }
+        if (active.includes('codemode')) {
+          options.sections.codemode_limits = '长结果优先分页或过滤，store 只存必要字段。返回前 await 所有在途操作，取消后重读核对写入结果。';
+        }
         const direct = directMcpSection(tools, new Set(active));
         if (direct) options.sections.direct_mcp = direct;
       });
-      pi.on('before_provider_request', (event, ctx) => {
+      pi.on('before_provider_request', async (event, ctx) => {
         if (!runtime.run) return;
+        await flushWire(runtime);
         runtime.requestStarted = true;
         runtime.requestReceived = false;
-        runtime.run.emit('model_started', { conversationId: runtime.conversationId });
         const payload = sanitizeProviderPayload(event.payload ?? {});
         event.payload = payload;
         let body = '';
@@ -616,29 +634,11 @@ export class SessionHost {
         if (runtime.run?.fileNotes?.size) {
           body = body.replace(/\[File(?:State: last_modified_by|Conflict: modified_by)=[^\]"\\]*\](?:\\n)?/g, '');
         }
-        runtime.pendingWire = {
-          method: 'POST',
-          url: ctx.model?.baseUrl ?? '',
-          requestHeaders: {},
-          requestBody: truncateWireBody(body),
-        };
+        const wire = runtime.wire.begin(payload, ctx.model?.baseUrl, truncateWireBody(body), body.length);
+        runtime.run.emit('model_started', { conversationId: runtime.conversationId, wire });
         return payload;
       });
-      pi.on('after_provider_response', async event => {
-        const wire = runtime.pendingWire;
-        runtime.pendingWire = undefined;
-        if (wire && runtime.run) {
-          await runtime.run.host('wire', {
-            ...wire,
-            statusCode: event.status,
-            responseHeaders: event.headers ?? {},
-            // Pi 的 after_provider_response 提供状态码和响应头。
-            responseBody: '',
-          }).catch(error => {
-            if (!isCancellation(error)) { runtime.runError ??= String(error?.message || error); }
-          });
-        }
-      });
+      pi.on('after_provider_response', event => { runtime.wire.response(event); });
       pi.on('context_with_system', event => restrictedContext(runtime, event.messages, pi));
     };
     const loader = new DefaultResourceLoader({
@@ -745,6 +745,7 @@ export class SessionHost {
 
   onSessionEvent(runtime, event) {
     const run = runtime.run;
+    if (run) runtime.wire?.observe(event);
     switch (event?.type) {
       case 'message_end':
         if (event.message?.role === 'toolResult') {
@@ -1228,6 +1229,7 @@ export class SessionHost {
       fileNotes.clear();
       signal.removeEventListener('abort', pause);
       await runtime.pendingMessages;
+      await flushWire(runtime);
       // 一次性运行不保留内存会话，避免常驻 worker 泄漏。
       if (runtime.ephemeral) { await this.dropRuntime(runtime); }
       // 本轮开始的后台命令记录落盘，下次启动仍能回收仍在运行的残留进程。
@@ -1304,6 +1306,7 @@ export class SessionHost {
       return true;
     } finally {
       signal.removeEventListener('abort', pause);
+      await flushWire(runtime);
     }
   }
 

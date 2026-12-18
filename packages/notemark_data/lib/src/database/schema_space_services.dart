@@ -99,8 +99,10 @@ CREATE TABLE IF NOT EXISTS team_members (
   team_id TEXT NOT NULL,
   name TEXT NOT NULL,
   role TEXT NOT NULL,
+  duties TEXT NOT NULL DEFAULT '',
+  write_scopes TEXT NOT NULL DEFAULT '[]',
   conversation_id TEXT NOT NULL,
-  status TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('idle', 'busy', 'disabled')),
   last_active_ms INTEGER NOT NULL,
   revision INTEGER NOT NULL,
   error TEXT
@@ -115,7 +117,8 @@ CREATE TABLE IF NOT EXISTS team_tasks (
   created_by TEXT NOT NULL,
   depends_on TEXT NOT NULL DEFAULT '[]',
   write_scopes TEXT NOT NULL DEFAULT '[]',
-  status TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('pending', 'claimed', 'in_progress', 'blocked', 'submitted', 'completed')),
+  notification TEXT NOT NULL DEFAULT 'none' CHECK(notification IN ('none', 'waiting', 'queued')),
   created_ms INTEGER NOT NULL,
   updated_ms INTEGER NOT NULL,
   revision INTEGER NOT NULL
@@ -140,9 +143,14 @@ CREATE TABLE IF NOT EXISTS team_messages (
   attachment_ids TEXT NOT NULL DEFAULT '[]',
   kind TEXT NOT NULL,
   created_ms INTEGER NOT NULL,
-  read_ack_ms INTEGER NOT NULL DEFAULT 0
+  read_ack_ms INTEGER NOT NULL DEFAULT 0,
+  task_id TEXT,
+  withdrawn INTEGER NOT NULL DEFAULT 0
 )''',
   '''
 CREATE INDEX IF NOT EXISTS team_messages_inbox
   ON team_messages(team_id, to_member_id, read_ack_ms, created_ms)''',
+  '''
+CREATE INDEX IF NOT EXISTS team_messages_pending_task
+  ON team_messages(team_id, task_id) WHERE read_ack_ms=0 AND withdrawn=0''',
 ];

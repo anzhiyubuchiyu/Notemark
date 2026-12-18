@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -88,6 +89,48 @@ void main() {
     expect(await runtime.open(directory), isNull);
   });
 
+  test('检索忽略空查询，保留零值与布尔值，拒绝两种非空查询', () async {
+    final project = (await runtime.open(directory))!;
+    addTearDown(project.release);
+    final client = connections.single;
+    await project.query('search_graph', const {
+      'query': '  ',
+      'semantic_query': [],
+      'limit': 2,
+      'name_pattern': 'Terminal',
+      'offset': 0,
+      'include_connected': false,
+    });
+    expect(client.calls.last['arguments'], {
+      'name_pattern': 'Terminal',
+      'limit': 2,
+      'project': project.root,
+      'offset': 0,
+      'include_connected': false,
+      'format': 'json',
+    });
+    await project.query('search_graph', const {
+      'query': '',
+      'semantic_query': ['symbol'],
+    });
+    expect(client.calls.last['arguments'], isNot(contains('query')));
+    expect(client.calls.last['arguments']['semantic_query'], ['symbol']);
+    final count = client.calls.length;
+    final result = jsonDecode(
+      await project.call(
+        const AssistantToolCall(
+          id: 'invalid',
+          name: 'codebase_search_graph',
+          argumentsJson: '{"query":"a","semantic_query":["b"]}',
+        ),
+      ),
+    );
+    expect(result['ok'], isFalse);
+    expect(result['code'], 'invalid_arguments');
+    expect(result['retriable'], isFalse);
+    expect(client.calls, hasLength(count));
+  });
+
   test('索引失败或返回其他项目时停止查询，刷新可恢复', () async {
     final project = (await runtime.open(directory))!;
     final client = connections.single;
@@ -95,6 +138,17 @@ void main() {
     client.state = 'failed';
     await project.refresh();
     await expectLater(project.query('search_graph'), throwsFormatException);
+    final failure = jsonDecode(
+      await project.call(
+        const AssistantToolCall(
+          id: 'err',
+          name: 'codebase_search_graph',
+          argumentsJson: '{}',
+        ),
+      ),
+    );
+    expect(failure['ok'], isFalse);
+    expect(failure['code'], 'index_unavailable');
     client.state = 'succeeded';
     client.reportedRoot = p.join(directory, 'lib');
     await project.refresh();
@@ -175,9 +229,8 @@ void main() {
     addTearDown(() => repo.deleteSync(recursive: true));
     final persistence = Directory(p.join(repo.path, '.codebase-memory'))
       ..createSync(recursive: true);
-    File(
-      p.join(persistence.path, 'graph.db.zst'),
-    ).writeAsStringSync('artifact');
+    File(p.join(persistence.path, 'graph.db.zst'))
+        .writeAsStringSync('artifact');
     File(p.join(repo.path, 'main.dart')).writeAsStringSync('void main() {}');
 
     final second = p.join(repo.path, 'other');
@@ -233,7 +286,10 @@ void main() {
     expect(first.edges, 30);
     expect(first.sizeBytes, 2048);
     expect(projects.last.branch, isEmpty);
-    expect(admin.calls.where((c) => c['name'] == 'list_projects'), hasLength(2));
+    expect(
+      admin.calls.where((c) => c['name'] == 'list_projects'),
+      hasLength(2),
+    );
     expect(admin.closed, isTrue, reason: '管理连接用完即关');
 
     // 同目录的会话连接在删除索引时关闭，避免守护进程继续监听并重建索引。
@@ -274,9 +330,8 @@ void main() {
     final failing = CodebaseRuntime(
       adminTransport: () {
         final client = CodebaseFixture(repo.path);
-        client.listProjects = (_) => throw const AssistantChatException(
-          'MCP 连接失败，请检查程序、地址与凭据',
-        );
+        client.listProjects = (_) =>
+            throw const AssistantChatException('MCP 连接失败，请检查程序、地址与凭据');
         return client;
       },
     );

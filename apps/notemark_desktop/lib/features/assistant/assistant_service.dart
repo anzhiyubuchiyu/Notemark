@@ -20,6 +20,7 @@ import '../../infrastructure/wake_lock_service.dart';
 import '../terminal/terminal_providers.dart';
 import '../terminal/terminal_session.dart';
 import 'assistant_tools.dart';
+import 'tools/tool_failure.dart';
 import 'assistant_turn_runner.dart';
 import 'assistant_ui_tools.dart';
 import 'assistant_user_question_dialog.dart';
@@ -66,9 +67,6 @@ class AssistantService {
       _onTerminalControlChange,
     );
     _jobEvents = jobEvents?.listen(_onJobEnded);
-    _subAgentChanges = subAgentRegistry.summaryChanges.listen(
-      _onSubAgentChanged,
-    );
   }
 
   final NotemarkV2Paths paths;
@@ -110,7 +108,7 @@ class AssistantService {
   StreamSubscription<JobSettled>? _jobEvents;
 
   /// 子代理运行状态订阅：子树静默后用它重新检查待开的目标续轮。
-  StreamSubscription<String>? _subAgentChanges;
+  final List<StreamSubscription<String>> _subAgentChanges = [];
 
   bool _disposed = false;
   Future<void>? _shutdownFuture;
@@ -707,14 +705,13 @@ class AssistantService {
         events.cancel(),
       if (_terminalControlChanges case final changes?) changes.cancel(),
       if (_jobEvents case final StreamSubscription<dynamic> jobs) jobs.cancel(),
-      if (_subAgentChanges case final StreamSubscription<String> changes)
-        changes.cancel(),
+      for (final changes in _subAgentChanges) changes.cancel(),
     ];
     _terminalEvents = null;
     _terminalControlChanges = null;
     _mutedTerminalWakes.clear();
     _jobEvents = null;
-    _subAgentChanges = null;
+    _subAgentChanges.clear();
     final List<Future<void>> steerDeliveries = <Future<void>>[
       for (final List<Future<void>> items in _steerInFlight.values) ...items,
     ];
@@ -734,8 +731,10 @@ class AssistantService {
       cancellation.cancel();
     }
     _teamCancellations.clear();
-    for (final String id in subAgentRegistry.ids) {
-      subAgentRegistry.cancel(id);
+    for (final registry in _agentRegistries.values) {
+      for (final id in registry.ids) {
+        registry.cancel(id);
+      }
     }
     releaseHeldQuestions();
     await Future.wait<void>(<Future<void>>[
@@ -762,6 +761,10 @@ class AssistantService {
     _backgroundSubAgentRuns.clear();
     _agentNoticeDeliveries.clear();
     _steerInFlight.clear();
+    for (final registry in _agentRegistries.values) {
+      registry.dispose();
+    }
+    _agentRegistries.clear();
     _teamService.dispose();
     final List<PiWorkerGateway> gateways = _piGateways.values.toList();
     _piGateways.clear();
@@ -1132,9 +1135,17 @@ class AssistantService {
   Future<String> loadProviderApiKey(String providerId) async =>
       await secureStorage.read(_apiKeyKey(providerId)) ?? '';
 
-  /// 子代理运行记录，供工具与 UI 查询。
-  final AssistantSubAgentRegistry subAgentRegistry =
-      AssistantSubAgentRegistry();
+  final Map<String, AssistantSubAgentRegistry> _agentRegistries = {};
+
+  /// 工具、自动调度和界面共享本空间的运行记录，允许不同空间使用相同会话和运行标识。
+  AssistantSubAgentRegistry subAgentRegistryFor(String spaceId) =>
+      _agentRegistries.putIfAbsent(spaceId, () {
+        final registry = AssistantSubAgentRegistry();
+        _subAgentChanges.add(
+          registry.summaryChanges.listen((_) => _onSubAgentChanged(spaceId)),
+        );
+        return registry;
+      });
 
   /// UI 注入的命令类工具确认回调；在需要逐次确认时弹出授权对话框。
   Future<bool> Function(AssistantToolCall call)? confirmationPrompter;
@@ -2705,8 +2716,7 @@ class AssistantService {
           repo.appendMessage(conversationId, message, nowMs: nowMs),
     );
     if (message.role == AssistantRole.tool) {
-      if (message.toolName == 'worklist_write' &&
-          !_worklistChanged.isClosed) {
+      if (message.toolName == 'worklist_write' && !_worklistChanged.isClosed) {
         _worklistChanged.add((spaceId, conversationId));
       }
       if (message.images.isNotEmpty && message.toolCallId.isNotEmpty) {
@@ -2883,7 +2893,8 @@ class AssistantService {
         );
       }
     }
-    subAgentRegistry.removeConversation(conversationId);
+    _agentRegistries[spaceId]?.removeConversation(conversationId);
+
     // 会话没了，等注入的代理消息与待唤醒的终端通知也一并丢掉。
     final String pendingKey = _pendingKey(spaceId, conversationId);
     _agentNoticeQueue.remove(pendingKey);
@@ -2909,7 +2920,7 @@ class AssistantService {
       } on Object catch (error) {
         debugPrint('删除会话时清理团队失败（已忽略）：$error');
       }
-      _teamCoordinator.disable(team.id);
+      _teamCoordinator.disable(spaceId, team.id);
       final String teamKey = _teamConfigKey(spaceId, team.id);
       _teamCancellations[teamKey]?.cancel();
       _teamCancellations.remove(teamKey);
@@ -3638,174 +3649,6 @@ class AssistantService {
     return prompt.text;
   }
 
-  /// 等待后台运行：按 [until] 决定何时返回，超时返回当前快照。
-  ///
-  /// [agentId] 为空时等待本会话任意子代理/团队成员；[timeoutMs] 最大 5 分钟。
-  /// 非空时接受 [list_agents] 输出的名称（含从根起的路径）或运行标识，
-  /// 与 `send_message` / `interrupt_agent` 的引用口径一致。
-  /// - `settled`（默认）：等目标进入终态或向根发来新消息。每次交棒只唤醒一次；
-  /// - `progress`：任何进展即返回，用于快速看一眼。
-  /// 返回体只带少量可供判断的字段，[includeText] 为真时才附正文摘要。
-  Future<String> _waitAgentActivity({
-    required String conversationId,
-    required String agentId,
-    required int timeoutMs,
-    String until = 'settled',
-    bool includeText = false,
-    AssistantRunCancellation? cancellation,
-  }) async {
-    final AssistantSubAgentRegistry registry = subAgentRegistry;
-    final bool settledMode = until != 'progress';
-    // 名称和路径只解析一次；订阅事件时按运行标识匹配。
-    final String rootId = AssistantSubAgentRegistry.rootIdFor(conversationId);
-    final String resolved = agentId.isEmpty
-        ? ''
-        : registry.resolveAgent(rootId: rootId, reference: agentId) ?? '';
-    if (agentId.isNotEmpty && !registry.contains(resolved)) {
-      return jsonEncode(<String, dynamic>{
-        'ok': false,
-        'error': '子代理树里没有「$agentId」。',
-        'code': 'unknown_agent',
-        'retriable': false,
-      });
-    }
-    List<String> ids() => resolved.isEmpty
-        ? registry.idsFor(conversationId: conversationId)
-        : <String>[resolved];
-    // 等待任意运行时，历史终态仍可查看，但不应遮住在途任务。团队成员可复用标识。
-    final previousResults = <AssistantSubAgentResult>{
-      if (resolved.isEmpty && settledMode)
-        for (final id in ids()) ?registry.result(id),
-    };
-
-    Map<String, dynamic> summary(String id) {
-      final activity = includeText
-          ? registry.activity(id)
-          : registry.status(id);
-      if (activity['exists'] == false) {
-        return <String, dynamic>{'id': id, 'exists': false};
-      }
-      return <String, dynamic>{
-        'id': id,
-        'name': activity['name'],
-        'path': activity['path'],
-        'parentId': activity['parentId'],
-        'depth': activity['depth'],
-        'finished': activity['finished'],
-        'awaitingParent': activity['awaitingParent'],
-        'cancelled': activity['cancelled'],
-        'stopReason': activity['stopReason'],
-        'elapsedMs': activity['elapsedMs'],
-        'toolCalls': activity['toolCalls'],
-        'lastEvent': activity['lastEvent'],
-        'currentTool': activity['currentTool'],
-        'unread': activity['unread'],
-        'error': activity['error'],
-        if (includeText) 'text': activity['text'],
-      };
-    }
-
-    String payload(bool timedOut) {
-      final agents = ids().map(summary).toList();
-      // 返回交棒快照后只消费等待信号。通知正文和团队收件箱独立确认送达。
-      if (settledMode && !timedOut && cancellation?.isCancelled != true) {
-        for (final agent in agents) {
-          if (agent['awaitingParent'] == true) {
-            registry.markAwaitingParent(agent['id'] as String, value: false);
-          }
-        }
-      }
-      return jsonEncode(<String, dynamic>{
-        'ok': true,
-        'timed_out': timedOut,
-        'timedOut': timedOut,
-        'until': settledMode ? 'settled' : 'progress',
-        if (timedOut) 'hint': '超时未结束：按等待策略结束本轮，完成会自动唤醒你，不要重试同一次等待。',
-        'agents': agents,
-      });
-    }
-
-    /// 是否可以立即返回（未超时）。
-    ///
-    /// `settled` 下终态与「已给根发消息」都算结束条件；`progress` 只把全部
-    /// 运行结束当成立即返回的条件，否则等任意一次变化再返回。
-    bool satisfied() {
-      var running = false;
-      for (final id in ids()) {
-        if (!registry.contains(id)) continue;
-        final result = registry.result(id);
-        if (result != null) {
-          if (settledMode && !previousResults.contains(result)) return true;
-          continue;
-        }
-        running = true;
-        if (settledMode) {
-          final activity = registry.status(id);
-          if (activity['cancelled'] == true ||
-              activity['awaitingParent'] == true) {
-            return true;
-          }
-        }
-      }
-      return !running;
-    }
-
-    final int bounded = timeoutMs.clamp(0, 300000);
-    if (satisfied()) return payload(false);
-    if (bounded == 0) return payload(true);
-    final changed = Completer<String>();
-    void check() {
-      if (!changed.isCompleted &&
-          cancellation?.isCancelled != true &&
-          (!settledMode || satisfied())) {
-        changed.complete(payload(false));
-      }
-    }
-
-    final changes = settledMode ? registry.summaryChanges : registry.changes;
-    final registrySub = changes.listen((id) {
-      if (resolved.isEmpty
-          ? registry.conversationOf(id) == conversationId
-          : id == resolved) {
-        check();
-      }
-    });
-    final teamSub = teamChanges.listen((change) {
-      if (change.conversationId == conversationId && resolved.isEmpty) check();
-    });
-    try {
-      final signal = cancellation == null
-          ? changed.future
-          : Future.any<String?>([
-              changed.future,
-              cancellation.whenCancelled.then<String?>((_) => null),
-            ]);
-      return await signal.timeout(Duration(milliseconds: bounded)) ??
-          payload(true);
-    } on TimeoutException {
-      return payload(true);
-    } finally {
-      await registrySub.cancel();
-      await teamSub.cancel();
-    }
-  }
-
-  /// 测试用：直接驱动 `wait_agent` 的等待实现，参数与工具一致。
-  @visibleForTesting
-  Future<String> waitAgentActivityForTest({
-    required String conversationId,
-    required String agentId,
-    required int timeoutMs,
-    String until = 'settled',
-    bool includeText = false,
-  }) => _waitAgentActivity(
-    conversationId: conversationId,
-    agentId: agentId,
-    timeoutMs: timeoutMs,
-    until: until,
-    includeText: includeText,
-  );
-
   /// 稳定的运行时事实：平台、工作目录名与当天日期。
   ///
   /// 时间只精确到天：系统提示每轮重发，秒级时间会破坏供应商的提示缓存。
@@ -3887,7 +3730,7 @@ class AssistantService {
     String? projectId,
     String agentName = '',
     String parentId = '',
-    String? forkFrom,
+    AgentAssignment? assignment,
     AssistantSubAgentKind kind = AssistantSubAgentKind.subAgent,
   }) async {
     config = restrictAssistantPermissions(config, _toolConfig(config));
@@ -3896,14 +3739,16 @@ class AssistantService {
         projectId ?? _activeTurns[spaceId]?[parentTurnId]?.projectId ?? '';
     final AssistantRunCancellation runCancellation =
         cancellation ?? AssistantRunCancellation();
-    subAgentRegistry.registerStart(
+    _bindAgentSpace(spaceId, conversationId);
+    subAgentRegistryFor(spaceId).registerStart(
       id,
       conversationId: conversationId,
       turnId: parentTurnId,
       kind: kind,
       cancellation: runCancellation,
       task: task,
-      forkFrom: forkFrom,
+      forkFrom: assignment?.contextKey,
+      writeScopes: assignment?.writeScopes ?? const [],
       agentName: agentName,
       parentId: parentId,
       depth: parentId.isEmpty ? 0 : 1,
@@ -3914,6 +3759,7 @@ class AssistantService {
     _runReports[reportKey] = {};
     _McpSession? mcp;
     try {
+      await _saveSubAgent(spaceId, id);
       final String subConversationId = subAgentSessionId(conversationId, id);
       final projectRoot = await _projectRootFor(spaceId, resolvedProjectId);
       final subAgentWorkspace = _resolveWorkspace(spaceId, config, [
@@ -3929,57 +3775,13 @@ class AssistantService {
       );
       mcp = await _openMcpSession(projectRoot);
       final _McpSession toolSession = mcp;
-      // 继承上下文只作为子任务首次建立 Pi 会话时的种子，不写父会话；
-      // 清空上下文之后的历史与已折叠的摘要按同一规则规范化。
-      //
-      // [forkFrom] 决定来源：`none` 从空上下文开始；其它值取该 agent 的已完成
-      // 轮次（只保留 user 消息）；省略沿用默认——继承父会话。
-      final List<AssistantMessage> inheritedContext;
-      final String forkSource = (forkFrom ?? '').trim();
-      if (forkSource == 'none') {
-        inheritedContext = const <AssistantMessage>[];
-      } else if (forkSource.isNotEmpty) {
-        final String? sourceId = subAgentRegistry.resolveAgent(
-          rootId: AssistantSubAgentRegistry.rootIdFor(conversationId),
-          reference: forkSource,
-        );
-        if (sourceId == null || !subAgentRegistry.contains(sourceId)) {
-          // 与其它启动失败走同一条路径：落结果、持久化，让父会话能看到失败，
-          // 而不是静默丢弃一个永远不会开始的运行。
-          final AssistantSubAgentResult failure = AssistantSubAgentResult(
-            id: id,
-            text: '',
-            toolCalls: 0,
-            cancelled: runCancellation.isCancelled,
-            error: 'fork_from 指定的 agent「$forkSource」不存在。',
+      final inheritedContext = await (assignment ?? AgentAssignment(task: task))
+          .seed(
+            subAgentRegistryFor(spaceId),
+            conversationId,
+            config,
+            () => messages(spaceId, conversationId),
           );
-          subAgentRegistry.registerResult(failure);
-          await _saveSubAgent(spaceId, id);
-          unawaited(
-            _notifySubAgentSettled(
-              spaceId: spaceId,
-              conversationId: conversationId,
-              id: id,
-              result: failure,
-            ).then<void>((_) {}, onError: (Object _) {}),
-          );
-          return failure;
-        }
-        inheritedContext = <AssistantMessage>[
-          for (final AssistantMessage message in subAgentRegistry.history(
-            sourceId,
-          ))
-            if (message.role == AssistantRole.user) message,
-        ];
-      } else {
-        inheritedContext = <AssistantMessage>[
-          for (final AssistantMessage message
-              in const AssistantSeedHistory().normalize(
-                await messages(spaceId, conversationId),
-              ))
-            if (message.role == AssistantRole.user) message,
-        ];
-      }
       var memoryContext = '';
       if (_canInjectMemory(config)) {
         final AssistantActiveTurn? parentTurn =
@@ -4046,7 +3848,7 @@ class AssistantService {
         skillRoots: session.skillRoots,
         disabledToolNames: config.disabledToolNames,
         disabledSkillPaths: config.disabledSkillPaths,
-        subAgentRegistry: subAgentRegistry,
+        subAgentRegistry: subAgentRegistryFor(spaceId),
         subAgentToolNames: parentTools,
         agentId: id,
         agentMessenger:
@@ -4073,7 +3875,7 @@ class AssistantService {
         parentGateway: gateway,
         parentToolNames: parentTools,
         parentExecutor: executor,
-        registry: subAgentRegistry,
+        registry: subAgentRegistryFor(spaceId),
       );
       // 团队成员首轮派发也要拿到团队任务板与通信工具：后续唤醒路径已经用
       // teamMember: true 放行它们，这里按运行种类对齐，否则成员首轮只能看到
@@ -4105,13 +3907,17 @@ class AssistantService {
         base: basePrompt,
         history: memoryContext,
         mcp: toolSession,
-        self: subAgentRegistry.addressOf(id),
+        self: subAgentRegistryFor(spaceId).addressOf(id),
         parent: AssistantSubAgentRegistry.rootAgentName,
         config: config,
         tools: subAgentToolNames,
         role: isTeamMemberRun
             ? teamMemberInstruction
-            : AssistantSubAgentSpec.defaultSystemPrompt,
+            : [
+                AssistantSubAgentSpec.defaultSystemPrompt,
+                if (assignment != null && assignment.writeScopes.isNotEmpty)
+                  '分工写入范围：${assignment.writeScopes.join('、')}',
+              ].join('\n'),
       );
       final AssistantSubAgentResult result = await runtime.run(
         AssistantSubAgentSpec(
@@ -4132,7 +3938,7 @@ class AssistantService {
         requestConfig: config,
         onMessage: (_) => _saveSubAgent(spaceId, id),
       );
-      subAgentRegistry.registerResult(result);
+      subAgentRegistryFor(spaceId).registerResult(result);
       await _saveSubAgent(spaceId, id);
       _trackAgentNoticeDelivery(
         _notifySubAgentSettled(
@@ -4144,7 +3950,7 @@ class AssistantService {
       );
       return result;
     } catch (error) {
-      subAgentRegistry.registerResult(
+      subAgentRegistryFor(spaceId).registerResult(
         AssistantSubAgentResult(
           id: id,
           text: '',
@@ -4195,7 +4001,7 @@ class AssistantService {
     required String id,
     required AssistantSubAgentResult result,
   }) async {
-    final String name = subAgentRegistry.addressOf(id);
+    final String name = subAgentRegistryFor(spaceId).addressOf(id);
     final String status = result.cancelled
         ? '已停止'
         : result.error != null
@@ -4254,12 +4060,14 @@ class AssistantService {
     AssistantTeamMessageKind kind = AssistantTeamMessageKind.text,
   }) async {
     final String trimmed = text.trim();
+    _bindAgentSpace(spaceId, conversationId);
     if (trimmed.isEmpty) return 0;
     final String rootId = AssistantSubAgentRegistry.rootIdFor(conversationId);
     final String sender = senderId.trim();
-    final String senderName = subAgentRegistry.addressOf(
-      sender.isEmpty ? rootId : sender,
-    );
+    final senderRun = subAgentRegistryFor(spaceId).runIdOf(sender);
+    bool sameRun() => senderRun == subAgentRegistryFor(spaceId).runIdOf(sender);
+    final String senderName = subAgentRegistryFor(spaceId)
+        .addressOf(sender.isEmpty ? rootId : sender);
     if (targetId == 'all') {
       final AssistantTeam? fanTeam = await _teamService.teamForConversation(
         spaceId,
@@ -4295,7 +4103,8 @@ class AssistantService {
     if (targetId == rootId &&
         scopedTeam != null &&
         scopedTeam.isActive &&
-        subAgentRegistry.kindOf(sender) == AssistantSubAgentKind.team) {
+        subAgentRegistryFor(spaceId).kindOf(sender) ==
+            AssistantSubAgentKind.team) {
       final member = await _teamService.member(spaceId, sender);
       if (member != null && member.teamId == scopedTeam.id && !member.isLead) {
         targetId = _leadMemberIdFor(scopedTeam, conversationId);
@@ -4332,8 +4141,8 @@ class AssistantService {
             attachmentIds: attachmentIds,
             kind: kind,
           );
-          if (member.isLead) {
-            subAgentRegistry.markAwaitingParent(sender);
+          if (member.isLead && sameRun()) {
+            subAgentRegistryFor(spaceId).markAwaitingParent(sender);
             _runReports[(
               spaceId,
               conversationId,
@@ -4350,12 +4159,17 @@ class AssistantService {
       // 成员收件箱：运行中在下一步收到，空闲时随下一轮取到。收件方没有消息卡片
       // 的抬头可依赖，正文必须自带发信人。
       // 目标既不是团队成员也不在运行表里时不能静默成功：交给调用方判定终态。
-      if (!subAgentRegistry
+      if (!subAgentRegistryFor(spaceId)
           .idsFor(conversationId: conversationId)
           .contains(targetId)) {
         throw StateError('子代理「$targetId」不存在，也没有对应的团队成员。');
       }
-      subAgentRegistry.sendMessage(
+      if (subAgentRegistryFor(spaceId).kindOf(targetId) ==
+              AssistantSubAgentKind.team ||
+          subAgentRegistryFor(spaceId).result(targetId) != null) {
+        throw StateError('该成员当前不可达。');
+      }
+      subAgentRegistryFor(spaceId).sendMessage(
         targetId,
         '代理 $senderName 发来消息：$trimmed',
         images: attachmentIds.isEmpty
@@ -4378,8 +4192,8 @@ class AssistantService {
       text: trimmed,
     );
     // 先完成留痕和入队，再让等待方准备下一次请求。
-    if (delivered && sender.isNotEmpty && sender != rootId) {
-      subAgentRegistry.markAwaitingParent(sender);
+    if (delivered && sender.isNotEmpty && sender != rootId && sameRun()) {
+      subAgentRegistryFor(spaceId).markAwaitingParent(sender);
     }
     return 1;
   }
@@ -4388,54 +4202,35 @@ class AssistantService {
     required String spaceId,
     required String conversationId,
     required AiProviderConfig config,
-    required String task,
+    required AgentAssignment assignment,
     required Set<String> allowedTools,
-    List<String> attachmentIds = const <String>[],
-    String parentTurnId = '',
+    required String parentTurnId,
     String? projectId,
-    String? agentName,
-    String? parentSubAgentId,
-    String? runId,
-    String? forkFrom,
-    AssistantSubAgentKind? kind,
   }) async {
-    // 常驻成员把运行落在成员记录上：同一个 id 反复注册＝同一 agent 的多次执行。
-    final String id = (runId ?? '').trim().isEmpty
-        ? _newSubAgentId()
-        : runId!.trim();
-    // 名称在启动前同步确定：调用方拿到 id 时它就属于正确的名字空间。
-    final String parentId = (parentSubAgentId?.trim().isNotEmpty ?? false)
-        ? parentSubAgentId!.trim()
-        : AssistantSubAgentRegistry.rootIdFor(conversationId);
-    final String resolvedName = subAgentRegistry.claimAgentName(
-      parentId: parentId,
-      requested: agentName,
-    );
-    // 身份由调用方声明：复用既有标识表示这是常驻团队成员。推断 runId 是否为空
-    // 会把“恢复会话后重跑旧子代理”误判成团队运行，而 registerStart 遇到种类
-    // 冲突会直接拒绝启动，错误还被启动失败的处理写进结果。
-    final AssistantSubAgentKind resolvedKind =
-        kind ?? AssistantSubAgentKind.subAgent;
+    final id = _newSubAgentId();
+    final parentId = AssistantSubAgentRegistry.rootIdFor(conversationId);
+    _bindAgentSpace(spaceId, conversationId);
+    final resolvedName = subAgentRegistryFor(spaceId)
+        .claimAgentName(parentId: parentId, requested: assignment.name);
     final Future<void> backgroundRun =
         runSubAgent(
           spaceId: spaceId,
           conversationId: conversationId,
           config: config,
-          task: task,
+          task: assignment.task,
           allowedTools: allowedTools,
-          attachmentIds: attachmentIds,
+          attachmentIds: assignment.attachments,
           runId: id,
           parentTurnId: parentTurnId,
           projectId: projectId,
           agentName: resolvedName,
           parentId: parentId,
-          forkFrom: forkFrom,
-          kind: resolvedKind,
+          assignment: assignment,
         ).then<void>(
           (_) {},
           onError: (Object error, StackTrace stack) async {
             // 启动失败必须留下痕迹：静默吞掉会让模型以为子代理已在运行。
-            subAgentRegistry.registerResult(
+            subAgentRegistryFor(spaceId).registerResult(
               AssistantSubAgentResult(
                 id: id,
                 text: '',
@@ -4444,7 +4239,11 @@ class AssistantService {
                 error: '$error',
               ),
             );
-            await _saveSubAgent(spaceId, id);
+            subAgentRegistryFor(spaceId)
+                .releaseAgentName(parentId: parentId, name: resolvedName);
+            if (subAgentRegistryFor(spaceId).contains(id)) {
+              await _saveSubAgent(spaceId, id);
+            }
           },
         );
     _backgroundSubAgentRuns.add(backgroundRun);
@@ -4798,21 +4597,22 @@ class AssistantService {
   /// - 有 result == null 的运行 → 忙；
   /// - 已结束（result != null）的运行即使收件箱还有未读，也不算忙：
   ///   未读由消息通道单独唤醒，不由续跑代劳。
-  bool _treeHasActiveWork(String conversationId) {
-    for (final String id in subAgentRegistry.idsFor(
-      conversationId: conversationId,
-    )) {
-      if (subAgentRegistry.result(id) == null) return true;
+  bool _treeHasActiveWork(String spaceId, String conversationId) {
+    for (final String id in subAgentRegistryFor(
+      spaceId,
+    ).idsFor(conversationId: conversationId)) {
+      if (subAgentRegistryFor(spaceId).result(id) == null) return true;
     }
     return false;
   }
 
   /// 子代理状态变化：只对还有待开续轮的会话复核一次。
-  void _onSubAgentChanged(String _) {
+  void _onSubAgentChanged(String spaceId) {
     if (_disposed || _goalRoundTickets.isEmpty) return;
     for (final _GoalRoundTicket ticket in _goalRoundTickets.values.toList(
       growable: false,
     )) {
+      if (ticket.spaceId != spaceId) continue;
       unawaited(_driveGoalRound(ticket.spaceId, ticket.conversationId));
     }
   }
@@ -4866,7 +4666,7 @@ class AssistantService {
         _armGoalRoundRetry(spaceId, conversationId);
         return;
       }
-      if (_treeHasActiveWork(conversationId)) {
+      if (_treeHasActiveWork(spaceId, conversationId)) {
         // 子树还在跑：静默优先，本轮不续跑；等子树结算或兜底定时器再试。
         _armGoalRoundRetry(spaceId, conversationId);
         return;
@@ -5827,11 +5627,9 @@ class AssistantService {
         _enqueueWake(key, [pending]);
         return true;
       }
-      final bool started = await _startTerminalWake(
-        spaceId,
-        conversationId,
-        [pending],
-      );
+      final bool started = await _startTerminalWake(spaceId, conversationId, [
+        pending,
+      ]);
       if (started) {
         return true;
       }
@@ -6588,6 +6386,7 @@ class AssistantService {
         spaceId,
         conversationId,
       );
+      await restoreSubAgents(spaceId, conversationId);
       final String leadMemberId = _leadMemberIdFor(leadTeam, conversationId);
       mcp = await _openMcpSession(
         await _projectRootFor(spaceId, turn.projectId),
@@ -6663,12 +6462,11 @@ class AssistantService {
           teamConversationId: conversationId,
           teamProjectId: leadTeam?.projectId ?? turn.projectId,
           teamIsLead: true,
-          teamCallbacks: _leadTeamCallbacks(
+          teamCallbacks: _teamTools(
             spaceId: spaceId,
             conversationId: conversationId,
             config: config,
             projectId: turn.projectId,
-            leadTeam: leadTeam,
           ),
           mode: config.mode,
           instructionsWriter: saveInstructions,
@@ -6677,39 +6475,17 @@ class AssistantService {
           skillRoots: session.skillRoots,
           disabledToolNames: config.disabledToolNames,
           disabledSkillPaths: config.disabledSkillPaths,
-          subAgentRegistry: subAgentRegistry,
+          subAgentRegistry: subAgentRegistryFor(spaceId),
           subAgentToolNames: requestToolNames,
-          waitAgent:
-              (String agentId, int timeoutMs, String until, bool includeText) =>
-                  _waitAgentActivity(
-                    conversationId: conversationId,
-                    cancellation: cancellation,
-                    agentId: agentId,
-                    timeoutMs: timeoutMs,
-                    until: until,
-                    includeText: includeText,
-                  ),
           waitCancellation: cancellation,
-          subAgentStarter:
-              (
-                String task,
-                Set<String> tools,
-                List<String> attachmentIds,
-                String? agentName,
-                String? runId,
-                String? forkFrom,
-              ) => startSubAgent(
-                spaceId: spaceId,
-                conversationId: conversationId,
-                config: _liveToolConfig(spaceId, conversationId, config),
-                task: task,
-                allowedTools: tools,
-                attachmentIds: attachmentIds,
-                parentTurnId: turn.id,
-                agentName: agentName,
-                runId: runId,
-                forkFrom: forkFrom,
-              ),
+          subAgentStarter: (assignment, tools) => startSubAgent(
+            spaceId: spaceId,
+            conversationId: conversationId,
+            config: _liveToolConfig(spaceId, conversationId, config),
+            assignment: assignment,
+            allowedTools: tools,
+            parentTurnId: turn.id,
+          ),
           userQuestionPrompter: (List<AssistantQuestionPrompt> questions) =>
               askUserForConversation(
                 spaceId: spaceId,
@@ -6827,7 +6603,7 @@ class AssistantService {
           // 团队消息注入独立于记忆开关：忙的 lead 在下一模型请求即可见。
           final AssistantTeam? currentTeam = leadTeam;
           if (currentTeam != null &&
-              _teamCoordinator.isSchedulingEnabled(currentTeam.id)) {
+              _teamCoordinator.isSchedulingEnabled(spaceId, currentTeam.id)) {
             injectedTeamId = currentTeam.id;
             injectedLeadMemberId = _leadMemberIdFor(
               currentTeam,
@@ -7076,39 +6852,23 @@ class AssistantService {
     String spaceId,
     String conversationId,
   ) async {
-    await restoreSubAgents(spaceId, conversationId);
     final AssistantTeamSnapshot snapshot = await _teamService.snapshot(
       spaceId,
       conversationId,
     );
+    if (snapshot.team == null) return snapshot;
+    await restoreSubAgents(spaceId, conversationId);
     for (final AssistantTeamMember member in snapshot.members.where(
       (member) => !member.isLead,
     )) {
-      if (subAgentRegistry.contains(member.id)) continue;
-      // 成员历史只来自子代理注册表；没有记录就只恢复成员名册本身。
-      const List<AssistantMessage> history = <AssistantMessage>[];
-      final replies = history
-          .where((message) => message.role == AssistantRole.assistant)
-          .toList();
-      subAgentRegistry.restore(member.id, <String, dynamic>{
+      if (subAgentRegistryFor(spaceId).contains(member.id)) continue;
+      subAgentRegistryFor(spaceId).restore(member.id, <String, dynamic>{
         'id': member.id,
         'kind': 'team',
         'conversationId': conversationId,
         'name': member.name,
         'finished': true,
-        'startedAtMs': history.isEmpty
-            ? member.lastActiveMs
-            : history.first.createdMs,
-        'finishedAtMs': history.isEmpty
-            ? member.lastActiveMs
-            : history.last.createdMs,
-        'toolCalls': history
-            .where((message) => message.role == AssistantRole.tool)
-            .length,
-        'conversations': replies.length,
-        'resultText': replies.isEmpty ? '' : replies.last.content,
-        'history': history.map((message) => message.toJson()).toList(),
-        'error': member.error,
+        'startedAtMs': member.lastActiveMs,
       });
       await _saveSubAgent(spaceId, member.id);
     }
@@ -7116,7 +6876,7 @@ class AssistantService {
       team: snapshot.team,
       members: <AssistantTeamMember>[
         for (final AssistantTeamMember member in snapshot.members)
-          member.copyWith(status: _derivedMemberStatus(member)),
+          member.copyWith(status: _derivedMemberStatus(spaceId, member)),
       ],
       tasks: snapshot.tasks,
       goals: snapshot.goals,
@@ -7137,7 +6897,7 @@ class AssistantService {
       team: full.team,
       members: <AssistantTeamMember>[
         for (final AssistantTeamMember member in full.members)
-          member.copyWith(status: _derivedMemberStatus(member)),
+          member.copyWith(status: _derivedMemberStatus(spaceId, member)),
       ],
       tasks: full.tasks,
       goals: full.goals,
@@ -7145,33 +6905,45 @@ class AssistantService {
     );
   }
 
-  /// 成员当前状态：由子代理运行记录派生，不另存一份名册状态。
-  ///
-  /// 团队成员就是子代理：运行在跑就是运行中，结果带错就是失败。名册里存的
-  /// 状态是创建时写入的旧值，拿它当真相会让正在工作的成员显示成空闲。
-  AssistantTeamMemberStatus _derivedMemberStatus(AssistantTeamMember member) {
-    final Map<String, dynamic> activity = subAgentRegistry.status(member.id);
-    if (activity['exists'] == false) return AssistantTeamMemberStatus.idle;
-    if (activity['finished'] != true) return AssistantTeamMemberStatus.busy;
-    if ((activity['error'] as String?)?.isNotEmpty ?? false) {
-      return AssistantTeamMemberStatus.failed;
+  /// 成员可用性来自名册，忙碌状态由当前运行决定。
+  AssistantTeamMemberStatus _derivedMemberStatus(
+    String spaceId,
+    AssistantTeamMember member,
+  ) {
+    if (!member.isEnabled) return AssistantTeamMemberStatus.disabled;
+    final busy =
+        subAgentRegistryFor(spaceId).runIdOf(member.id) != null &&
+        subAgentRegistryFor(spaceId).result(member.id) == null;
+    return busy
+        ? AssistantTeamMemberStatus.busy
+        : AssistantTeamMemberStatus.idle;
+  }
+
+  void _bindAgentSpace(String spaceId, String conversationId) {
+    if (!subAgentRegistryFor(spaceId).bindSpace(spaceId, conversationId)) {
+      throw StateError('该会话的运行树已绑定到其他空间。');
     }
-    return AssistantTeamMemberStatus.idle;
   }
 
   Future<void> restoreSubAgents(String spaceId, String conversationId) async {
+    _bindAgentSpace(spaceId, conversationId);
     final records = await _withRepository(
       spaceId,
       (repo) => repo.agentRuns(conversationId),
     );
     for (final record in records) {
-      subAgentRegistry.restore(record['id'] as String, record);
+      if (record['conversationId'] != conversationId) continue;
+      subAgentRegistryFor(spaceId).restore(record['id'] as String, record);
     }
   }
 
   Future<void> _saveSubAgent(String spaceId, String id) async {
-    if (_teamCoordinator.disposed) return;
-    final Map<String, dynamic> record = subAgentRegistry.snapshot(id);
+    if (_teamCoordinator.disposed ||
+        !subAgentRegistryFor(spaceId).contains(id)) {
+      return;
+    }
+    final Map<String, dynamic> record = subAgentRegistryFor(spaceId)
+        .snapshot(id);
     await _withRepository(
       spaceId,
       (repo) =>
@@ -7236,7 +7008,7 @@ class AssistantService {
     );
     _teamConfigs[_teamConfigKey(spaceId, team.id)] =
         config ?? _activeConfig ?? await loadConfig();
-    _teamCoordinator.enable(team.id);
+    _teamCoordinator.enable(spaceId, team.id);
     await _refreshTeamMemberCache(spaceId, conversationId);
     return team;
   }
@@ -7245,17 +7017,32 @@ class AssistantService {
     required String spaceId,
     required String teamId,
     required String name,
+    String duties = '',
+    List<String> writeScopes = const [],
   }) async {
     final AssistantTeam? team = await _teamService.getTeam(spaceId, teamId);
     if (team == null) throw FormatException('团队不存在：$teamId');
+    await restoreSubAgents(spaceId, team.leadConversationId);
+    name = name.trim();
+    final root = AssistantSubAgentRegistry.rootIdFor(team.leadConversationId);
+    if (name.isEmpty ||
+        {'lead', 'none', 'all'}.contains(name) ||
+        name.contains('/') ||
+        subAgentRegistryFor(spaceId)
+                .resolveAgent(rootId: root, reference: name) !=
+            null) {
+      throw const FormatException('成员名称为空、已使用或为保留名。');
+    }
     final int now = DateTime.now().millisecondsSinceEpoch;
     final AssistantTeamMember member = await _teamService.addMember(
       spaceId: spaceId,
       teamId: teamId,
       name: name,
+      duties: duties,
+      writeScopes: writeScopes,
       nowMs: now,
     );
-    subAgentRegistry.restore(member.id, <String, dynamic>{
+    subAgentRegistryFor(spaceId).restore(member.id, <String, dynamic>{
       'id': member.id,
       'kind': 'team',
       'conversationId': team.leadConversationId,
@@ -7264,6 +7051,31 @@ class AssistantService {
       'startedAtMs': now,
     });
     await _saveSubAgent(spaceId, member.id);
+    return member;
+  }
+
+  Future<AssistantTeamMember> setTeamMemberEnabled({
+    required String spaceId,
+    required String teamId,
+    required String memberId,
+    required bool enabled,
+  }) async {
+    final team = await _teamService.getTeam(spaceId, teamId);
+    if (team == null) throw const FormatException('团队不存在。');
+    _bindAgentSpace(spaceId, team.leadConversationId);
+    final member = await _teamService.setMemberEnabled(
+      spaceId: spaceId,
+      teamId: teamId,
+      memberId: memberId,
+      enabled: enabled,
+      actorMemberId: _leadMemberIdFor(team, team.leadConversationId),
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (enabled) {
+      _drainTeam(spaceId, team.leadConversationId);
+    } else {
+      subAgentRegistryFor(spaceId).cancel(memberId);
+    }
     return member;
   }
 
@@ -7298,6 +7110,7 @@ class AssistantService {
     String assignedTo = '',
     List<String> writeScopes = const <String>[],
     String? actorMemberId,
+    bool notify = false,
   }) async {
     final AssistantTeam? team = await _teamService.getTeam(spaceId, teamId);
     final String actor =
@@ -7310,6 +7123,7 @@ class AssistantService {
       dependsOn: dependsOn,
       assignedTo: assignedTo,
       writeScopes: writeScopes,
+      notify: notify,
       createdBy: actor,
       nowMs: DateTime.now().millisecondsSinceEpoch,
     );
@@ -7325,6 +7139,7 @@ class AssistantService {
     String? title,
     String? description,
     String? actorMemberId,
+    bool? notify,
   }) async {
     final AssistantTeam? team = await _teamService.getTeam(spaceId, teamId);
     if (team == null) throw FormatException('团队不存在：$teamId');
@@ -7338,6 +7153,7 @@ class AssistantService {
       ownerMemberId: ownerMemberId,
       status: status,
       title: title,
+      notify: notify,
       description: description,
       nowMs: DateTime.now().millisecondsSinceEpoch,
     );
@@ -7345,8 +7161,7 @@ class AssistantService {
 
   /// 团队快照的模型侧投影：只保留流转必需的信息。
   ///
-  /// 成员只留寻址与状态（`id`/`name`/`role`/`status`），会话 id 与 revision 属于
-  /// 宿主实现细节；收件箱不进快照，消息由 [send_message] 与运行注入承担。
+  /// 成员提供寻址、分工与最近运行，收件箱消息由运行注入承担。
   /// 界面侧继续使用完整 [AssistantTeamSnapshot]。
   @visibleForTesting
   Map<String, dynamic> modelTeamSnapshot(
@@ -7365,6 +7180,15 @@ class AssistantService {
           'name': member.name,
           'role': member.role.wireName,
           'status': member.status.wireName,
+          'duties': member.duties,
+          'write_scopes': member.writeScopes,
+          if (subAgentRegistryFor(team.spaceId).runIdOf(member.id)
+              case final String run)
+            'last_run': {
+              'run_id': run,
+              'status': subAgentRegistryFor(team.spaceId)
+                  .runInfo(run)?['status'],
+            },
         },
     ],
     'tasks': <Map<String, dynamic>>[
@@ -7395,7 +7219,7 @@ class AssistantService {
   );
 
   Future<AssistantTeam> pauseTeam(String spaceId, String teamId) async {
-    _teamCoordinator.disable(teamId);
+    _teamCoordinator.disable(spaceId, teamId);
     _teamCancellations['$spaceId:$teamId']?.cancel();
     return _teamService.updateStatus(
       spaceId: spaceId,
@@ -7420,7 +7244,7 @@ class AssistantService {
     if (existing == null || existing.isCancelled) {
       _teamCancellations[teamKey] = AssistantRunCancellation();
     }
-    _teamCoordinator.enable(teamId);
+    _teamCoordinator.enable(spaceId, teamId);
     final AssistantTeam team = await _teamService.updateStatus(
       spaceId: spaceId,
       teamId: teamId,
@@ -7434,7 +7258,7 @@ class AssistantService {
   }
 
   Future<AssistantTeam> completeTeam(String spaceId, String teamId) async {
-    _teamCoordinator.disable(teamId);
+    _teamCoordinator.disable(spaceId, teamId);
     _teamCancellations['$spaceId:$teamId']?.cancel();
     return _teamService.updateStatus(
       spaceId: spaceId,
@@ -7479,13 +7303,18 @@ class AssistantService {
       spaceId,
       conversationId,
     );
-    if (team == null || !_teamCoordinator.isSchedulingEnabled(team.id)) return;
+    if (team == null ||
+        !team.isActive ||
+        !_teamCoordinator.isSchedulingEnabled(spaceId, team.id)) {
+      return;
+    }
     final List<AssistantTeamMember> members = await _teamService
         .snapshotByTeamId(spaceId, team.id)
         .then((AssistantTeamSnapshot snapshot) => snapshot.members);
     for (final AssistantTeamMember member in members) {
       // 正在跑的成员不重复唤醒：判据取自运行记录，而不是名册里的旧状态。
-      if (_derivedMemberStatus(member) == AssistantTeamMemberStatus.busy) {
+      if (_derivedMemberStatus(spaceId, member) !=
+          AssistantTeamMemberStatus.idle) {
         continue;
       }
       final List<AssistantTeamMessage> unread = await _teamService.unread(
@@ -7510,7 +7339,7 @@ class AssistantService {
 
   /// 团队消息扇出/派工触发的调度。
   void _onTeamDispatch(AssistantTeamDispatchEvent event) {
-    if (!_teamCoordinator.isSchedulingEnabled(event.teamId)) {
+    if (!_teamCoordinator.isSchedulingEnabled(event.spaceId, event.teamId)) {
       return;
     }
     for (final String memberId in event.recipientMemberIds) {
@@ -7521,7 +7350,10 @@ class AssistantService {
             event.teamId,
           );
           if (team == null ||
-              !_teamCoordinator.isSchedulingEnabled(event.teamId)) {
+              !_teamCoordinator.isSchedulingEnabled(
+                event.spaceId,
+                event.teamId,
+              )) {
             return;
           }
           final AssistantTeamMember? member = await _teamService.member(
@@ -7529,7 +7361,8 @@ class AssistantService {
             memberId,
           );
           if (member == null ||
-              _derivedMemberStatus(member) == AssistantTeamMemberStatus.busy) {
+              _derivedMemberStatus(event.spaceId, member) !=
+                  AssistantTeamMemberStatus.idle) {
             return;
           }
           final List<AssistantTeamMessage> unread = await _teamService.unread(
@@ -7565,14 +7398,14 @@ class AssistantService {
     );
     if (team == null ||
         !team.isActive ||
-        !_teamCoordinator.isSchedulingEnabled(team.id)) {
+        !_teamCoordinator.isSchedulingEnabled(request.spaceId, team.id)) {
       return;
     }
     final AssistantTeamMember? member = await _teamService.member(
       request.spaceId,
       request.memberId,
     );
-    if (member == null) return;
+    if (member == null || !member.isEnabled || member.teamId != team.id) return;
     final List<AssistantTeamMessage> unread = await _teamService.unread(
       request.spaceId,
       team.id,
@@ -7614,6 +7447,12 @@ class AssistantService {
     // 名册不再单独维护一份状态，避免两本账对不上时界面显示错误。
     _McpSession? mcp;
     var succeeded = false;
+    final registry = subAgentRegistryFor(request.spaceId);
+    String? memberRun;
+    bool activeRun() =>
+        memberRun != null &&
+        registry.runIdOf(member.id) == memberRun &&
+        registry.result(member.id) == null;
     try {
       final String projectRoot = await _projectRootFor(
         request.spaceId,
@@ -7633,15 +7472,24 @@ class AssistantService {
       ];
       if (!member.isLead) {
         await teamSnapshot(request.spaceId, team.leadConversationId);
-        subAgentRegistry.registerStart(
+        final current = await _teamService.member(request.spaceId, member.id);
+        if (current == null ||
+            !current.isEnabled ||
+            current.teamId != team.id ||
+            cancellation.isCancelled) {
+          return;
+        }
+        registry.registerStart(
           member.id,
           conversationId: team.leadConversationId,
           kind: AssistantSubAgentKind.team,
           name: member.name,
+          writeScopes: member.writeScopes,
           task: input,
           allowedTools: {for (final tool in memberTools()) tool.name},
           cancellation: cancellation,
         );
+        memberRun = registry.runIdOf(member.id);
         await _saveSubAgent(request.spaceId, member.id);
       }
       final gateway = await _createGateway(
@@ -7676,7 +7524,14 @@ class AssistantService {
         parent: member.isLead ? null : AssistantSubAgentRegistry.rootAgentName,
         config: config,
         tools: toolNames,
-        role: member.isLead ? teamLeadInstruction : teamMemberInstruction,
+        role: member.isLead
+            ? teamLeadInstruction
+            : [
+                teamMemberInstruction,
+                if (member.duties.isNotEmpty) '分工：${member.duties}',
+                if (member.writeScopes.isNotEmpty)
+                  '写入范围：${member.writeScopes.join('、')}',
+              ].join('\n'),
       );
       final executor = _teamExecutor(
         config: config,
@@ -7764,7 +7619,8 @@ class AssistantService {
           createdMs: DateTime.now().millisecondsSinceEpoch,
         );
         if (!member.isLead) {
-          subAgentRegistry.recordMessage(member.id, message);
+          if (!activeRun()) return const [];
+          registry.recordMessage(member.id, message);
           await _saveSubAgent(request.spaceId, member.id);
         }
         supplements.add(message);
@@ -7835,7 +7691,7 @@ class AssistantService {
           parentGateway: gateway,
           parentToolNames: tools.map((tool) => tool.name).toSet(),
           parentExecutor: executor,
-          registry: subAgentRegistry,
+          registry: registry,
         );
         result = await runtime.run(
           AssistantSubAgentSpec(
@@ -7846,7 +7702,7 @@ class AssistantService {
             teamMember: true,
             tools: tools,
             allowedTools: tools.map((tool) => tool.name).toSet(),
-            contextMessages: subAgentRegistry.history(member.id),
+            contextMessages: registry.history(member.id),
             systemPrompt: teamSystemPrompt,
             maxTurns: config.effectiveMaxTurns,
             maxTokens: config.effectiveMaxTokens,
@@ -7861,7 +7717,8 @@ class AssistantService {
       }
       if (_teamCoordinator.disposed) return;
       if (!member.isLead) {
-        subAgentRegistry.registerResult(result);
+        if (!activeRun()) return;
+        registry.registerResult(result);
         await _saveSubAgent(request.spaceId, member.id);
       }
       if (result.error != null) {
@@ -7926,8 +7783,8 @@ class AssistantService {
       }
       succeeded = true;
     } catch (error) {
-      if (!member.isLead && subAgentRegistry.result(member.id) == null) {
-        subAgentRegistry.registerResult(
+      if (activeRun()) {
+        registry.registerResult(
           AssistantSubAgentResult(
             id: member.id,
             text: '',
@@ -7944,11 +7801,11 @@ class AssistantService {
       await mcp?.close();
       await Future.wait(acks);
       if (!_teamCoordinator.disposed) {
-        // ack 失败不影响成员状态推导：运行记录已经结束，界面自己会回到空闲/失败。
+        // 已结束运行的成员按名册显示空闲或停用。
         if (ackErrors.isEmpty &&
             succeeded &&
             !cancellation.isCancelled &&
-            _teamCoordinator.isSchedulingEnabled(team.id)) {
+            _teamCoordinator.isSchedulingEnabled(request.spaceId, team.id)) {
           _drainTeam(request.spaceId, team.leadConversationId);
         }
       }
@@ -8035,47 +7892,26 @@ class AssistantService {
               questions: questions,
             )
           : null,
-      subAgentRegistry: subAgentRegistry,
+      subAgentRegistry: subAgentRegistryFor(spaceId),
       subAgentToolNames: toolNames,
+      agentId: member.isLead ? '' : member.id,
       // 成员给其他成员或根发消息统一走 send_message：投递逻辑（团队收件箱 /
       // 代理消息）由宿主按目标分流，与主执行器同一条路径。
       agentMessenger: send,
       subAgentStarter: member.isLead
-          ? (task, tools, attachmentIds, agentName, runId, forkFrom) =>
-                startSubAgent(
-                  spaceId: spaceId,
-                  conversationId: team.leadConversationId,
-                  config: _liveToolConfig(
-                    spaceId,
-                    member.conversationId,
-                    config,
-                  ),
-                  task: task,
-                  allowedTools: tools,
-                  attachmentIds: attachmentIds,
-                  parentTurnId: turnId,
-                  projectId: team.projectId,
-                  agentName: agentName,
-                  runId: runId,
-                  forkFrom: forkFrom,
-                )
+          ? (assignment, tools) => startSubAgent(
+              spaceId: spaceId,
+              conversationId: team.leadConversationId,
+              config: _liveToolConfig(spaceId, member.conversationId, config),
+              assignment: assignment,
+              allowedTools: tools,
+              parentTurnId: turnId,
+              projectId: team.projectId,
+            )
           : null,
       confirmationPrompter: (AssistantToolCall call) =>
           _confirmFor(spaceId, team.leadConversationId, call),
-      // 等待属于团队负责人：lead 用它与子代理/成员同一套机制等结果。
-      // 非 lead 成员的 wait_agent 已由下面的 disabledToolNames 下线，不给回调。
-      // 团队树的根标识由 lead 会话推出，与 send_message 的解析范围一致。
-      waitAgent: member.isLead
-          ? (String agentRef, int timeoutMs, String until, bool includeText) =>
-                _waitAgentActivity(
-                  conversationId: member.conversationId,
-                  cancellation: cancellation,
-                  agentId: agentRef,
-                  timeoutMs: timeoutMs,
-                  until: until,
-                  includeText: includeText,
-                )
-          : null,
+
       waitCancellation: member.isLead ? cancellation : null,
       mcpCaller: mcp.call,
       skillCatalog: skillCatalog,
@@ -8085,287 +7921,216 @@ class AssistantService {
           ? config.disabledToolNames
           : <String>{...config.disabledToolNames, 'wait_agent'},
       disabledSkillPaths: config.disabledSkillPaths,
-      teamCallbacks: _teamCallbacks(
+      teamCallbacks: _teamTools(
         spaceId: spaceId,
-        team: team,
+        conversationId: team.leadConversationId,
+        config: config,
+        projectId: team.projectId,
+        boundTeam: team,
         member: member,
       ),
     );
   }
 
-  /// 主对话 lead 会话的 team 回调：建团时动态生成，其余操作解析当前团队。
-  AssistantTeamCallbacks _leadTeamCallbacks({
+  /// 主会话和收件箱调度共用同一个身份校验和任务流转入口。
+  AssistantTeamCallbacks _teamTools({
     required String spaceId,
     required String conversationId,
     required AiProviderConfig config,
     required String projectId,
-    required AssistantTeam? leadTeam,
+    AssistantTeam? boundTeam,
+    AssistantTeamMember? member,
   }) {
-    final String from = _leadMemberIdFor(leadTeam, conversationId);
-    String ok(dynamic value) => jsonEncode(value.toJson());
+    return (operation, args) async {
+      String requiredField(String field) {
+        final value = (args[field] as String?)?.trim();
+        if (value == null || value.isEmpty) {
+          throw FormatException('请填写 $field。');
+        }
+        return value;
+      }
 
-    Future<AssistantTeam> requireTeam() async {
-      final AssistantTeam? team = await _teamService.teamForConversation(
+      final active = await _teamService.teamForConversation(
         spaceId,
         conversationId,
       );
-      if (team == null) throw FormatException('当前会话尚无团队，请先创建。');
-      return team;
-    }
+      if (boundTeam != null && boundTeam.id != active?.id) {
+        throw StateError('该团队已关闭。');
+      }
+      final lead = member?.isLead ?? true;
+      if (operation == 'team.create_team' && lead) {
+        final team =
+            active ??
+            await createTeam(
+              spaceId: spaceId,
+              conversationId: conversationId,
+              projectId: projectId,
+              name: requiredField('name'),
+              goal: args['goal'] ?? '',
+              config: config,
+            );
+        return team.toJson();
+      }
+      if (active == null) {
+        if (operation == 'team.snapshot') {
+          return const AssistantTeamSnapshot().toJson();
+        }
+        return {
+          'ok': false,
+          'code': 'missing_team',
+          'error': '当前会话尚无团队。',
+          'retriable': false,
+        };
+      }
+      final actor = member?.id ?? _leadMemberIdFor(active, conversationId);
+      if (member != null) {
+        final live = await _teamService.member(spaceId, actor);
+        if (live == null ||
+            live.teamId != active.id ||
+            !live.isEnabled ||
+            live.isLead != lead) {
+          throw StateError('成员身份已失效。');
+        }
+      }
+      if (operation == 'team.snapshot') {
+        return modelTeamSnapshot(
+          active,
+          await _snapshotWithDerivedStatus(spaceId, active),
+        );
+      }
+      final action = args['action'];
+      if (operation == 'team.mode' && lead) {
+        final changed = await switch (action) {
+          'pause' => pauseTeam(spaceId, active.id),
+          'resume' => resumeTeam(spaceId, active.id, config: config),
+          'close' => completeTeam(spaceId, active.id),
+          _ => throw const FormatException('未知团队操作。'),
+        };
+        return changed.toJson();
+      }
+      if (!active.isActive) throw StateError('团队已暂停。');
+      final scopes = (args['write_scopes'] as List? ?? const []).cast<String>();
+      Future<String> memberRef(String ref) async {
+        if (ref.isEmpty) return '';
+        final people = (await _teamService.snapshotByTeamId(
+          spaceId,
+          active.id,
+        )).members;
+        final matches = people.where(
+          (m) => m.id == ref || m.name == ref || ref == 'lead' && m.isLead,
+        );
+        if (matches.length != 1) throw const FormatException('请使用当前团队唯一成员标识。');
+        return matches.single.id;
+      }
 
-    return AssistantTeamCallbacks(
-      createTeam: (String name, String goal) async {
-        final AssistantTeam? existing = await _teamService.teamForConversation(
-          spaceId,
-          conversationId,
-        );
-        if (existing != null) return ok(existing);
-        // name/goal 是业务参数，真实保存；身份由宿主固定。
-        return ok(
-          await createTeam(
-            spaceId: spaceId,
-            conversationId: conversationId,
-            projectId: projectId,
-            name: name,
-            goal: goal,
-            config: config,
-          ),
-        );
-      },
-      snapshot: () async {
-        final AssistantTeam? team = await _teamService.teamForConversation(
-          spaceId,
-          conversationId,
-        );
-        if (team == null) return ok(const AssistantTeamSnapshot());
-        final AssistantTeamSnapshot full = await _snapshotWithDerivedStatus(
-          spaceId,
-          team,
-        );
-        return jsonEncode(modelTeamSnapshot(team, full));
-      },
-      addMember: (String name) async => ok(
-        await addTeamMember(
-          spaceId: spaceId,
-          teamId: (await requireTeam()).id,
-          name: name,
-        ),
-      ),
-      createTask:
-          (
-            String title,
-            String description,
-            List<String> dependsOn,
-            String assignedTo,
-            List<String> writeScopes,
-          ) async => ok(
+      Map<String, dynamic> receipt(AssistantTeamTask task) => {
+        ...task.toJson(),
+        'task_id': task.id,
+        'scheduled':
+            task.notification == 'queued' &&
+            _teamCoordinator.isSchedulingEnabled(spaceId, active.id),
+      };
+      switch (operation) {
+        case 'team.manage_member' when lead:
+          final m = action == 'add'
+              ? await addTeamMember(
+                  spaceId: spaceId,
+                  teamId: active.id,
+                  name: requiredField('name'),
+                  duties: args['role'] ?? '',
+                  writeScopes: scopes,
+                )
+              : await setTeamMemberEnabled(
+                  spaceId: spaceId,
+                  teamId: active.id,
+                  memberId: await memberRef(requiredField('member_id')),
+                  enabled: action == 'enable',
+                );
+          return {
+            'member_id': m.id,
+            'name': m.name,
+            'status': _derivedMemberStatus(spaceId, m).wireName,
+            'duties': m.duties,
+            'write_scopes': m.writeScopes,
+          };
+        case 'team.create_task':
+          final owner = await memberRef(
+            (args['assigned_to'] as String? ?? '').trim(),
+          );
+          if (args['notify'] == true && owner.isEmpty) {
+            throw const FormatException('notify 需要 assigned_to。');
+          }
+          return receipt(
             await createTeamTask(
               spaceId: spaceId,
-              teamId: (await requireTeam()).id,
-              title: title,
-              description: description,
-              dependsOn: dependsOn,
-              assignedTo: assignedTo,
-              writeScopes: writeScopes,
-              actorMemberId: from,
+              teamId: active.id,
+              title: requiredField('title'),
+              description: args['description'] ?? '',
+              dependsOn: (args['depends_on'] as List? ?? const [])
+                  .cast<String>(),
+              assignedTo: owner,
+              writeScopes: scopes,
+              actorMemberId: actor,
+              notify: args['notify'] ?? false,
             ),
-          ),
-      claimTask: (String taskId, int expectedRevision) async => ok(
-        await updateTeamTask(
-          spaceId: spaceId,
-          teamId: (await requireTeam()).id,
-          taskId: taskId,
-          expectedRevision: expectedRevision,
-          ownerMemberId: from,
-          status: AssistantTeamTaskStatus.inProgress,
-          actorMemberId: from,
-        ),
-      ),
-      updateTask:
-          (
-            String taskId,
-            int expectedRevision,
-            AssistantTeamTaskStatus? status,
-            String? title,
-            String? description,
-            String? ownerMemberId,
-          ) async => ok(
+          );
+        case 'team.update_task':
+          if (!lead &&
+              const {'reassign', 'reopen', 'complete'}.contains(action)) {
+            return {
+              'ok': false,
+              'code': 'permission_denied',
+              'error': '改派、重开与验收需要负责人权限。',
+              'retriable': false,
+            };
+          }
+          final status = switch (action) {
+            'claim' => AssistantTeamTaskStatus.claimed,
+            'start' => AssistantTeamTaskStatus.inProgress,
+            'block' => AssistantTeamTaskStatus.blocked,
+            'submit' => AssistantTeamTaskStatus.submitted,
+            'complete' => AssistantTeamTaskStatus.completed,
+            'reopen' ||
+            'release' ||
+            'reassign' => AssistantTeamTaskStatus.pending,
+            'edit' => null,
+            _ => throw const FormatException('未知任务操作。'),
+          };
+          final owner = switch (action) {
+            'release' => '',
+            'reassign' => await memberRef(requiredField('owner')),
+            _ => null,
+          };
+          return receipt(
             await updateTeamTask(
               spaceId: spaceId,
-              teamId: (await requireTeam()).id,
-              taskId: taskId,
-              expectedRevision: expectedRevision,
+              teamId: active.id,
+              taskId: requiredField('task_id'),
+              expectedRevision: args['expected_revision'],
+              ownerMemberId: owner,
               status: status,
-              title: title,
-              description: description,
-              ownerMemberId: ownerMemberId,
-              actorMemberId: from,
+              title: args['title'],
+              description: args['description'],
+              actorMemberId: actor,
+              notify: args['notify'],
             ),
-          ),
-      updateGoal:
-          (
-            String goalId,
-            int expectedRevision,
-            String? title,
-            String? description,
-            AssistantGoalStatus? status,
-          ) async => ok(
-            await updateTeamGoal(
-              spaceId: spaceId,
-              teamId: (await requireTeam()).id,
-              goalId: goalId,
-              expectedRevision: expectedRevision,
-              title: title,
-              description: description,
-              status: status,
-            ),
-          ),
-      updateStatus: (AssistantTeamStatus status) async {
-        final String teamId = (await requireTeam()).id;
-        switch (status) {
-          case AssistantTeamStatus.paused:
-            return ok(await pauseTeam(spaceId, teamId));
-          case AssistantTeamStatus.active:
-            return ok(await resumeTeam(spaceId, teamId, config: config));
-          case AssistantTeamStatus.completed:
-            return ok(await completeTeam(spaceId, teamId));
-        }
-      },
-    );
-  }
-
-  bool _teamCancelled(String spaceId, String teamId) =>
-      _teamCancellations['$spaceId:$teamId']?.isCancelled ?? false;
-
-  /// team.* 工具回调：fromMemberId 由宿主 member 固定。
-  AssistantTeamCallbacks _teamCallbacks({
-    required String spaceId,
-    required AssistantTeam team,
-    required AssistantTeamMember member,
-  }) {
-    final String from = member.id;
-    String ok(dynamic value) => jsonEncode(value.toJson());
-    String guard() =>
-        _teamCancelled(spaceId, team.id) ? '团队操作失败：团队已暂停或停止。' : '';
-    return AssistantTeamCallbacks(
-      createTeam: (String name, String goal) async => ok(team),
-      // 成员与负责人看到同一份投影：模型侧快照不含收件箱与宿主实现字段。
-      snapshot: () async => jsonEncode(
-        modelTeamSnapshot(
-          team,
-          await _snapshotWithDerivedStatus(spaceId, team),
-        ),
-      ),
-      addMember: (String name) async {
-        final String denied = guard();
-        if (denied.isNotEmpty) return denied;
-        if (!member.isLead) return '添加成员失败：仅负责人可调用。';
-        return ok(
-          await _teamService.addMember(
+          );
+        case 'team.update_goal' when lead:
+          return (await updateTeamGoal(
             spaceId: spaceId,
-            teamId: team.id,
-            name: name,
-            nowMs: DateTime.now().millisecondsSinceEpoch,
-          ),
-        );
-      },
-      createTask:
-          (
-            String title,
-            String description,
-            List<String> dependsOn,
-            String assignedTo,
-            List<String> writeScopes,
-          ) async {
-            final String denied = guard();
-            if (denied.isNotEmpty) return denied;
-            return ok(
-              await createTeamTask(
-                spaceId: spaceId,
-                teamId: team.id,
-                title: title,
-                description: description,
-                dependsOn: dependsOn,
-                assignedTo: assignedTo,
-                writeScopes: writeScopes,
-                actorMemberId: from,
-              ),
-            );
-          },
-      claimTask: (String taskId, int expectedRevision) async {
-        final String denied = guard();
-        if (denied.isNotEmpty) return denied;
-        return ok(
-          await updateTeamTask(
-            spaceId: spaceId,
-            teamId: team.id,
-            taskId: taskId,
-            expectedRevision: expectedRevision,
-            ownerMemberId: from,
-            status: AssistantTeamTaskStatus.inProgress,
-            actorMemberId: from,
-          ),
-        );
-      },
-      updateTask:
-          (
-            String taskId,
-            int expectedRevision,
-            AssistantTeamTaskStatus? status,
-            String? title,
-            String? description,
-            String? ownerMemberId,
-          ) async {
-            final String denied = guard();
-            if (denied.isNotEmpty) return denied;
-            return ok(
-              await updateTeamTask(
-                spaceId: spaceId,
-                teamId: team.id,
-                taskId: taskId,
-                expectedRevision: expectedRevision,
-                status: status,
-                title: title,
-                description: description,
-                ownerMemberId: ownerMemberId,
-                actorMemberId: from,
-              ),
-            );
-          },
-      updateGoal:
-          (
-            String goalId,
-            int expectedRevision,
-            String? title,
-            String? description,
-            AssistantGoalStatus? status,
-          ) async {
-            final String denied = guard();
-            if (denied.isNotEmpty) return denied;
-            return ok(
-              await updateTeamGoal(
-                spaceId: spaceId,
-                teamId: team.id,
-                goalId: goalId,
-                expectedRevision: expectedRevision,
-                title: title,
-                description: description,
-                status: status,
-              ),
-            );
-          },
-      updateStatus: (AssistantTeamStatus status) async {
-        if (!member.isLead) return '状态变更失败：仅负责人可调用。';
-        switch (status) {
-          case AssistantTeamStatus.paused:
-            return ok(await pauseTeam(spaceId, team.id));
-          case AssistantTeamStatus.active:
-            return ok(await resumeTeam(spaceId, team.id));
-          case AssistantTeamStatus.completed:
-            return ok(await completeTeam(spaceId, team.id));
-        }
-      },
-    );
+            teamId: active.id,
+            goalId: requiredField('goal_id'),
+            expectedRevision: args['expected_revision'],
+            title: args['title'],
+            description: args['description'],
+            status: args['status'] == null
+                ? null
+                : AssistantGoalStatus.fromWire(args['status']),
+          )).toJson();
+        default:
+          throw const FormatException('当前成员不可用此操作。');
+      }
+    };
   }
 
   Future<void> _persistReply(
@@ -8858,7 +8623,9 @@ class _McpSession {
   final List<String> failures;
   List<AssistantTool> get tools => project?.tools ?? const [];
   Future<String> call(AssistantToolCall call) async {
-    if (!tools.any((t) => t.name == call.name)) return '项目工具不可用';
+    if (!tools.any((t) => t.name == call.name)) {
+      return toolFailure('tool_unavailable', '项目工具不可用');
+    }
     return project!.call(call);
   }
 

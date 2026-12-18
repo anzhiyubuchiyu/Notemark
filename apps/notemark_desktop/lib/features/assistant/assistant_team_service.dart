@@ -81,7 +81,25 @@ class AssistantTeamService {
     final NotemarkDatabase database =
         openAiDatabase?.call(spaceId) ??
         _databases.putIfAbsent(spaceId, () => _openAiDatabase(spaceId));
-    return action(AssistantTeamStore(database));
+    return action(
+      AssistantTeamStore(
+        database,
+        onQueued: (messages) {
+          final AssistantTeamMessage first = messages.first;
+          onDispatch?.call(
+            AssistantTeamDispatchEvent(
+              spaceId: spaceId,
+              teamId: first.teamId,
+              recipientMemberIds: messages
+                  .map((m) => m.toMemberId)
+                  .toSet()
+                  .toList(),
+              kind: first.kind,
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<AssistantTeamSnapshot> snapshot(
@@ -100,10 +118,7 @@ class AssistantTeamService {
     String spaceId,
     String teamId,
   ) async {
-    final AssistantTeam? team = await _withStore(
-      spaceId,
-      (AssistantTeamStore store) => store.team(teamId),
-    );
+    final AssistantTeam? team = await getTeam(spaceId, teamId);
     if (team == null) return const AssistantTeamSnapshot();
     return _snapshotOf(spaceId, team);
   }
@@ -125,8 +140,13 @@ class AssistantTeamService {
     );
   });
 
-  Future<AssistantTeam?> getTeam(String spaceId, String teamId) =>
-      _withStore(spaceId, (AssistantTeamStore store) => store.team(teamId));
+  Future<AssistantTeam?> getTeam(String spaceId, String teamId) async {
+    final AssistantTeam? team = await _withStore(
+      spaceId,
+      (store) => store.team(teamId),
+    );
+    return team?.spaceId == spaceId ? team : null;
+  }
 
   /// 取该会话最新的团队记录（含已结束的）；删除会话时用于清理成员运行上下文。
   Future<AssistantTeam?> latestTeamForConversation(
@@ -248,6 +268,8 @@ class AssistantTeamService {
     required String spaceId,
     required String teamId,
     required String name,
+    String duties = '',
+    List<String> writeScopes = const <String>[],
     required int nowMs,
   }) async {
     final AssistantTeam? team = await getTeam(spaceId, teamId);
@@ -262,6 +284,8 @@ class AssistantTeamService {
           teamId: teamId,
           name: name,
           role: AssistantTeamRole.member,
+          duties: duties,
+          writeScopes: writeScopes,
           conversationId: sessionId,
           status: AssistantTeamMemberStatus.idle,
           lastActiveMs: nowMs,
@@ -279,9 +303,37 @@ class AssistantTeamService {
     return member;
   }
 
-  /// 发消息；toMemberId='all' 时向每个其他成员扇出独立消息与 ack。
-  ///
-  /// [attachmentIds] 是消息附带的图片附件 id；消息只存 id，成员运行注入时才解析。
+  Future<AssistantTeamMember> setMemberEnabled({
+    required String spaceId,
+    required String teamId,
+    required String memberId,
+    required String actorMemberId,
+    required bool enabled,
+    required int nowMs,
+  }) async {
+    final AssistantTeam? team = await getTeam(spaceId, teamId);
+    if (team == null) throw FormatException('团队不存在：$teamId');
+    final AssistantTeamMember member = await _withStore(
+      spaceId,
+      (store) => store.setMemberEnabled(
+        spaceId: spaceId,
+        teamId: teamId,
+        memberId: memberId,
+        actorMemberId: actorMemberId,
+        enabled: enabled,
+        nowMs: nowMs,
+      ),
+    );
+    notify(
+      spaceId,
+      teamId,
+      team.leadConversationId,
+      AssistantTeamChangeKind.member,
+    );
+    return member;
+  }
+
+  /// 广播向每位启用的其他成员投递独立消息，附件在成员运行时按 id 解析。
   Future<List<AssistantTeamMessage>> sendMessage({
     required String spaceId,
     required String teamId,
@@ -298,27 +350,25 @@ class AssistantTeamService {
       spaceId,
       (AssistantTeamStore store) => store.members(teamId),
     );
-    if (toMemberId.trim().isEmpty) {
-      throw FormatException('收件人不能为空。');
+    final Set<String> enabled = {
+      for (final m in members)
+        if (m.isEnabled) m.id,
+    };
+    if (!enabled.contains(fromMemberId)) {
+      throw FormatException('发件人不属于该团队或已停用。');
     }
-    final List<String> recipients = <String>[];
-    if (toMemberId == 'all') {
-      recipients.addAll(
-        members
-            .where((AssistantTeamMember m) => m.id != fromMemberId)
-            .map((AssistantTeamMember m) => m.id),
-      );
-    } else {
-      if (!members.any((AssistantTeamMember m) => m.id == toMemberId)) {
-        throw FormatException('收件人不属于该团队：$toMemberId');
-      }
-      recipients.add(toMemberId);
+    if (toMemberId.trim().isEmpty) throw FormatException('收件人不能为空。');
+    if (toMemberId != 'all' && !enabled.contains(toMemberId)) {
+      throw FormatException('收件人不属于该团队或已停用：$toMemberId');
     }
+    final List<String> recipients = toMemberId == 'all'
+        ? enabled.where((id) => id != fromMemberId).toList()
+        : <String>[toMemberId];
     if (recipients.isEmpty) throw FormatException('没有可发送的团队成员。');
     final List<AssistantTeamMessage> sent = <AssistantTeamMessage>[];
     for (final String recipient in recipients) {
       final String id =
-          'msg-$teamId-$nowMs-${sent.length}-$fromMemberId-$recipient';
+          'msg-$teamId-$nowMs-${DateTime.now().microsecondsSinceEpoch}-${_seq()}';
       final AssistantTeamMessage message = await _withStore(
         spaceId,
         (AssistantTeamStore store) => store.sendMessage(
@@ -399,41 +449,18 @@ class AssistantTeamService {
     required String assignedTo,
     required String createdBy,
     required int nowMs,
+    bool notify = false,
     List<String> writeScopes = const <String>[],
   }) async {
     final AssistantTeam? team = await getTeam(spaceId, teamId);
     if (team == null) throw FormatException('团队不存在：$teamId');
-    if (title.trim().isEmpty) throw FormatException('任务标题不能为空。');
-    // 写前校验参与者属于团队，避免先插 task 再 send 失败形成悬空 owner。
-    final List<AssistantTeamMember> members = await _withStore(
-      spaceId,
-      (AssistantTeamStore store) => store.members(teamId),
-    );
-    final Set<String> memberIds = members
-        .map((AssistantTeamMember m) => m.id)
-        .toSet();
-    if (!memberIds.contains(createdBy)) {
-      throw FormatException('创建者不属于该团队。');
-    }
-    if (assignedTo.isNotEmpty && !memberIds.contains(assignedTo)) {
-      throw FormatException('被派工成员不属于该团队。');
-    }
-    // 非 lead 成员不能给别人派工。
-    final AssistantTeamMember? creator = await member(spaceId, createdBy);
-    if (creator != null &&
-        !creator.isLead &&
-        assignedTo.isNotEmpty &&
-        assignedTo != createdBy) {
-      throw FormatException('成员不能给别人派工。');
-    }
-    // 创建只校验依赖存在/重复/自环；进入执行态才要求前置完成。
-    await _validateDependencies(spaceId, teamId, dependsOn);
     final int unique = _seq();
     final String taskId =
         'task-$teamId-$nowMs-${DateTime.now().microsecondsSinceEpoch}-$unique';
     final AssistantTeamTask task = await _withStore(
       spaceId,
       (AssistantTeamStore store) => store.createTask(
+        notify: notify,
         task: AssistantTeamTask(
           id: taskId,
           teamId: teamId,
@@ -451,23 +478,12 @@ class AssistantTeamService {
         nowMs: nowMs,
       ),
     );
-    notify(
+    this.notify(
       spaceId,
       teamId,
       team.leadConversationId,
       AssistantTeamChangeKind.task,
     );
-    if (assignedTo.isNotEmpty) {
-      await sendMessage(
-        spaceId: spaceId,
-        teamId: teamId,
-        fromMemberId: createdBy,
-        toMemberId: assignedTo,
-        body: '新任务：$title\n$description',
-        kind: AssistantTeamMessageKind.taskAssignment,
-        nowMs: nowMs + 1,
-      );
-    }
     return task;
   }
 
@@ -479,69 +495,24 @@ class AssistantTeamService {
     required String actorMemberId,
     AssistantTeamTaskStatus? status,
     String? ownerMemberId,
+    bool? notify,
+    List<String>? dependsOn,
+    List<String>? writeScopes,
     String? title,
     String? description,
     required int nowMs,
   }) async {
     final AssistantTeam? team = await getTeam(spaceId, teamId);
     if (team == null) throw FormatException('团队不存在：$teamId');
-    final AssistantTeamTask? current = await _withStore(
-      spaceId,
-      (AssistantTeamStore store) => store.task(taskId),
-    );
-    if (current == null) throw FormatException('任务不存在：$taskId');
-    final AssistantTeamMember? actor = await member(spaceId, actorMemberId);
-    if (actor == null || actor.teamId != teamId) {
-      throw FormatException('成员不属于该团队。');
-    }
-    // owner 变更：仅两种情况合法——lead 任意改派；成员认领无主任务给自己。
-    if (ownerMemberId != null && ownerMemberId != current.ownerMemberId) {
-      // 改派目标必须是团队现存成员，否则会写入悬空 owner（界面显示成 id）。
-      if (ownerMemberId.isNotEmpty) {
-        final List<AssistantTeamMember> teamMembers = await _withStore(
-          spaceId,
-          (AssistantTeamStore store) => store.members(teamId),
-        );
-        if (!teamMembers.any(
-          (AssistantTeamMember m) => m.id == ownerMemberId,
-        )) {
-          throw FormatException('改派目标不属于该团队：$ownerMemberId');
-        }
-      }
-      final bool claimUnowned =
-          current.ownerMemberId.isEmpty && ownerMemberId == actorMemberId;
-      if (!actor.isLead && !claimUnowned) {
-        throw FormatException('只有团队负责人可以改派 owner。');
-      }
-    } else if (!actor.isLead &&
-        current.ownerMemberId.isNotEmpty &&
-        current.ownerMemberId != actorMemberId) {
-      throw FormatException('不能修改其他成员的任务。');
-    }
-    final String resolvedOwner = ownerMemberId ?? current.ownerMemberId;
-    if (status != null &&
-        (status == AssistantTeamTaskStatus.inProgress ||
-            status == AssistantTeamTaskStatus.completed)) {
-      final String owner = resolvedOwner.isEmpty
-          ? actorMemberId
-          : resolvedOwner;
-      if (!actor.isLead && owner != actorMemberId) {
-        throw FormatException('只能开始或完成自己的任务。');
-      }
-      // 进入执行/完成态才要求依赖已完成，并校验自环/循环。
-      await _validateDependencies(
-        spaceId,
-        teamId,
-        current.dependsOn,
-        requireCompleted: true,
-        taskBeingCompleted: taskId,
-      );
-    }
     final AssistantTeamTask task = await _withStore(
       spaceId,
       (AssistantTeamStore store) => store.updateTask(
         id: taskId,
         teamId: teamId,
+        actorMemberId: actorMemberId,
+        notify: notify,
+        dependsOn: dependsOn,
+        writeScopes: writeScopes,
         expectedRevision: expectedRevision,
         ownerMemberId: ownerMemberId,
         status: status,
@@ -550,7 +521,7 @@ class AssistantTeamService {
         nowMs: nowMs,
       ),
     );
-    notify(
+    this.notify(
       spaceId,
       teamId,
       team.leadConversationId,
@@ -617,61 +588,6 @@ class AssistantTeamService {
       AssistantTeamChangeKind.status,
     );
     return team;
-  }
-
-  Future<void> _validateDependencies(
-    String spaceId,
-    String teamId,
-    List<String> dependsOn, {
-    bool requireCompleted = false,
-    String? taskBeingCompleted,
-  }) async {
-    final List<AssistantTeamTask> all = await _withStore(
-      spaceId,
-      (AssistantTeamStore store) => store.tasks(teamId),
-    );
-    final Set<String> ids = all
-        .map((AssistantTeamTask task) => task.id)
-        .toSet();
-    final Set<String> seen = <String>{};
-    for (final String dep in dependsOn) {
-      if (!ids.contains(dep)) throw FormatException('依赖任务不存在：$dep');
-      if (!seen.add(dep)) throw FormatException('依赖任务重复：$dep');
-    }
-    if (taskBeingCompleted != null && dependsOn.contains(taskBeingCompleted)) {
-      throw FormatException('任务不能依赖自身。');
-    }
-    // 环形依赖：若任一依赖任务（传递）依赖本任务，则拒绝。
-    if (taskBeingCompleted != null) {
-      final Map<String, List<String>> graph = <String, List<String>>{
-        for (final AssistantTeamTask task in all) task.id: task.dependsOn,
-      };
-      final Set<String> visited = <String>{};
-      bool reaches(String from, String target) {
-        if (!visited.add(from)) return false;
-        for (final String next in graph[from] ?? const <String>[]) {
-          if (next == target) return true;
-          if (reaches(next, target)) return true;
-        }
-        return false;
-      }
-
-      for (final String dep in dependsOn) {
-        if (reaches(dep, taskBeingCompleted)) {
-          throw FormatException('存在循环依赖：$dep 依赖了本任务。');
-        }
-      }
-    }
-    if (!requireCompleted) return;
-    final Set<String> completed = <String>{
-      for (final AssistantTeamTask task in all)
-        if (task.status == AssistantTeamTaskStatus.completed) task.id,
-    };
-    for (final String dep in dependsOn) {
-      if (!completed.contains(dep)) {
-        throw FormatException('依赖任务尚未完成：$dep');
-      }
-    }
   }
 }
 

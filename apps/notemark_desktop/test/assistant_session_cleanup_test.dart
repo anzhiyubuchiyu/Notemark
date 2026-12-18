@@ -127,7 +127,7 @@ void main() {
     expect(leadWire.existsSync(), isFalse, reason: '会话 wire 记录应被删除');
     expect(memberWire.existsSync(), isFalse, reason: '团队成员会话的 wire 记录也应删除');
     expect(
-      service.subAgentRegistry.idsFor(conversationId: 'c1'),
+      service.subAgentRegistryFor('s1').idsFor(conversationId: 'c1'),
       isEmpty,
       reason: '内存中的运行记录应被移除',
     );

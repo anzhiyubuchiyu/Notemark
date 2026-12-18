@@ -14,10 +14,16 @@ class SqliteAssistantRepository {
 
   Future<List<AssistantConversation>> listConversations({
     int limit = 100,
+    int offset = 0,
+    String query = '',
   }) async {
+    final filter = query.isEmpty
+        ? ''
+        : r"WHERE instr(lower(json_extract(payload, '$.title')), lower(?)) > 0";
     final ResultSet rows = _database.select(
-      'SELECT id, payload FROM conversations ORDER BY position DESC LIMIT ?',
-      <Object?>[limit],
+      'SELECT id, payload FROM conversations $filter '
+      'ORDER BY position DESC, id LIMIT ? OFFSET ?',
+      <Object?>[if (query.isNotEmpty) query, limit, offset],
     );
     return <AssistantConversation>[
       for (final Row row in rows)
@@ -87,6 +93,90 @@ class SqliteAssistantRepository {
     ];
   }
 
+  /// 按原始消息位置分页，仅读取历史工具需要的字段。过滤后的偏移不等于位置。
+  Future<List<({int position, AssistantMessage message, bool isError})>>
+  listHistoryMessages(
+    String conversationId, {
+    required int limit,
+    required int offset,
+    String? role,
+    String? toolName,
+    String? toolCallId,
+    bool errorsOnly = false,
+    bool includeToolResults = false,
+  }) async {
+    final filters = <String>['conversation_id = ?'];
+    final args = <Object?>[conversationId];
+    if (role != null) {
+      filters.add(r"json_extract(payload, '$.role') = ?");
+      args.add(role);
+    }
+    if (toolName != null || toolCallId != null) {
+      // 多个约束必须命中同一次调用，不能分别匹配并行调用的不同成员。
+      final result = <String>[];
+      final call = <String>[];
+      if (toolName != null) {
+        result.add(r"json_extract(payload, '$.toolName') = ?");
+        call.add(r"json_extract(c.value, '$.name') = ?");
+      }
+      if (toolCallId != null) {
+        result.add(r"json_extract(payload, '$.toolCallId') = ?");
+        call.add(r"json_extract(c.value, '$.id') = ?");
+      }
+      filters.add(
+        "((${result.join(' AND ')}) OR EXISTS ("
+        r"SELECT 1 FROM json_each(payload, '$.toolCalls') c "
+        "WHERE ${call.join(' AND ')}))",
+      );
+      for (var i = 0; i < 2; i++) {
+        if (toolName != null) args.add(toolName);
+        if (toolCallId != null) args.add(toolCallId);
+      }
+    }
+    const error = r'''
+      (json_extract(payload, '$.isErrorNotice') = 1 OR
+        (json_extract(payload, '$.role') = 'tool' AND
+          (json_extract(payload, '$.providerMetadata.isError') = 1 OR
+            CASE WHEN json_valid(json_extract(payload, '$.content')) THEN
+              json_type(json_extract(payload, '$.content'), '$.ok') = 'false'
+              OR json_type(json_extract(payload, '$.content'), '$.isError') = 'true'
+            END)))''';
+    if (errorsOnly) filters.add(error);
+    final rows = _database.select(
+      r'''SELECT position, json_extract(payload, '$.role') AS role,
+        CASE WHEN ? OR json_extract(payload, '$.role') != 'tool'
+          THEN json_extract(payload, '$.content') END AS content,
+        json_extract(payload, '$.createdMs') AS createdMs,
+        json_extract(payload, '$.toolName') AS toolName,
+        json_extract(payload, '$.toolCallId') AS toolCallId,
+        json_extract(payload, '$.toolCalls') AS calls,
+        json_extract(payload, '$.isErrorNotice') AS notice,
+        json_extract(payload, '$.providerMetadata.exitCode') AS exitCode,
+      '''
+      " $error AS failed FROM messages WHERE ${filters.join(' AND ')} "
+      'ORDER BY position LIMIT ? OFFSET ?',
+      [includeToolResults ? 1 : 0, ...args, limit, offset],
+    );
+    return [
+      for (final row in rows)
+        (
+          position: row['position'] as int,
+          message: AssistantMessage.fromJson({
+            'role': row['role'],
+            'content': row['content'],
+            'createdMs': row['createdMs'],
+            'toolName': row['toolName'],
+            'toolCallId': row['toolCallId'],
+            if (row['calls'] != null)
+              'toolCalls': jsonDecode(row['calls'] as String),
+            'isErrorNotice': row['notice'] == 1,
+            'providerMetadata': {'exitCode': row['exitCode']},
+          }),
+          isError: row['failed'] == 1,
+        ),
+    ];
+  }
+
   /// 逐条消息的用量样本：只取会话标识、模型名与四个 token 字段。
   ///
   /// 会话正文可能很大，因此 token 字段由 SQLite 的 `json_extract` 直接取出，
@@ -135,20 +225,22 @@ class SqliteAssistantRepository {
       final AssistantConversation? conversation =
           _readConversationInTransaction(conversationId);
       if (conversation != null) {
-        _database
-            .execute('UPDATE conversations SET payload=? WHERE id=?', <Object?>[
-              jsonEncode(
-                conversation
-                    .copyWith(
-                      updatedMs: nowMs,
-                      initialDraft: message.role == AssistantRole.user
-                          ? ''
-                          : null,
-                    )
-                    .toJson(),
-              ),
-              conversationId,
-            ]);
+        _database.execute(
+          'UPDATE conversations SET payload=? WHERE id=?',
+          <Object?>[
+            jsonEncode(
+              conversation
+                  .copyWith(
+                    updatedMs: nowMs,
+                    initialDraft: message.role == AssistantRole.user
+                        ? ''
+                        : null,
+                  )
+                  .toJson(),
+            ),
+            conversationId,
+          ],
+        );
       }
     });
   }
@@ -208,15 +300,14 @@ class SqliteAssistantRepository {
     );
   }
 
-  Future<List<Map<String, dynamic>>> agentRuns(
-    String conversationId,
-  ) async => <Map<String, dynamic>>[
-    for (final Row row in _database.select(
-      'SELECT payload FROM assistant_agent_runs WHERE conversation_id=? ORDER BY rowid',
-      <Object?>[conversationId],
-    ))
-      jsonDecode(row['payload'] as String) as Map<String, dynamic>,
-  ];
+  Future<List<Map<String, dynamic>>> agentRuns(String conversationId) async =>
+      <Map<String, dynamic>>[
+        for (final Row row in _database.select(
+          'SELECT payload FROM assistant_agent_runs WHERE conversation_id=? ORDER BY rowid',
+          <Object?>[conversationId],
+        ))
+          jsonDecode(row['payload'] as String) as Map<String, dynamic>,
+      ];
 
   Future<void> renameConversation(
     String id,
@@ -276,9 +367,8 @@ class SqliteAssistantRepository {
       ))
         row['id'] as String,
     };
-    await SqliteAssistantMemoryStore(
-      _database,
-    ).deleteConversationsMemory(sessionIds);
+    await SqliteAssistantMemoryStore(_database)
+        .deleteConversationsMemory(sessionIds);
     _database.transaction(() {
       for (final String sessionId in sessionIds) {
         _database.execute(

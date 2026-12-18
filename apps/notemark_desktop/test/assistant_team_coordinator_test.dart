@@ -47,13 +47,14 @@ void main() {
     await duplicate; // 立即返回（去重）
 
     // 排队期间暂停：queued 进入 then 分支因 pause 放弃，run 不执行。
-    coordinator.disable('t1');
+    coordinator.disable('s1', 't1');
+    expect(coordinator.isSchedulingEnabled('s2', 't1'), isTrue);
     lease.release();
     await queued;
     expect(runs, 0, reason: '暂停后排队的 run 不应执行');
 
     // 恢复后必须能再次 schedule（pending 未泄漏）。
-    coordinator.enable('t1');
+    coordinator.enable('s1', 't1');
     firstRun = false;
     await coordinator.schedule(spaceId: 's1', request: _request());
     await done.future.timeout(const Duration(seconds: 2));

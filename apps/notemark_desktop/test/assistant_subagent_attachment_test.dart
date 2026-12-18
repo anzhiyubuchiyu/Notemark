@@ -117,25 +117,19 @@ void main() {
       allowWrites: true,
       mode: AssistantPermissionMode.fullAccess,
       subAgentRegistry: AssistantSubAgentRegistry(),
-      subAgentStarter:
-          (
-            String task,
-            Set<String> tools,
-            List<String> attachments,
-            String? name,
-            String? runId,
-
-            String? forkFrom,
-          ) async => 'sub-1',
+      subAgentStarter: (assignment, tools) async => 'sub-1',
     );
     final String raw = await executor.execute(
       AssistantToolCall(
         id: 'call',
         name: 'sub_agent',
         argumentsJson: jsonEncode(<String, dynamic>{
-          'action': 'run',
-          'task': '看一下这张图',
-          'attachments': <String>['file-not-exist'],
+          'tasks': [
+            {
+              'task': '看一下这张图',
+              'attachments': ['file-not-exist'],
+            },
+          ],
         }),
       ),
     );

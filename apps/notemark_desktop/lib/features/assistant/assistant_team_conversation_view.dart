@@ -10,6 +10,22 @@ import '../../app/app_text_scale.dart';
 import 'assistant_composer_input.dart';
 import 'markdown_link_actions.dart';
 
+/// 已停用成员的消息保留在历史中，收发双方则须是不同的在用成员。
+List<AssistantTeamMember> teamRecipients(
+  List<AssistantTeamMember> members,
+  String? currentMemberId,
+) {
+  if (!members.any(
+    (member) => member.id == currentMemberId && member.isEnabled,
+  )) {
+    return const <AssistantTeamMember>[];
+  }
+  return [
+    for (final member in members)
+      if (member.id != currentMemberId && member.isEnabled) member,
+  ];
+}
+
 /// 团队协作对话：成员间消息以主对话一致的气泡与元信息渲染。
 ///
 /// 只做展示与发送，不承担目标/成员/任务板等管理动作——那些留在团队管理区。
@@ -99,8 +115,11 @@ class _AssistantTeamConversationViewState
 
   bool get _canSend =>
       !widget.busy &&
-      widget.recipient.isNotEmpty &&
-      _input.text.trim().isNotEmpty;
+      _input.text.trim().isNotEmpty &&
+      teamRecipients(
+        widget.members,
+        widget.currentMemberId,
+      ).any((member) => member.id == widget.recipient);
 
   Future<void> _send() async {
     if (!_canSend) return;
@@ -116,10 +135,8 @@ class _AssistantTeamConversationViewState
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final List<AssistantTeamMember> others = <AssistantTeamMember>[
-      for (final AssistantTeamMember member in widget.members)
-        if (member.id != widget.currentMemberId) member,
-    ];
+    final others = teamRecipients(widget.members, widget.currentMemberId);
+    final bool canCompose = !widget.busy && others.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -127,7 +144,7 @@ class _AssistantTeamConversationViewState
           child: widget.messages.isEmpty
               ? Center(
                   child: Text(
-                    '还没有团队消息。选择接收人后发送第一条。',
+                    canCompose ? '还没有团队消息。选择接收人后发送第一条。' : '还没有团队消息。',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -146,17 +163,18 @@ class _AssistantTeamConversationViewState
                     itemBuilder: (BuildContext context, int index) {
                       final AssistantTeamMessage message =
                           widget.messages[index];
+                      final author = _memberOf(message.fromMemberId);
                       return _TeamMessageBubble(
                         message: message,
                         fromName: _nameOf(message.fromMemberId),
                         toName: _nameOf(message.toMemberId),
                         isMine: message.fromMemberId == widget.currentMemberId,
-                        onOpenAuthor: () {
-                          final AssistantTeamMember? author = _memberOf(
-                            message.fromMemberId,
-                          );
-                          if (author != null) widget.onOpenMember?.call(author);
-                        },
+                        onOpenAuthor:
+                            author == null ||
+                                author.isLead ||
+                                widget.onOpenMember == null
+                            ? null
+                            : () => widget.onOpenMember!(author),
                       );
                     },
                   ),
@@ -184,9 +202,11 @@ class _AssistantTeamConversationViewState
                   Expanded(
                     child: DropdownButtonFormField<String>(
                       key: const ValueKey<String>('team-recipient'),
-                      initialValue: widget.recipient.isEmpty
-                          ? null
-                          : widget.recipient,
+                      initialValue:
+                          others.any((member) => member.id == widget.recipient)
+                          ? widget.recipient
+                          : null,
+                      isExpanded: true,
                       isDense: true,
                       decoration: const InputDecoration(
                         isDense: true,
@@ -196,15 +216,19 @@ class _AssistantTeamConversationViewState
                           vertical: 8,
                         ),
                       ),
-                      hint: const Text('选择成员'),
+                      hint: Text(others.isEmpty ? '暂无可用收件人' : '选择成员'),
                       items: <DropdownMenuItem<String>>[
                         for (final AssistantTeamMember member in others)
                           DropdownMenuItem<String>(
                             value: member.id,
-                            child: Text(member.name),
+                            child: Text(
+                              member.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                       ],
-                      onChanged: widget.busy
+                      onChanged: !canCompose
                           ? null
                           : (String? value) =>
                                 widget.onRecipientChanged(value ?? ''),
@@ -221,7 +245,7 @@ class _AssistantTeamConversationViewState
                       padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
                       child: AssistantComposerInput(
                         controller: _input,
-                        enabled: !widget.busy,
+                        enabled: canCompose,
                         hintText: '给团队成员发消息…',
                         onSubmit: () => unawaited(_send()),
                       ),
@@ -260,7 +284,7 @@ class _TeamMessageBubble extends StatelessWidget {
   final AssistantTeamMessage message;
   final String fromName, toName;
   final bool isMine;
-  final VoidCallback onOpenAuthor;
+  final VoidCallback? onOpenAuthor;
 
   @override
   Widget build(BuildContext context) {

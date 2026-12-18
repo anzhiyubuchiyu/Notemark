@@ -518,9 +518,13 @@ final _workspaceTools = [
   ),
   _tool(
     'list_conversations',
-    '浏览当前空间的 AI 会话，或按标题搜索。',
+    '按创建顺序从新到旧分页浏览当前空间的 AI 会话，或按标题搜索。hasMore 时以 nextOffset 续读。',
     discoveryGroup: '会话',
-    fields: {'limit': _int, 'query': _text},
+    fields: {
+      'limit': {..._int, 'minimum': 1, 'maximum': 100, 'default': 30},
+      'offset': _offset,
+      'query': _text,
+    },
     actions: {
       'list': ('list_conversations', []),
       'search': ('search_conversations', ['query']),
@@ -529,9 +533,27 @@ final _workspaceTools = [
   ),
   _tool(
     'read_conversation_history',
-    '查看指定会话的历史记录，默认当前会话。',
+    '查看会话记录，按时间分页读取历史消息及工具调用。默认当前会话。hasMore 时保留筛选参数，'
+        '用 nextOffset 和 nextContentOffset（缺省 0）分别续读到 offset 和 contentOffset。',
     discoveryGroup: '会话',
-    fields: {'conversationId': _text},
+    fields: {
+      'conversationId': _text,
+      'limit': {..._int, 'minimum': 1, 'maximum': 100, 'default': 30},
+      'offset': _offset,
+      'role': _choice(['user', 'assistant', 'tool', 'system']),
+      'toolName': _text,
+      'toolCallId': _text,
+      'errorsOnly': _flag,
+      'includeToolArguments': {..._flag, 'description': '附带脱敏的调用参数，默认关闭。'},
+      'includeToolResults': {..._flag, 'description': '读取工具消息的脱敏正文，默认关闭。'},
+      'maxBytes': {
+        ..._int,
+        'minimum': 1024,
+        'maximum': 49152,
+        'default': 16384,
+      },
+      'contentOffset': _offset,
+    },
   ),
   _tool(
     'manage_conversation',
@@ -645,26 +667,22 @@ final _agentTask = <String, _Schema>{
   'task': _text,
   'name': _hint('字母开头，限小写字母、数字和连字符，最多 32 字符'),
   'attachments': _array(_text),
+  'context_from': _hint('lead（默认）、none 或当前会话已结束的代理名、agent_id、run_id'),
+  'context_mode': _choice([
+    'task_only',
+    'user_history',
+    'handoff',
+  ], '默认继承主会话用户消息，其他运行默认交接结果'),
+  'write_scopes': _array(_hint('工作区相对路径前缀，用于提示冲突')),
 };
 
 final _Fields _subAgentFields = {
-  'action': _choice(['run', 'delegate']),
-  ..._agentTask,
-  'persistent': _flag,
-  'fork_from': _hint('继承指定代理已完成的上下文，none 为空，默认父会话'),
   'tasks': _array(
     _object(_agentTask, ['task']),
     min: 1,
     max: maxSubAgentDispatchesPerTurn,
   ),
 };
-
-bool hasValidSubAgentFields(
-  Map<String, dynamic> args, {
-  Iterable<Map<String, dynamic>> tasks = const [],
-}) =>
-    args.keys.every(_subAgentFields.containsKey) &&
-    tasks.every((task) => task.keys.every(_agentTask.containsKey));
 
 final _collaborationTools = [
   _tool(
@@ -741,8 +759,21 @@ final _collaborationTools = [
     required: ['name'],
   ),
   _tool(
+    'team.manage_member',
+    '负责人添加、停用或恢复常驻成员。添加后处于空闲状态。',
+    mutating: true,
+    fields: {
+      'action': _choice(['add', 'disable', 'enable']),
+      'member_id': _text,
+      'name': _text,
+      'role': _hint('分工说明'),
+      'write_scopes': _array(_text),
+    },
+    required: ['action'],
+  ),
+  _tool(
     'team.create_task',
-    '登记共享任务、验收标准和依赖。分配任务不会唤醒成员。',
+    '登记共享任务、验收标准和依赖。notify 默认关闭，开启后在依赖完成时通知负责人指定的成员。',
     mutating: true,
     fields: {
       'title': _text,
@@ -750,12 +781,13 @@ final _collaborationTools = [
       'depends_on': _array(_text),
       'write_scopes': _array(_hint('工作区相对路径前缀，用于提示冲突')),
       'assigned_to': _text,
+      'notify': _flag,
     },
     required: ['title'],
   ),
   _tool(
     'team.update_task',
-    '按最新任务版本认领、推进或编辑任务。reassign 指定 owner，空串释放。',
+    '按最新版本推进。成员 submit 提交，负责人 complete 验收。reassign 指定 owner，release 释放。',
     mutating: true,
     fields: {
       'task_id': _text,
@@ -763,6 +795,8 @@ final _collaborationTools = [
       'action': _choice([
         'claim',
         'start',
+        'block',
+        'submit',
         'complete',
         'release',
         'reopen',
@@ -772,6 +806,7 @@ final _collaborationTools = [
       'title': _text,
       'description': _text,
       'owner': _text,
+      'notify': _flag,
     },
     required: ['task_id', 'expected_revision', 'action'],
   ),
@@ -806,31 +841,44 @@ final _collaborationTools = [
       'message': _text,
       'attachments': _array(_text),
       'kind': _choice(['text', 'taskAssignment', 'completion', 'goalUpdate']),
+      'remaining_issues': _array(
+        _hint('向 lead 提交 completion 时说明遗留问题'),
+        max: 16,
+      ),
     },
     required: ['agent', 'message'],
   ),
   _tool(
     'sub_agent',
-    'run 传 task，delegate 传独立任务数组 tasks。自动继承主代理权限和可派工具，附件用 id。'
-        'persistent 仅用于 run，常驻成员使用自己的团队会话，不接受 fork_from。',
+    '用 tasks 派发一个或多个独立临时任务，继承本轮可派权限。附件传 id。常驻成员用团队管理工具。',
     fields: _subAgentFields,
-    required: ['action'],
+    required: ['tasks'],
+  ),
+  _tool(
+    'agent_result',
+    '按 run_id 分页读取已结束运行的交付正文和宿主证据。next_offset 用作 offset。',
+    fields: {
+      'run_id': _text,
+      'offset': _offset,
+      'limit': {..._int, 'minimum': 1, 'maximum': 8192, 'default': 2048},
+    },
+    required: ['run_id'],
   ),
   _tool(
     'interrupt_agent',
-    '请求指定代理停止本轮，不删除已有结果。',
-    fields: {'agent': _text},
-    required: ['agent'],
+    '仅请求停止指定运行。停止不删除已有结果。',
+    fields: {'run_id': _text},
+    required: ['run_id'],
   ),
   _tool(
     'wait_agent',
-    '按名称、路径或标识等待代理，省略时等待任一运行。settled 在结束或收到新汇报时返回，'
-        '请看 finished 判断是否结束。progress 等待任意进展。',
+    '等待指定 run_ids，省略时等待当前活跃运行。默认任一运行汇报或结束即返回，finished 只等终态。超时不取消。',
     fields: {
-      'agent_id': _text,
-      'until': _choice(['settled', 'progress']),
+      'run_ids': _array(_text),
+      'mode': _choice(['any', 'all']),
+      'until': _choice(['report', 'progress', 'finished']),
       'include_text': _flag,
-      'timeout_ms': {..._int, 'maximum': 300000, 'default': 60000},
+      'timeout_ms': {..._offset, 'maximum': 300000, 'default': 60000},
     },
   ),
 ];
@@ -839,6 +887,7 @@ final desktopToolSpecsByName = {
   for (final spec in desktopToolSpecs) spec.name: spec,
 };
 final desktopAssistantTools = [for (final spec in desktopToolSpecs) spec.tool];
+
 /// 动作名只在宿主内解析，不单独注册给模型。跨域操作由执行器再校验目标实体。
 AssistantToolSpec? desktopToolSpec(String name) =>
     desktopToolSpecsByName[name] ??

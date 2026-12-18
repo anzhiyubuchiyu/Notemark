@@ -576,6 +576,10 @@ class PiWorkerGateway
         case 'request':
           unawaited(_hostRequest(run, frame));
         case 'model_started':
+          final payload = frame['payload'];
+          if (payload is Map && payload['wire'] is Map<String, dynamic>) {
+            run.pendingWire = payload['wire'] as Map<String, dynamic>;
+          }
           run.onModelStarted?.call();
         case 'model_received':
           run.onModelReceived?.call();
@@ -836,6 +840,33 @@ class PiWorkerGateway
     return completer.future;
   }
 
+  // 本地取消或 worker 异常退出后不会再收到 wire 回调。
+  Future<void> _recordInterruptedWire(_PiRun run) async {
+    final wire = run.pendingWire;
+    run.pendingWire = null;
+    if (wire == null || onWireRecord == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final reason = run.cancellation?.isCancelled == true
+        ? 'aborted'
+        : 'interrupted';
+    try {
+      await onWireRecord!(
+        run.conversationId,
+        AssistantWireRecord.fromJson({
+          ...wire,
+          'createdMs': now,
+          'diagnostics': {
+            ...?wire['diagnostics'] as Map<String, dynamic>?,
+            'stopReason': reason,
+            'endedMs': now,
+          },
+        }),
+      ).timeout(requestTimeout);
+    } on Object {
+      _diag('未能保存中断请求摘要。');
+    }
+  }
+
   Future<void> _hostRequest(_PiRun run, Map<String, dynamic> frame) async {
     final String method = frame['method'] as String? ?? '';
     final Map<String, dynamic> payload = Map<String, dynamic>.from(
@@ -942,21 +973,11 @@ class PiWorkerGateway
             if (next != null && next.trim().isNotEmpty) 'message': next.trim(),
           };
         case 'wire':
-          final record = AssistantWireRecord(
-            createdMs: DateTime.now().millisecondsSinceEpoch,
-            method: payload['method'] as String? ?? 'POST',
-            url: payload['url'] as String? ?? '',
-            requestHeaders: Map<String, String>.from(
-              payload['requestHeaders'] as Map? ?? {},
-            ),
-            requestBody: payload['requestBody'] as String? ?? '',
-            responseBody: payload['responseBody'] as String? ?? '',
-            statusCode: (payload['statusCode'] as num?)?.toInt(),
-            responseHeaders: Map<String, String>.from(
-              payload['responseHeaders'] as Map? ?? {},
-            ),
-            error: payload['error'] as String?,
-          );
+          final record = AssistantWireRecord.fromJson({
+            ...payload,
+            'createdMs': DateTime.now().millisecondsSinceEpoch,
+          });
+          run.pendingWire = null;
           await _awaitHostRequest<void>(run, limit, timeoutMessage, () async {
             await onWireRecord?.call(run.conversationId, record);
           });
@@ -1272,6 +1293,7 @@ class PiWorkerGateway
       }
       _runs.remove(run.id);
       run.finish();
+      unawaited(_recordInterruptedWire(run));
     }
   }
 
@@ -1346,6 +1368,7 @@ class PiWorkerGateway
     } finally {
       _runs.remove(run.id);
       run.finish();
+      unawaited(_recordInterruptedWire(run));
     }
   }
 
@@ -1705,7 +1728,10 @@ class PiWorkerGateway
       return const <AssistantSlashCommand>[];
     }
     final Map<String, dynamic>? payload =
-        await _probeFrameRaw<Map<String, dynamic>>('slashCommands', _sessionJson(session));
+        await _probeFrameRaw<Map<String, dynamic>>(
+          'slashCommands',
+          _sessionJson(session),
+        );
     if (payload == null) return const <AssistantSlashCommand>[];
     return <AssistantSlashCommand>[
       for (final Map<String, dynamic> row in collect(payload))
@@ -1794,6 +1820,7 @@ class _PiRun {
   final Future<List<AssistantMessage>> Function()? prepareInject;
   final Future<void> Function(AssistantMessage)? onMessage;
   final void Function()? onModelStarted, onModelReceived;
+  Map<String, dynamic>? pendingWire;
 
   /// 无帧进展的最长等待；为空表示不启用停滞看门狗（如 compact / reset）。
   final Duration? watchdogTimeout;

@@ -210,6 +210,51 @@ void main() {
     }
   });
 
+  test('同名会话在两个空间可分别恢复运行和建团，状态与交付互不影响', () async {
+    final db = NotemarkDatabase.openSpace(paths.databaseFile('s2'));
+    try {
+      await SqliteAssistantRepository(db)
+          .createConversation(id: leadConv, title: '另一空间', nowMs: 1);
+    } finally {
+      db.close();
+    }
+    for (final space in ['s1', 's2']) {
+      final team = await service.createTeam(
+        spaceId: space,
+        conversationId: leadConv,
+        projectId: '',
+        name: '协作',
+        config: config,
+      );
+      final member = await service.addTeamMember(
+        spaceId: space,
+        teamId: team.id,
+        name: 'reviewer',
+      );
+      final snapshot = await service.teamSnapshot(space, leadConv);
+      expect(snapshot.members.where((m) => !m.isLead).single.id, member.id);
+      final registry = service.subAgentRegistryFor(space);
+      registry.registerStart(
+        'shared-id',
+        conversationId: leadConv,
+        agentName: 'helper',
+      );
+      registry.registerResult(
+        AssistantSubAgentResult(
+          id: 'shared-id',
+          text: space,
+          toolCalls: 0,
+          cancelled: false,
+        ),
+      );
+    }
+    for (final space in ['s1', 's2']) {
+      final registry = service.subAgentRegistryFor(space);
+      expect(registry.runText('shared-id'), space);
+      expect(registry.idsOfKind(AssistantSubAgentKind.team), hasLength(1));
+    }
+  });
+
   for (final partial in ['已核对第一项', '']) {
     test('成员提前收尾时通知负责人并保留停止原因，部分正文长度 ${partial.length}', () async {
       final gateway = ScriptedTeamGateway();
@@ -244,7 +289,10 @@ void main() {
       expect(reports.single.body, contains('提前收尾'));
       expect(reports.single.body, contains('达到输出上限'));
       if (partial.isNotEmpty) expect(reports.single.body, contains(partial));
-      expect(service.subAgentRegistry.result(member.id)?.stopReason, '达到输出上限');
+      expect(
+        service.subAgentRegistryFor(spaceId).result(member.id)?.stopReason,
+        '达到输出上限',
+      );
     });
   }
 
@@ -304,6 +352,7 @@ void main() {
       title: '复核',
       description: '检查输入框',
       assignedTo: member.id,
+      notify: true,
     );
     await done.future.timeout(const Duration(seconds: 5));
     await awaitMemberNotBusy(member.id);
@@ -380,6 +429,7 @@ void main() {
       title: '检查数据',
       description: '验证完整会话',
       assignedTo: member.id,
+      notify: true,
     );
     await done.future;
     await awaitMemberNotBusy(member.id);
@@ -392,8 +442,8 @@ void main() {
       ),
       hasLength(1),
     );
-    expect(service.subAgentRegistry.contains(lead.id), isFalse);
-    final history = service.subAgentRegistry.history(member.id);
+    expect(service.subAgentRegistryFor(spaceId).contains(lead.id), isFalse);
+    final history = service.subAgentRegistryFor(spaceId).history(member.id);
     expect(
       history.where((m) => m.role == AssistantRole.tool).single.content,
       '完整工具结果',
@@ -415,14 +465,19 @@ void main() {
     addTearDown(restored.dispose);
     await restored.restoreSubAgents(spaceId, leadConv);
     expect(
-      restored.subAgentRegistry.idsOfKind(AssistantSubAgentKind.team),
+      restored
+          .subAgentRegistryFor(spaceId)
+          .idsOfKind(AssistantSubAgentKind.team),
       contains(member.id),
     );
     expect(
-      restored.subAgentRegistry.history(member.id).map((m) => m.toJson()),
+      restored
+          .subAgentRegistryFor(spaceId)
+          .history(member.id)
+          .map((m) => m.toJson()),
       history.map((m) => m.toJson()),
     );
-    expect(restored.subAgentRegistry.contains(lead.id), isFalse);
+    expect(restored.subAgentRegistryFor(spaceId).contains(lead.id), isFalse);
   });
 
   test('项目团队会话继承项目查询工具并在项目目录执行', () async {
@@ -540,7 +595,14 @@ void main() {
     expect(projected.containsKey('messages'), isFalse);
     final Map<String, dynamic> member =
         (projected['members'] as List<dynamic>).first as Map<String, dynamic>;
-    expect(member.keys.toSet(), <String>{'id', 'name', 'role', 'status'});
+    expect(member.keys.toSet(), <String>{
+      'id',
+      'name',
+      'role',
+      'status',
+      'duties',
+      'write_scopes',
+    });
     expect((projected['team'] as Map<String, dynamic>).keys.toSet(), <String>{
       'id',
       'name',
@@ -628,7 +690,7 @@ void main() {
     );
     await memberRan.future.timeout(const Duration(seconds: 5));
     expect(
-      service.subAgentRegistry.kindOf(member.id),
+      service.subAgentRegistryFor(spaceId).kindOf(member.id),
       AssistantSubAgentKind.team,
       reason: '成员运行记录必须与名册同种，否则注册直接抛错',
     );
@@ -746,17 +808,18 @@ void main() {
       final Map<String, dynamic> created =
           jsonDecode(rawTeam) as Map<String, dynamic>;
       expect(created['id'], isNotEmpty);
-      // 成员创建不再是模型工具：改由宿主在需要待命成员时直接建。
-      await service.addTeamMember(
-        spaceId: spaceId,
-        teamId: created['id'] as String,
-        name: 'A',
-      );
-      await service.addTeamMember(
-        spaceId: spaceId,
-        teamId: created['id'] as String,
-        name: 'B',
-      );
+      for (final name in ['A', 'B']) {
+        final added = jsonDecode(
+          await ctx.execute('team.manage_member', {
+            'action': 'add',
+            'name': name,
+            'role': '复核',
+            'write_scopes': ['lib/$name'],
+          }),
+        );
+        expect(added['status'], 'idle', reason: added.toString());
+        expect(added['member_id'], isNotEmpty);
+      }
       final Map<String, dynamic> snap = await snapshotViaTool(ctx);
       final List<dynamic> members = toolMembers(snap);
       final String aId = toolMemberId(members, 'A');
@@ -833,6 +896,7 @@ void main() {
           'title': '撰写验收报告',
           'description': 'A 完成后回报 lead 并同步 B',
           'assigned_to': aId,
+          'notify': true,
         },
       );
       final Map<String, dynamic> task =
@@ -1364,7 +1428,7 @@ void main() {
         argumentsJson: '{"agent":"all","message":"子代理不应发送"}',
       ),
     );
-    expect(teamDenied, contains('不允许给其他 agent 发消息'));
+    expect(jsonDecode(teamDenied)['code'], 'permission_denied');
     final String noteDenied = await plainSub.execute(
       const AssistantToolCall(
         id: 'note-denied',

@@ -151,6 +151,27 @@ const search = (query, limit) => ({ toolCall: { id: 'find-' + query, name: 'tool
 const call = (name, args = {}) => ({ toolCall: { id: 'call-' + name, name, arguments: args } });
 const callbacks = recorder => recorder.calls.filter(c => c.method === 'tool').map(c => c.payload.name);
 
+test('Windows 命令提示随实际 Shell 可用性变化', async t => {
+  const { payload, requests, run } = await scenario(t);
+  await run('只读');
+  assert.doesNotMatch(messages(requests[0]), /-Encoding UTF8/);
+  payload.builtinTools = ['powershell', 'bash'];
+  await run('命令');
+  assert.equal(messages(requests[1]).includes('-Encoding UTF8'), process.platform === 'win32');
+});
+
+test('精确工具名仅加载本项，重复查找不激活相邻工具', async t => {
+  const { payload, requests, run } = await scenario(t, (_, i) => [
+    search('read_notes'), { toolCall: { ...search('read_notes', 8).toolCall, id: 'again' } },
+  ][i]);
+  payload.toolSearch = true;
+  payload.request.tools.push(notes, writeNote, todos, { ...notes, name: 'read_notes_archive' });
+  await run('精确查找');
+  for (const index of [1, 2]) {
+    assert.deepEqual(tools(requests[index]).filter(n => n.startsWith('read_')), ['read_notes']);
+  }
+});
+
 test('全量模式直接声明业务工具，按需模式只推迟已分组工具，分组变化立即生效', async t => {
   const { payload, requests, run } = await scenario(t);
   payload.request.tools.push(notes, tool('codebase_search_graph'), tool('sub_agent'), tool('team.snapshot'));

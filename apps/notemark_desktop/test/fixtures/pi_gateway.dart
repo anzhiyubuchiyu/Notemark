@@ -26,7 +26,10 @@ Future<void> main(List<String> args) async {
         ? AssistantPermissionMode.fullAccess
         : AssistantPermissionMode.readonly,
   );
+  final wires = <AssistantWireRecord>[];
   final gateway = PiWorkerGateway(
+    onWireRecord: (_, record) async =>
+        wires.add(AssistantWireRecord.fromJson(record.toJson())),
     config: config(true),
     workerScript: bundle,
     nodeExecutable: node,
@@ -82,6 +85,15 @@ Future<void> main(List<String> args) async {
     }
     await run('技能与检索', r'$review 搜索笔记');
     await run('技能与检索', '换一个问题');
+    if (wires.isEmpty ||
+        wires.any((w) => w.diagnostics?['stopReason'] == null) ||
+        !wires.any(
+          (w) => (w.diagnostics?['calls'] as List).any(
+            (c) => c['name'] == 'read_notes' && c['state'] == 'success',
+          ),
+        )) {
+      throw StateError('模型请求缺少摘要或未关联已执行的工具');
+    }
     if (recorder.calls.length != 1 || recorder.calls.single != 'read_notes') {
       throw StateError('宿主调用异常 ${recorder.calls}');
     }

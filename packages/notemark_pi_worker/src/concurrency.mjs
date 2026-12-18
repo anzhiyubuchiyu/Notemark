@@ -8,22 +8,17 @@
  *
  * 本模块把两层机制叠在 Pi 内置文件工具外面（与 commands.mjs 的 withCommandTracking 同一接入点）：
  *
- * - 认领锁（advisory，非阻塞）：写入前先声明目标路径，被别的存活会话占用时直接拒绝、
- *   让模型改做其它文件或稍后重试，而不是挂起等锁。认领带租约（lease），过期自动失效，
- *   不会因为会话崩溃或忘记释放而永久挡住别人。
+ * - 认领锁（advisory，非阻塞）：写入中独占目标路径，直到实际执行结束。单独认领受租约限制。
  * - 乐观并发（CAS）：read 时把「读到的那一版」的内容哈希记入本会话的版本账本；write / edit
- *   前比对磁盘现状，若已不是自己读过的那一版就拒绝写入，提示重新读取，绝不静默覆盖。
+ *   前比对磁盘现状，若已不是自己读过的那一版就拒绝写入，提示重新读取。
  *
- * 分工：认领锁把「两个会话同时写」的概率压到很低（避免白干与互踩），CAS 则在真正落笔那一刻
- * 兜底——包括不检查认领的非协作写者（应用内编辑器、人工、其它工具），只有 CAS 能拦住它们。
- *
- * 已知边界：CAS 校验与 Pi 内置工具自身的读取写入之间仍有极短窗口；由于写入都经过本层且
- * 认领在进程内是同步裁决的，该窗口在单 worker 进程内可忽略。跨进程的非协作写者由 CAS
- * 的内容哈希兜住。
+ * Pi 排队或计算编辑结果期间，外部编辑器仍可保存文件。落笔前复核磁盘版本，完成后再核对
+ * 实际写入的内容。检查和写入并非跨进程原子操作，不能完全排除外部程序同时改写。
  */
 
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -103,10 +98,9 @@ export function fileGuardEnabledOf(value) {
 /**
  * 一个 worker 进程内共享的并发控制状态。
  *
- * - `claims`：路径 → { owner, expiresAt }。认领以「路径」为键，跨会话共享；
+ * - `claims`：路径 → { owner, expiresAt, writing }。认领以「路径」为键，跨会话共享；
  * - `ledger`：会话 + 路径 → { sha256, size, at }，记录每个会话读到（或写入）的那一版；
- * - 认领与版本都只存在内存里，随 worker 进程生命周期；跨进程的一致性由写入时的内容哈希 CAS
- *   保证，不依赖内存状态。
+ * - `unverified`：上次写入无法核实的会话与路径，覆盖现存文件前需要先重新读取。
  */
 export class WorkspaceGuard {
   constructor({ clock = Date.now, leaseMs = DEFAULT_LEASE_MS, requireReadBeforeEdit = false } = {}) {
@@ -117,13 +111,14 @@ export class WorkspaceGuard {
     this.requireReadBeforeEdit = requireReadBeforeEdit;
     this.claims = new Map();
     this.ledger = new Map();
+    this.unverified = new Set();
   }
 
   /** 惰性回收：路径上的认领若已过期则移除，返回当前仍有效的认领。 */
   _liveClaim(absPath) {
     const key = claimKeyOf(absPath);
     const claim = this.claims.get(key);
-    if (claim && claim.expiresAt <= this.clock()) {
+    if (claim && !claim.writing && claim.expiresAt <= this.clock()) {
       this.claims.delete(key);
       return undefined;
     }
@@ -133,16 +128,15 @@ export class WorkspaceGuard {
   /**
    * 认领一个路径。
    *
-   * 同一持有者重复认领等于续租；被别的存活持有者占用时返回 `{ ok: false, owner }`，
-   * 由调用方拒绝本次写入并给出可读原因。认领是 advisory：不做强制文件系统加锁，
-   * 只约束检查本层的写者。
+   * 单独认领时同一持有者可以续租。工具在执行期间独占路径，同一会话并发调用也不得
+   * 提前通过 CAS，避免 Pi 排队期间基线变化。写入结束后由调用方在 finally 释放。
    */
-  claim(absPath, owner) {
+  claim(absPath, owner, { writing = false } = {}) {
     const existing = this._liveClaim(absPath);
-    if (existing && existing.owner !== owner) {
+    if (existing && (existing.owner !== owner || existing.writing)) {
       return { ok: false, owner: existing.owner };
     }
-    this.claims.set(claimKeyOf(absPath), { owner, expiresAt: this.clock() + this.leaseMs });
+    this.claims.set(claimKeyOf(absPath), { owner, expiresAt: this.clock() + this.leaseMs, writing });
     return { ok: true };
   }
 
@@ -157,7 +151,9 @@ export class WorkspaceGuard {
 
   /** 记录某会话读到的版本，作为后续写入的 CAS 基线。 */
   recordRead(owner, absPath, sha256, size) {
-    this.ledger.set(ledgerKeyOf(owner, absPath), { sha256, size, at: this.clock() });
+    const key = ledgerKeyOf(owner, absPath);
+    this.unverified.delete(key);
+    this.ledger.set(key, { sha256, size, at: this.clock() });
   }
 
   /** 取某会话对某路径的版本基线；没有则返回 undefined。 */
@@ -167,7 +163,7 @@ export class WorkspaceGuard {
 
   /** 写入成功后刷新该会话的版本基线。 */
   commitWrite(owner, absPath, sha256, size) {
-    this.ledger.set(ledgerKeyOf(owner, absPath), { sha256, size, at: this.clock() });
+    this.recordRead(owner, absPath, sha256, size);
   }
 
   /** 当前磁盘上某文件的版本；文件不存在返回 `{ exists: false }`。 */
@@ -183,6 +179,83 @@ export class WorkspaceGuard {
     }
     return { exists: true, sha256: sha256Of(buffer), size: buffer.length };
   }
+}
+
+const diskOperations = {
+  access: path => access(path, constants.R_OK | constants.W_OK),
+  readFile: path => readFile(path),
+  mkdir: async dir => { await mkdir(dir, { recursive: true }); },
+  writeFile: (path, content) => writeFile(path, content, 'utf8'),
+};
+
+/** 每次调用独立记录 Pi 最终交给文件系统的字节，保留其编辑、换行和写队列语义。 */
+export function observeFileMutation(operations = diskOperations) {
+  const mutation = {
+    status() {
+      if (!mutation.started) return '本次未写入文件，请重新 read 核对后再修改。';
+      if (mutation.verified) return '文件已写入，请重新 read 核对后再修改。';
+      return '写入结果尚未核实，文件仍可能改变，请稍后重新 read 核对后再修改。';
+    },
+    operations: {
+      ...operations,
+      async writeFile(path, content) {
+        await mutation.beforeWrite(path);
+        if (mutation.signal?.aborted) throw new Error('Operation aborted');
+        mutation.started = true;
+        await operations.writeFile(path, content);
+        mutation.written = { path, sha256: sha256Of(content), size: Buffer.byteLength(content) };
+      },
+    },
+  };
+  return mutation;
+}
+
+/** Pi 在落笔后仍会检查信号并抛错，只有实际写入且内容复核一致才更新账本和来源。 */
+async function executeMutation(execute, args, guard, context, owner, absolutePath, current) {
+  const { mutation, run } = context;
+  const [toolCallId, params, signal, onUpdate, ctx] = args;
+  const effectiveSignal = run?.signal && signal ? AbortSignal.any([run.signal, signal]) : signal ?? run?.signal;
+  mutation.signal = effectiveSignal;
+  mutation.beforeWrite = async path => {
+    if (claimKeyOf(path) !== claimKeyOf(absolutePath)) {
+      throw new Error('写入路径与认领路径不一致，本次未写入，请重新 read 核对路径。');
+    }
+    const latest = await guard.currentHash(path);
+    if (latest.sha256 !== current.sha256) {
+      guard.unverified.add(ledgerKeyOf(owner, absolutePath));
+      await noteFileSource(run, toolCallId, path, latest.sha256, true);
+      throw new Error(`文件 ${params.path} 在写入前已被修改，请重新 read 该文件后再修改。`);
+    }
+  };
+  let result, failure;
+  try {
+    result = await execute(toolCallId, params, effectiveSignal, onUpdate, ctx);
+  } catch (error) {
+    failure = error;
+  }
+  if (!mutation.started) {
+    if (failure && effectiveSignal?.aborted) {
+      throw new Error(`${failure.message}。${mutation.status()}`, { cause: failure });
+    }
+    if (failure) throw failure;
+    return result;
+  }
+  const { written } = mutation;
+  const after = written && await guard.currentHash(absolutePath).catch(() => undefined);
+  if (!written || after?.sha256 !== written.sha256) {
+    guard.unverified.add(ledgerKeyOf(owner, absolutePath));
+    const reason = failure ? `${failure.message}。` : '';
+    throw new Error(`${reason}无法核实 ${absolutePath} 的写入结果，请重新 read 核对后再修改。`, { cause: failure });
+  }
+  mutation.verified = true;
+  guard.commitWrite(owner, absolutePath, written.sha256, written.size);
+  try {
+    await run?.host('fileWritten', { path: absolutePath, sha256: written.sha256 });
+  } catch (_) { /* 宿主可能已取消运行，已核实的本地基线仍然有效。 */ }
+  if (failure || effectiveSignal?.aborted) {
+    throw new Error(`${failure?.message ?? 'Operation aborted'}。${mutation.status()}`, { cause: failure });
+  }
+  return result;
 }
 
 /**
@@ -240,11 +313,11 @@ export function withWorkspaceConcurrency(tool, guard, context) {
       const absolutePath = absoluteOf(params, ctx);
       const displayPath = String(params?.path ?? absolutePath);
 
-      const claim = guard.claim(absolutePath, owner);
+      const claim = guard.claim(absolutePath, owner, { writing: true });
       if (!claim.ok) {
         throw new Error(
-          `文件 ${displayPath} 正被另一个会话（${claim.owner || '未知'}）占用，本次写入已取消。`
-          + '请稍后重试，或先处理其它文件。',
+          `文件 ${displayPath} 正被会话（${claim.owner || '未知'}）占用，本次写入已取消。`
+          + '请稍后重新 read 核对，或先处理其它文件。',
         );
       }
 
@@ -252,6 +325,9 @@ export function withWorkspaceConcurrency(tool, guard, context) {
         const current = await guard.currentHash(absolutePath);
         const expected = owner ? guard.expectedHash(owner, absolutePath) : undefined;
 
+        if (current.exists && guard.unverified.has(ledgerKeyOf(owner, absolutePath))) {
+          throw new Error(`上次写入 ${displayPath} 的结果无法核实，请重新 read 该文件后再修改。`);
+        }
         if (expected) {
           // 磁盘现状已经不是自己读到的那一版：被别的会话、编辑器或人工改过，拒绝覆盖。
           if (!current.exists || current.sha256 !== expected.sha256) {
@@ -265,6 +341,10 @@ export function withWorkspaceConcurrency(tool, guard, context) {
           throw new Error(`修改 ${displayPath} 前请先 read 该文件，以建立并发基线。`);
         }
 
+        if (context?.mutation) {
+          const args = [toolCallId, params, signal, onUpdate, ctx];
+          return await executeMutation(execute, args, guard, context, owner, absolutePath, current);
+        }
         const result = await execute(toolCallId, params, signal, onUpdate, ctx);
         if (result?.isError || signal?.aborted || run?.signal?.aborted) { return result; }
 

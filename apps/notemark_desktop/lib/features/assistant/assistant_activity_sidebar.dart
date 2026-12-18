@@ -121,12 +121,7 @@ class _AssistantActivitySidebarState
   void initState() {
     super.initState();
     _load();
-    // 监听运行状态与团队变更。事件密集时去抖合并，不做逐事件重读与周期轮询。
-    _sub = widget.service.subAgentRegistry.summaryChanges.listen((id) {
-      final owner = widget.service.subAgentRegistry.conversationOf(id);
-      if (owner != null && owner != widget.conversationId) return;
-      _scheduleReload();
-    });
+    _listenToRuns();
     _teamSub = widget.service.teamChanges.listen((change) {
       if (change.spaceId != widget.spaceId ||
           change.conversationId != widget.conversationId) {
@@ -167,18 +162,29 @@ class _AssistantActivitySidebarState
     });
   }
 
+  void _listenToRuns() {
+    _sub?.cancel();
+    final registry = widget.service.subAgentRegistryFor(widget.spaceId);
+    _sub = registry.summaryChanges.listen((id) {
+      final owner = registry.conversationOf(id);
+      if (owner != null && owner != widget.conversationId) return;
+      _scheduleReload();
+    });
+  }
+
   @override
   void didUpdateWidget(covariant AssistantActivitySidebar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.conversationId != widget.conversationId) {
-      // 切换会话：作废在途去抖任务，立即按新会话重读。
+    final spaceChanged =
+        oldWidget.spaceId != widget.spaceId ||
+        oldWidget.service != widget.service;
+    if (spaceChanged) _listenToRuns();
+    if (spaceChanged || oldWidget.conversationId != widget.conversationId) {
+      _team = const AssistantTeamSnapshot();
+      _commands = const [];
       _reloadTimer?.cancel();
       _commandReloadTimer?.cancel();
       _load();
-      unawaited(_loadCommands());
-    }
-    if (oldWidget.spaceId != widget.spaceId) {
-      _commandReloadTimer?.cancel();
       unawaited(_loadCommands());
     }
   }
@@ -221,14 +227,12 @@ class _AssistantActivitySidebarState
         commandId: command.id,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('已停止：${command.summary}')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('已停止：${command.summary}')));
     } on Object catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('停止失败：$error')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('停止失败：$error')));
     }
     await _loadCommands();
   }
@@ -247,14 +251,12 @@ class _AssistantActivitySidebarState
           .read(terminalSessionsProvider.notifier)
           .close(session.id, reason: TerminalEndReason.closedByUser);
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('已关闭后台终端：${session.title}')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('已关闭后台终端：${session.title}')));
     } on Object catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('关闭失败：$error')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('关闭失败：$error')));
     }
   }
 
@@ -455,6 +457,7 @@ class _AssistantActivitySidebarState
                     children: <Widget>[
                       AssistantTaskTree(
                         service: widget.service,
+                        spaceId: widget.spaceId,
                         conversationId: widget.conversationId,
                         onOpenSubAgent: widget.onOpenSubAgent,
                         onOpenTeam: widget.onOpenTeam,

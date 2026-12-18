@@ -22,7 +22,7 @@ void main() {
     final names = availableDesktopTools(config)
         .map((tool) => tool.name)
         .toSet();
-    expect(names, hasLength(63));
+    expect(names, hasLength(65));
     expect(names, hasLength(desktopToolSpecs.length));
     for (final spec in desktopToolSpecs) {
       expect(spec.aliases.intersection(names), isEmpty, reason: spec.name);
@@ -389,7 +389,10 @@ void main() {
         argumentsJson: '{"name":"demo"}',
       ),
     );
-    expect(waiting, '工具正在等待你的授权。');
+    final failure = jsonDecode(waiting);
+    expect(failure['ok'], isFalse);
+    expect(failure['code'], 'confirmation_denied');
+    expect(failure['retriable'], isFalse);
   });
 
   test('命令类工具在确认后进入执行分支', () async {

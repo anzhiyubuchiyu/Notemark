@@ -27,35 +27,8 @@ void main() {
     }
   });
 
-  AssistantTeamCallbacks noopCallbacks() => AssistantTeamCallbacks(
-    createTeam: (String name, String goal) async => '{}',
-    snapshot: () async => '{}',
-    addMember: (String name) async => '{}',
-    createTask: (
-      String title,
-      String description,
-      List<String> dependsOn,
-      String assignedTo,
-      List<String> writeScopes,
-    ) async => '{}',
-    claimTask: (String taskId, int expectedRevision) async => '{}',
-    updateTask: (
-      String taskId,
-      int expectedRevision,
-      AssistantTeamTaskStatus? status,
-      String? title,
-      String? description,
-      String? ownerMemberId,
-    ) async => '{}',
-    updateGoal: (
-      String goalId,
-      int expectedRevision,
-      String? title,
-      String? description,
-      AssistantGoalStatus? status,
-    ) async => '{}',
-    updateStatus: (AssistantTeamStatus status) async => '{}',
-  );
+  AssistantTeamCallbacks noopCallbacks() =>
+      (operation, args) async => {};
 
   /// 团队能力由“是否拿到团队回调 + 空间标识”推导：给回调即有，不给就没有。
   DesktopToolExecutor executor({
@@ -102,7 +75,7 @@ void main() {
       allowWrites: false,
     );
     final String snapshot = await call(tools, 'team.snapshot', '{}');
-    expect(snapshot, '{}');
+    expect(jsonDecode(snapshot)['ok'], true);
     final String note = await call(
       tools,
       'create_note',
@@ -111,292 +84,71 @@ void main() {
     expect(note, contains('未授权'));
   });
 
-  test('create_team 透传 name/goal，忽略伪造的 team_id/from_member_id', () async {
-    String? capturedName;
-    String? capturedGoal;
-    final AssistantTeamCallbacks callbacks = noopCallbacks().copyWith(
-      createTeam: (String name, String goal) async {
-        capturedName = name;
-        capturedGoal = goal;
-        return '{"id":"t2"}';
+  test('团队操作只接受声明字段，不能伪造身份或操作名', () async {
+    final seen = <String>[];
+    final tools = executor(
+      callbacks: (operation, args) async {
+        seen.add(operation);
+        return args;
       },
     );
-    final DesktopToolExecutor tools = executor(callbacks: callbacks);
-    final String result = await call(
-      tools,
-      'team.create_team',
-      '{"name":"发布团队","goal":"完成发布","team_id":"evil","from_member_id":"evil"}',
-    );
-    expect(result, '{"id":"t2"}');
-    expect(capturedName, '发布团队');
-    expect(capturedGoal, '完成发布');
-  });
-
-  test('team.update_task 把 action 映射成状态与 owner', () async {
-    final List<String> seen = <String>[];
-    final AssistantTeamCallbacks callbacks = noopCallbacks().copyWith(
-      claimTask: (String taskId, int expectedRevision) async {
-        seen.add('claim:$taskId:$expectedRevision');
-        return '{}';
-      },
-      updateTask:
-          (
-            String taskId,
-            int expectedRevision,
-            AssistantTeamTaskStatus? status,
-            String? title,
-            String? description,
-            String? ownerMemberId,
-          ) async {
-            seen.add(
-              'update:${status?.wireName}:${ownerMemberId ?? '<null>'}:'
-              '${title ?? ''}',
-            );
-            return '{}';
-          },
-    );
-    final DesktopToolExecutor tools = executor(callbacks: callbacks);
-    await call(
-      tools,
-      'team.update_task',
-      '{"task_id":"t1","expected_revision":3,"action":"claim"}',
-    );
-    await call(
-      tools,
-      'team.update_task',
-      '{"task_id":"t1","expected_revision":3,"action":"start"}',
-    );
-    await call(
-      tools,
-      'team.update_task',
-      '{"task_id":"t1","expected_revision":3,"action":"complete"}',
-    );
-    await call(
-      tools,
-      'team.update_task',
-      '{"task_id":"t1","expected_revision":3,"action":"reopen"}',
-    );
-    await call(
-      tools,
-      'team.update_task',
-      '{"task_id":"t1","expected_revision":3,"action":"release"}',
-    );
-    await call(
-      tools,
-      'team.update_task',
-      '{"task_id":"t1","expected_revision":3,"action":"reassign",'
-          '"owner":"reviewer"}',
-    );
-    await call(
-      tools,
-      'team.update_task',
-      '{"task_id":"t1","expected_revision":3,"action":"edit","title":"新标题"}',
-    );
-    expect(seen, <String>[
-      'claim:t1:3',
-      'update:inProgress:<null>:',
-      'update:completed:<null>:',
-      'update:pending:<null>:',
-      // release 用空串清空 owner，与「不动 owner」的 null 区分。
-      'update:pending::',
-      'update:null:reviewer:',
-      'update:null:<null>:新标题',
-    ]);
-  });
-
-  test('team.update_task 拒绝未知 action', () async {
-    final DesktopToolExecutor tools = executor(allowTeam: true);
-    final Map<String, dynamic> result = jsonDecode(
-      await call(
-        tools,
+    for (final (tool, body) in [
+      ('team.create_team', '{"name":"协作","team_id":"other"}'),
+      ('team.create_task', '{"title":"检查","from_member_id":"lead"}'),
+      (
         'team.update_task',
-        '{"task_id":"t1","expected_revision":1,"action":"bogus"}',
+        '{"action":"fake","task_id":"id","expected_revision":1}',
       ),
-    ) as Map<String, dynamic>;
-    expect(result['ok'], isFalse);
-    expect(result['code'], 'invalid_action');
-  });
-
-  test('team.mode 把 action 映射成团队状态', () async {
-    final List<String> seen = <String>[];
-    final AssistantTeamCallbacks callbacks = noopCallbacks().copyWith(
-      updateStatus: (AssistantTeamStatus status) async {
-        seen.add(status.wireName);
-        return '{}';
-      },
-    );
-    final DesktopToolExecutor tools = executor(callbacks: callbacks);
-    await call(tools, 'team.mode', '{"action":"pause"}');
-    await call(tools, 'team.mode', '{"action":"resume"}');
-    await call(tools, 'team.mode', '{"action":"close"}');
-    expect(seen, <String>['paused', 'active', 'completed']);
-  });
-
-  test('team.mode 拒绝未知 action', () async {
-    final DesktopToolExecutor tools = executor(allowTeam: true);
-    final Map<String, dynamic> result = jsonDecode(
-      await call(tools, 'team.mode', '{"action":"bogus"}'),
-    ) as Map<String, dynamic>;
-    expect(result['ok'], isFalse);
-    expect(result['code'], 'invalid_action');
-  });
-
-  test('sub_agent 的 persistent 只建成员并投消息，不自己跑模型', () async {
-    final List<String> delivered = <String>[];
-    String? seenTarget;
-    AssistantTeamMessageKind? seenKind;
-    final AssistantTeamCallbacks callbacks = noopCallbacks().copyWith(
-      addMember: (String name) async =>
-          jsonEncode(<String, dynamic>{'id': 'member-x', 'name': name}),
-    );
-    final DesktopToolExecutor tools = DesktopToolExecutor(
-      paths: paths,
-      spaceId: 's1',
-      conversationId: 'lead',
-      turnId: 'turn',
-      teamSpaceId: 's1',
-      teamId: 'team-1',
-      teamMemberId: 'lead-lead',
-      teamConversationId: 'lead',
-      teamProjectId: 'p1',
-      teamIsLead: true,
-      mode: AssistantPermissionMode.readonly,
-      subAgentRegistry: AssistantSubAgentRegistry(),
-      teamCallbacks: callbacks,
-      agentMessenger:
-          (
-            String targetId,
-            String text,
-            List<String> attachmentIds,
-            AssistantTeamMessageKind kind,
-          ) async {
-            seenTarget = targetId;
-            seenKind = kind;
-            delivered.add(text);
-            return 1;
-          },
-      // 成员是子代理：派发方不再直接启动它，这个回调不该被调用。
-      subAgentStarter:
-          (task, allowed, attachmentIds, agentName, runId, forkFrom) async {
-            fail('persistent 派发不应直接启动子代理运行');
-          },
-    );
-    final Map<String, dynamic> result = jsonDecode(
+      ('team.mode', '{"action":"fake"}'),
+      ('team.manage_member', '{"action":"add","write_scopes":["../out"]}'),
+    ]) {
+      expect(
+        jsonDecode(await call(tools, tool, body))['code'],
+        'invalid_arguments',
+      );
+    }
+    expect(seen, isEmpty);
+    final result = jsonDecode(
       await call(
         tools,
-        'sub_agent',
-        '{"action":"run","task":"实现登录","name":"coder",'
-            '"persistent":true}',
-      ),
-    ) as Map<String, dynamic>;
-    expect(result['ids'], <String>['member-x']);
-    expect(seenTarget, 'member-x', reason: '任务投给刚建好的成员');
-    expect(seenKind, AssistantTeamMessageKind.taskAssignment);
-    expect(delivered, <String>['实现登录']);
-    final refused = jsonDecode(
-      await call(
-        tools,
-        'sub_agent',
-        '{"action":"run","task":"新会话","persistent":true,"fork_from":"none"}',
+        'team.create_task',
+        '{"title":"检查","assigned_to":"a","notify":true,"write_scopes":["src/a","src/./a"]}',
       ),
     );
-    expect(refused['code'], 'invalid_persistent');
-    expect(delivered, <String>['实现登录']);
+    expect(seen, ['team.create_task']);
+    expect(result['write_scopes'], ['src/a']);
+    expect(result['notify'], isTrue);
+    expect(result['assigned_to'], 'a');
   });
-
-  test('persistent 只支持 action=run，且需要团队上下文', () async {
-    // delegate + persistent：即便派发本身可用，也应先被 persistent 的形态校验拒绝。
-    final DesktopToolExecutor withTeam = DesktopToolExecutor(
-      paths: paths,
-      spaceId: 's1',
-      conversationId: 'lead',
-      turnId: 'turn',
-      teamSpaceId: 's1',
-      teamId: 'team-1',
-      teamMemberId: 'lead-lead',
-      teamConversationId: 'lead',
-      teamProjectId: 'p1',
-      teamIsLead: true,
-      mode: AssistantPermissionMode.readonly,
-      subAgentRegistry: AssistantSubAgentRegistry(),
-      teamCallbacks: noopCallbacks(),
-      agentMessenger: (
-        String targetId,
-        String text,
-        List<String> attachmentIds,
-        AssistantTeamMessageKind kind,
-      ) async => 1,
-      subAgentStarter: (
-        String task,
-        Set<String> allowed,
-        List<String> attachmentIds,
-        String? agentName,
-        String? runId,
-
-        String? forkFrom,
-      ) async => 'sub-1',
+  test('常驻成员通过专用工具管理，普通成员不能代行管理', () async {
+    final tools = executor(callbacks: (operation, args) async => args);
+    const body = '{"action":"add","name":"qa","role":"复核"}';
+    expect(
+      jsonDecode(await call(tools, 'team.manage_member', body))['role'],
+      '复核',
     );
-    final Map<String, dynamic> delegate = jsonDecode(
-      await call(
-        withTeam,
-        'sub_agent',
-        '{"action":"delegate","tasks":[{"task":"a"}],"persistent":true}',
-      ),
-    ) as Map<String, dynamic>;
-    expect(delegate['ok'], isFalse);
-    expect(delegate['code'], 'invalid_persistent');
-
-    // 没有团队上下文的执行器：persistent 明确拒绝而不是静默降级。
-    final DesktopToolExecutor noTeam = DesktopToolExecutor(
-      paths: paths,
-      spaceId: 's1',
-      conversationId: 'lead',
-      turnId: 'turn',
-      mode: AssistantPermissionMode.readonly,
-      subAgentRegistry: AssistantSubAgentRegistry(),
-      subAgentStarter: (
-        String task,
-        Set<String> allowed,
-        List<String> attachmentIds,
-        String? agentName,
-        String? runId,
-
-        String? forkFrom,
-      ) async => 'sub-1',
+    final member = executor(teamIsLead: false);
+    for (final (op, args) in [
+      ('team.manage_member', body),
+      ('team.mode', '{"action":"close"}'),
+      ('team.create_team', '{"name":"test"}'),
+      ('team.update_goal', '{"goal_id":"id","expected_revision":1}'),
+    ]) {
+      expect(
+        jsonDecode(await call(member, op, args))['code'],
+        'permission_denied',
+      );
+    }
+    expect(
+      jsonDecode(
+        await call(
+          tools,
+          'sub_agent',
+          '{"tasks":[{"task":"x"}],"persistent":true}',
+        ),
+      )['code'],
+      'invalid_arguments',
     );
-    final Map<String, dynamic> missing = jsonDecode(
-      await call(
-        noTeam,
-        'sub_agent',
-        '{"action":"run","task":"a","persistent":true}',
-      ),
-    ) as Map<String, dynamic>;
-    expect(missing['ok'], isFalse);
-    expect(missing['code'], 'missing_team');
-  });
-
-  test('team.create_task 透传 write_scopes', () async {
-    List<String>? seen;
-    final AssistantTeamCallbacks callbacks = noopCallbacks().copyWith(
-      createTask:
-          (
-            String title,
-            String description,
-            List<String> dependsOn,
-            String assignedTo,
-            List<String> writeScopes,
-          ) async {
-            seen = writeScopes;
-            return '{}';
-          },
-    );
-    final DesktopToolExecutor tools = executor(callbacks: callbacks);
-    await call(
-      tools,
-      'team.create_task',
-      '{"title":"改登录","write_scopes":["lib/auth","lib/session"]}',
-    );
-    expect(seen, <String>['lib/auth', 'lib/session']);
   });
 
   group('sub_agent 派发额度', () {
@@ -415,7 +167,8 @@ void main() {
         mode: AssistantPermissionMode.readonly,
         subAgentRegistry: registry,
         subAgentToolNames: const {'read', 'grep', 'sub_agent'},
-        subAgentStarter: (task, tools, attachments, name, runId, fork) async {
+        subAgentStarter: (assignment, tools) async {
+          final task = assignment.task;
           started.add(task);
           return 'new-${started.length}';
         },
@@ -440,7 +193,7 @@ void main() {
         );
       }
       final result = await dispatch(
-        '{"action":"delegate","tasks":[{"task":"检查界面"},{"task":"检查数据"}]}',
+        '{"tasks":[{"task":"检查界面"},{"task":"检查数据"}]}',
       );
       expect(started, isEmpty);
       expect(result['ok'], isFalse);
@@ -455,12 +208,14 @@ void main() {
           turnId: 'turn',
           task: '任务$i',
           allowedTools: const {'read', 'grep'},
+          forkFrom: jsonEncode(['lead', 'user_history']),
         );
       }
-      final reused = await dispatch('{"task":"任务0"}');
-      expect(reused['reused'], ['job-0']);
-      final refused = await dispatch('{"task":"额外任务"}');
-      expect(refused['remaining'], 0);
+      final reused = await dispatch('{"tasks":[{"task":"任务0"}]}');
+      expect(reused['runs'].single['reused'], true);
+      expect(reused['runs'].single['run_id'], 'job-0');
+      final refused = await dispatch('{"tasks":[{"task":"额外任务"}]}');
+      expect(refused['code'], 'turn_limit');
       expect(started, isEmpty);
     });
 
@@ -473,17 +228,20 @@ void main() {
         );
       }
       final result = await dispatch(
-        '{"action":"delegate","tasks":['
+        '{"tasks":['
         '{"task":"检查界面"},{"task":"检查界面"}]}',
       );
       expect(started, ['检查界面']);
-      expect(result['ids'], ['new-1', 'new-1']);
-      expect(result['reused'], ['new-1']);
+      expect((result['runs'] as List).map((r) => r['run_id']), [
+        'new-1',
+        'new-1',
+      ]);
+      expect((result['runs'] as List).map((r) => r['reused']), [false, true]);
     });
 
     test('批内任务请求单独授权时，前面的任务也不启动', () async {
       final result = await dispatch(
-        '{"action":"delegate","tasks":[{"task":"检查界面"},{"task":"其他","allowed_tools":["read"]}]}',
+        '{"tasks":[{"task":"检查界面"},{"task":"其他","allowed_tools":["read"]}]}',
       );
       expect(result['ok'], isFalse);
       expect(started, isEmpty);
@@ -496,7 +254,7 @@ void main() {
         '{"task":"乙","name":"first"}',
       ]) {
         final result = await dispatch(
-          '{"action":"delegate","tasks":[{"task":"甲","name":"first"},$second]}',
+          '{"tasks":[{"task":"甲","name":"first"},$second]}',
         );
         expect(result['ok'], isFalse);
         expect(started, isEmpty);
@@ -510,13 +268,16 @@ void main() {
         turnId: 'turn',
         task: '复核',
         allowedTools: const {'read', 'grep'},
+        forkFrom: jsonEncode(['lead', 'user_history']),
       );
-      final result = await dispatch('{"task":"复核","fork_from":"none"}');
-      expect(result['ids'], ['new-1']);
+      final result = await dispatch(
+        '{"tasks":[{"task":"复核","context_from":"none"}]}',
+      );
+      expect((result['runs'] as List).map((r) => r['run_id']), ['new-1']);
       expect(started, ['复核']);
     });
 
-    test('并行派发的两批任务共用同一轮额度', () async {
+    Future<List<Map<String, dynamic>>> parallelBatches(int size) async {
       final tools = DesktopToolExecutor(
         paths: paths,
         spaceId: 's1',
@@ -524,7 +285,8 @@ void main() {
         turnId: 'turn',
         mode: AssistantPermissionMode.readonly,
         subAgentRegistry: registry,
-        subAgentStarter: (task, tools, attachments, name, runId, fork) async {
+        subAgentStarter: (assignment, tools) async {
+          final task = assignment.task;
           await Future<void>.delayed(Duration.zero);
           registry.registerStart(task, conversationId: 'lead', turnId: 'turn');
           return task;
@@ -534,15 +296,38 @@ void main() {
         tools,
         'sub_agent',
         jsonEncode({
-          'action': 'delegate',
           'tasks': [
-            for (var i = 0; i < 4; i++) {'task': '$name-$i'},
+            for (var i = 0; i < size; i++) {'task': '$name-$i'},
           ],
         }),
       );
       final answers = await Future.wait([batch('A'), batch('B')]);
+      return [
+        for (final reply in answers) jsonDecode(reply) as Map<String, dynamic>,
+      ];
+    }
+
+    test('并行派发的两批任务共用同一轮额度', () async {
+      final answers = await parallelBatches(4);
       expect(registry.ids, hasLength(4));
-      expect(answers.where((value) => value.contains('派发额度')), hasLength(1));
+      expect(
+        answers.map((r) => r['code']),
+        unorderedEquals([null, 'turn_limit']),
+      );
+    });
+
+    test('两批均未超过本轮额度时，旧轮次仍在运行的任务占用并发位置', () async {
+      const limit = AssistantSubAgentRegistry.defaultConcurrencyLimit;
+      for (var i = 0; i < limit - 3; i++) {
+        registry.registerStart('old-$i', conversationId: 'lead', turnId: 'old');
+      }
+      final answers = await parallelBatches(2);
+      final accepted = answers.singleWhere((r) => r['ok'] == true);
+      expect(accepted['runs'], hasLength(2));
+      final rejected = answers.singleWhere((r) => r['ok'] == false);
+      expect(rejected['code'], 'capacity_exceeded');
+      expect(rejected['retriable'], isTrue);
+      expect(registry.ids, hasLength(limit - 1));
     });
 
     test('已结束的团队成员不占新一轮的一次性派发额度', () async {
@@ -561,63 +346,70 @@ void main() {
           ),
         );
       }
-      final result = await dispatch('{"task":"检查界面"}');
-      expect(result['ids'], ['new-1']);
+      final result = await dispatch('{"tasks":[{"task":"检查界面"}]}');
+      expect((result['runs'] as List).map((r) => r['run_id']), ['new-1']);
     });
   });
 
-  test('sub_agent 把 fork_from 交给宿主解析', () async {
-    String? seenFork;
-    final DesktopToolExecutor tools = DesktopToolExecutor(
+  test('上下文明确解析根会话，跨会话、运行中和未知来源整批拒绝', () async {
+    final registry = AssistantSubAgentRegistry();
+    addTearDown(registry.dispose);
+    registry.registerStart('running', conversationId: 'lead');
+    registry.registerStart('foreign', conversationId: 'other');
+    registry.registerResult(
+      const AssistantSubAgentResult(
+        id: 'foreign',
+        text: '私有',
+        toolCalls: 0,
+        cancelled: false,
+      ),
+    );
+    final started = <AgentAssignment>[];
+    final tools = DesktopToolExecutor(
       paths: paths,
       spaceId: 's1',
       conversationId: 'lead',
-      turnId: 'turn',
-      mode: AssistantPermissionMode.readonly,
-      subAgentRegistry: AssistantSubAgentRegistry(),
-      subAgentStarter:
-          (
-            String task,
-            Set<String> allowed,
-            List<String> attachmentIds,
-            String? agentName,
-            String? runId,
-            String? forkFrom,
-          ) async {
-            seenFork = forkFrom;
-            return 'sub-1';
-          },
-    );
-    await call(
-      tools,
-      'sub_agent',
-      '{"action":"run","task":"接着做","fork_from":"reviewer"}',
-    );
-    expect(seenFork, 'reviewer');
-
-    // 省略 fork_from 时保持默认（继承父会话），不传值给宿主。
-    await call(tools, 'sub_agent', '{"action":"run","task":"新任务"}');
-    expect(seenFork, isNull);
-  });
-
-  test('非 lead 的 teamIsLead 无法创建团队', () async {
-    var called = false;
-    final AssistantTeamCallbacks callbacks = noopCallbacks().copyWith(
-      createTeam: (String name, String goal) async {
-        called = true;
-        return '{}';
+      subAgentRegistry: registry,
+      subAgentStarter: (assignment, _) async {
+        started.add(assignment);
+        return 'id-${started.length}';
       },
     );
-    final DesktopToolExecutor tools = executor(
-      teamIsLead: false,
-      callbacks: callbacks,
+    for (final source in ['running', 'foreign', 'missing']) {
+      expect(
+        jsonDecode(
+          await call(
+            tools,
+            'sub_agent',
+            jsonEncode({
+              'tasks': [
+                {'task': 'a'},
+                {'task': 'b', 'context_from': source},
+              ],
+            }),
+          ),
+        )['ok'],
+        false,
+      );
+    }
+    expect(started, isEmpty);
+    final result = jsonDecode(
+      await call(
+        tools,
+        'sub_agent',
+        '{"tasks":[{"task":"a","context_from":"lead","write_scopes":["lib"]},{"task":"b","context_from":"none","write_scopes":["lib/a"]}]}',
+      ),
     );
-    final String result = await call(tools, 'team.create_team', '{"name":"x"}');
-    expect(result, contains('仅团队负责人'));
-    expect(called, isFalse);
+    expect(result['scope_conflicts'], ['lib/a']);
+    expect(started.map((a) => a.mode), ['user_history', 'task_only']);
   });
 
   test('send_message 校验空目标/正文，kind 枚举解析，附件 id 透传给投递', () async {
+    final db = NotemarkDatabase.openSpace(paths.databaseFile('s1'));
+    db.execute(
+      "INSERT INTO file_objects(id,created_at,local_path,mime_type,byte_size,sha256,payload) VALUES ('file-a',1,'','text/plain',0,'x','{}')",
+    );
+    db.close();
     String? capturedKind;
     List<String>? capturedAttachments;
     String? capturedTarget;
@@ -716,7 +508,11 @@ void main() {
       teamCallbacks: noopCallbacks(),
     );
     final String snapshotResult = await call(member, 'team.snapshot', '{}');
-    expect(snapshotResult, '{}', reason: '成员必须能读任务板，否则提示词教它认领任务却无工具可用');
+    expect(
+      jsonDecode(snapshotResult)['ok'],
+      true,
+      reason: '成员必须能读任务板，否则提示词教它认领任务却无工具可用',
+    );
     final String claim = await call(
       member,
       'team.update_task',

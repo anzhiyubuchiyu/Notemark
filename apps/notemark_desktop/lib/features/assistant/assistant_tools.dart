@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -16,101 +17,20 @@ import 'assistant_ui_tools.dart';
 import 'assistant_user_question_dialog.dart';
 import 'memory_module_init.dart';
 import 'tools/assistant_tool_catalog.dart';
+import 'tools/tool_failure.dart';
 
 export 'tools/assistant_tool_catalog.dart';
 
+part 'tools/assistant_conversation_tools.dart';
 part 'tools/assistant_tool_dispatch.dart';
 
-/// team.* 工具执行所需的宿主回调：身份已由宿主固定，args 不能冒充。
-class AssistantTeamCallbacks {
-  const AssistantTeamCallbacks({
-    required this.createTeam,
-    required this.snapshot,
-    required this.addMember,
-    required this.createTask,
-    required this.claimTask,
-    required this.updateTask,
-    required this.updateGoal,
-    required this.updateStatus,
-  });
+part 'tools/assistant_collaboration_tools.dart';
 
-  final Future<String> Function(String name, String goal) createTeam;
-  final Future<String> Function() snapshot;
-  final Future<String> Function(String name) addMember;
-  final Future<String> Function(
-    String title,
-    String description,
-    List<String> dependsOn,
-    String assignedTo,
-    List<String> writeScopes,
-  )
-  createTask;
-  final Future<String> Function(String taskId, int expectedRevision) claimTask;
-
-  /// 改任务：状态、标题、描述与 owner。
-  ///
-  /// [ownerMemberId] 为 null 表示不动 owner；空串表示清空 owner（释放任务）。
-  final Future<String> Function(
-    String taskId,
-    int expectedRevision,
-    AssistantTeamTaskStatus? status,
-    String? title,
-    String? description,
-    String? ownerMemberId,
-  )
-  updateTask;
-  final Future<String> Function(
-    String goalId,
-    int expectedRevision,
-    String? title,
-    String? description,
-    AssistantGoalStatus? status,
-  )
-  updateGoal;
-  final Future<String> Function(AssistantTeamStatus status) updateStatus;
-
-  AssistantTeamCallbacks copyWith({
-    Future<String> Function(String name, String goal)? createTeam,
-    Future<String> Function()? snapshot,
-    Future<String> Function(String name)? addMember,
-    Future<String> Function(
-      String title,
-      String description,
-      List<String> dependsOn,
-      String assignedTo,
-      List<String> writeScopes,
-    )?
-    createTask,
-    Future<String> Function(String taskId, int expectedRevision)? claimTask,
-    Future<String> Function(
-      String taskId,
-      int expectedRevision,
-      AssistantTeamTaskStatus? status,
-      String? title,
-      String? description,
-      String? ownerMemberId,
-    )?
-    updateTask,
-    Future<String> Function(
-      String goalId,
-      int expectedRevision,
-      String? title,
-      String? description,
-      AssistantGoalStatus? status,
-    )?
-    updateGoal,
-    Future<String> Function(AssistantTeamStatus status)? updateStatus,
-  }) => AssistantTeamCallbacks(
-    createTeam: createTeam ?? this.createTeam,
-    snapshot: snapshot ?? this.snapshot,
-    addMember: addMember ?? this.addMember,
-    createTask: createTask ?? this.createTask,
-    claimTask: claimTask ?? this.claimTask,
-    updateTask: updateTask ?? this.updateTask,
-    updateGoal: updateGoal ?? this.updateGoal,
-    updateStatus: updateStatus ?? this.updateStatus,
-  );
-}
+/// 团队身份绑定在闭包内，参数仅包含校验后的业务字段。
+typedef AssistantTeamCallbacks = Future<Map<String, dynamic>> Function(
+  String operation,
+  Map<String, dynamic> args,
+);
 
 /// 单条消息可携带的图片上限；工具读图分页与跨代理传图共用同一上限。
 const int maxAssistantImagesPerMessage = 8;
@@ -180,12 +100,12 @@ const String planToolInstruction = '工作清单用于完成当前任务，与�
 /// 团队负责人的角色与协作规则。
 const String teamLeadInstruction =
     '你是团队负责人。维护目标和依赖。任务中标明分工，各自写入范围应互不重叠。'
-    '任务分配不等于成员已开始行动，需行动时发明确消息。只回应需要推进的事项。';
+    '任务分配不等于成员已开始行动。notify 开启且依赖通过验收后投递。核对交付后用 complete 验收。只回应需要推进的事项。';
 
 /// 团队成员的角色与协作规则。
 const String teamMemberInstruction =
     '你是团队成员。核对目标，按任务分工和写入范围行动，不改派任务。'
-    '任务板可用时认领任务并更新进度。需要协调时联系队友。无新工作即结束，宿主会投递结果。';
+    '认领后 start，受阻时 block，完成后 submit 交由负责人验收。需要协调时联系队友。无新工作即结束，宿主会投递结果。';
 
 /// 子代理树里的身份上下文：成员自己是谁、根是谁、可以怎么联系。
 ///
@@ -203,7 +123,7 @@ String agentIdentityInstruction({
   if (isRoot) {
     buffer.write('你是主代理“$self”。核实结果并向用户交付。');
     if (canUseTeam) {
-      buffer.write('协作时明确分工和依赖，分配任务不会唤醒成员。');
+      buffer.write('协作时明确分工和依赖，分配任务默认不唤醒成员，notify 开启时依赖完成后投递。');
     }
   } else {
     buffer
@@ -270,7 +190,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
     this.agentMessenger,
     this.subAgentStarter,
     this.subAgentToolNames = const <String>{},
-    this.waitAgent,
+
     this.waitCancellation,
     DateTime Function()? clock,
   }) : mode =
@@ -370,8 +290,6 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   /// 子代理运行记录，供读取类工具查询。
   final AssistantSubAgentRegistry? subAgentRegistry;
 
-  /// 本轮经 persistent 新建的成员。成员由收件箱异步唤醒，没有父轮次标识。
-  final Set<String> _dispatchedMembers = <String>{};
   Future<void>? _dispatchTail;
 
   /// 当前执行者的 agent 标识：空串表示会话根（面向模型的 `lead`）。
@@ -389,19 +307,9 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   )?
   agentMessenger;
 
-  /// 派发子代理，工具范围来自本轮父代理可见的可派工具。
-  ///
-  /// [runId] 非空时复用该标识作为这次运行的注册键——常驻团队成员用它把运行
-  /// 落在成员记录上，而不是每次派发新建一个子代理。
-  /// [forkFrom] 指定上下文来源：`none` 为空上下文，其余按 agent 名取该代理的
-  /// 已完成轮次；null 表示沿用默认（继承父会话）。
   final Future<String> Function(
-    String task,
+    AgentAssignment assignment,
     Set<String> allowedTools,
-    List<String> attachmentIds,
-    String? agentName,
-    String? runId,
-    String? forkFrom,
   )?
   subAgentStarter;
 
@@ -409,18 +317,6 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   ///
   /// 子代理从本轮工具集继承可派工具，包含宿主直连的项目查询。
   final Set<String> subAgentToolNames;
-
-  /// 等待子代理/团队成员；仅主 agent 执行器提供，子代理与团队执行器为空。
-  ///
-  /// 参数依次为：目标 id、等待上限毫秒、等待方式（`settled`/`progress`）、
-  /// 是否附带正文摘要。
-  final Future<String> Function(
-    String agentId,
-    int timeoutMs,
-    String until,
-    bool includeText,
-  )?
-  waitAgent;
 
   /// 本轮取消句柄：等待后台运行时一并监听，用户停止后等待立即结束。
   final AssistantRunCancellation? waitCancellation;
@@ -447,13 +343,13 @@ class DesktopToolExecutor implements AssistantToolExecutor {
           request.name.substring('codebase_'.length),
         );
     if (spec == null && !request.name.startsWith('mcp.') && !isCodebase) {
-      return '未知工具：${request.name}';
+      return toolFailure('unknown_tool', '未知工具：${request.name}');
     }
     final live = currentConfig?.call();
     if (disabledToolNames.contains(request.name) ||
         live?.disabledToolNames.contains(request.name) == true ||
         spec?.disabledBy(disabledToolNames) == true) {
-      return '工具已在 AI 工具设置中禁用。';
+      return toolFailure('tool_disabled', '工具已在 AI 工具设置中禁用。');
     }
     final dataAccess = spec?.dataAccess;
     if (dataAccess != null &&
@@ -475,11 +371,12 @@ class DesktopToolExecutor implements AssistantToolExecutor {
         );
     final decision = decide(mode);
     if (decision == PermissionDecision.deny) {
-      return request.name == 'remember_memory'
+      final reason = request.name == 'remember_memory'
           ? '未授权：运行时记忆不可用。'
           : request.name.startsWith('team.')
           ? '未授权：当前成员没有团队协作权限。'
           : '未授权：当前执行模式（${mode.wireName}）不允许该操作。';
+      return toolFailure('permission_denied', reason);
     }
     if (live != null && spec?.unavailableReason(live) != null) {
       return _unauthorized;
@@ -488,7 +385,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
     try {
       call = spec?.resolve(request) ?? request;
     } on FormatException catch (error) {
-      return error.message;
+      return toolFailure('invalid_arguments', error.message);
     }
     if (call.name == 'ask_user_question') {
       final List<AssistantQuestionPrompt> questions = _questionPromptsOf(
@@ -599,7 +496,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
           await (confirmationPrompter?.call(request) ??
               Future<bool>.value(false));
       if (!approved) {
-        return '工具正在等待你的授权。';
+        return toolFailure('confirmation_denied', '未获用户授权，操作未执行。');
       }
       final latest = currentConfig?.call();
       if ((latest != null && spec?.unavailableReason(latest) != null) ||
@@ -610,7 +507,9 @@ class DesktopToolExecutor implements AssistantToolExecutor {
     if (call.name == 'read_theme' ||
         assistantUiMutationTools.contains(call.name)) {
       final AssistantUiToolBridge? bridge = uiToolBridge;
-      if (bridge == null) return '当前窗口未连接主题状态。';
+      if (bridge == null) {
+        return toolFailure('tool_unavailable', '当前窗口未连接主题状态。');
+      }
       try {
         if (call.name == 'read_theme') {
           final Map<String, dynamic> data = bridge.readTheme();
@@ -620,7 +519,10 @@ class DesktopToolExecutor implements AssistantToolExecutor {
         if (call.name == 'create_theme' || call.name == 'write_theme') {
           if (_readThemeRevision == null ||
               call.arguments['expected_revision'] != _readThemeRevision) {
-            return '请先 read_theme 并提供本轮读取的 expected_revision。';
+            return toolFailure(
+              'revision_conflict',
+              '请先 read_theme 并提供本轮读取的 expected_revision。',
+            );
           }
           final Map<String, dynamic> result = await bridge.writeTheme(
             call.arguments,
@@ -630,7 +532,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
           return jsonEncode(result);
         }
       } on FormatException catch (error) {
-        return error.message;
+        return toolFailure('invalid_arguments', error.message);
       }
     }
     if (terminalAssistantToolNames.contains(call.name)) {
@@ -726,7 +628,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
     if (isMcp || isCodebase) {
       final Future<String> Function(AssistantToolCall call)? caller = mcpCaller;
       if (caller == null) {
-        return 'MCP 工具不可用：未配置 MCP 客户端。';
+        return toolFailure('tool_unavailable', 'MCP 工具不可用：未配置 MCP 客户端。');
       }
       return caller(call);
     }
@@ -776,15 +678,17 @@ class DesktopToolExecutor implements AssistantToolExecutor {
       _notifyContentIndexChanged(request.name);
       return result;
     } on FormatException catch (error) {
-      return error.message;
+      return toolFailure('invalid_arguments', error.message);
     } finally {
       if (sharedAi == null) aiDatabase.close();
       if (sharedContent == null) database.close();
     }
   }
 
-  static String _denied(AssistantDataAccess access) =>
-      '该操作需要「${access.label}」权限，当前已在应用数据权限中关闭。';
+  static String _denied(AssistantDataAccess access) => toolFailure(
+    'permission_denied',
+    '该操作需要「${access.label}」权限，当前已在应用数据权限中关闭。',
+  );
 
   /// 内容 ID 在笔记、文档和附件关联操作之间通用，不能仅凭入口名称授权。
   Future<String?> _checkContentAccess(
@@ -823,7 +727,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
             'link_update',
             'search_links',
           }.contains(request.name)) {
-        return '内容类型不匹配：请使用${domain.label}工具。';
+        return toolFailure('type_mismatch', '内容类型不匹配：请使用${domain.label}工具。');
       }
     }
     return null;
@@ -1101,10 +1005,13 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   }) async {
     final ContentEntity? entity = await content.findById(id);
     if (entity == null) {
-      return expected == ContentKind.document ? '未找到文档：$id' : '未找到内容：$id';
+      return toolFailure(
+        'not_found',
+        expected == ContentKind.document ? '未找到文档：$id' : '未找到内容：$id',
+      );
     }
     if (entity.kind != expected) {
-      return '内容类型不匹配：${entity.kind.wireName}';
+      return toolFailure('type_mismatch', '内容类型不匹配：${entity.kind.wireName}');
     }
     final ContentBody? body = await content.readBody(id);
     return _imagePayload(
@@ -1125,13 +1032,16 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   ) async {
     final String id = (args['id'] as String?) ?? '';
     final ContentEntity? entity = await content.findById(id);
-    if (entity == null) return '未找到内容：$id';
+    if (entity == null) return toolFailure('not_found', '未找到内容：$id');
     final _EditorContentState state = await _editorState(content, entity);
     final RichTextDocument document = state.document;
     final DocumentSelection? selection = state.editor?.selection;
     final String scope = (args['scope'] as String?) ?? 'document';
     if (scope != 'document' && scope != 'selection') {
-      return 'scope 仅支持 document 或 selection。';
+      return toolFailure(
+        'invalid_arguments',
+        'scope 仅支持 document 或 selection。',
+      );
     }
     final int offset = ((args['offset'] as num?)?.toInt() ?? 0).clamp(
       0,
@@ -1209,7 +1119,8 @@ class DesktopToolExecutor implements AssistantToolExecutor {
               args['expected_snapshot_token'])
           as String?;
 
-  static const String _staleSnapshot = '编辑器快照已变化，请重新读取并生成提案。';
+  static String get _staleSnapshot =>
+      toolFailure('stale_snapshot', '编辑器快照已变化，请重新读取并生成提案。');
 
   Future<_EditorContentState> _editorState(
     SqliteContentRepository content,
@@ -1328,7 +1239,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   ) async {
     final String id = (args['id'] as String?) ?? '';
     final ContentEntity? entity = await content.findById(id);
-    if (entity == null) return '未找到内容：$id';
+    if (entity == null) return toolFailure('not_found', '未找到内容：$id');
     final _EditorContentState state = await _editorState(content, entity);
     final String? expected = _expectedSnapshot(args);
     if ((expected != null && expected != state.snapshotToken) ||
@@ -1339,8 +1250,8 @@ class DesktopToolExecutor implements AssistantToolExecutor {
         ? const MarkdownCodec().encode(state.document)
         : state.body;
     final String? after = transform(before);
-    if (after == null) return '补丁无法应用：未找到删除行对应的原文。';
-    if (after == before) return '未找到匹配文本。';
+    if (after == null) return toolFailure('no_match', '补丁无法应用：未找到删除行对应的原文。');
+    if (after == before) return toolFailure('no_match', '未找到匹配文本。');
     final String body = state.format == ContentFormats.richTextJson
         ? const RichTextJsonCodec().encode(_inputDocument(after, state))
         : after;
@@ -1361,7 +1272,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
     int Function(List<BlockNode> blocks) mutate,
   ) async {
     final ContentEntity? entity = await content.findById(id);
-    if (entity == null) return '未找到内容：$id';
+    if (entity == null) return toolFailure('not_found', '未找到内容：$id');
     final _EditorContentState state = await _editorState(content, entity);
     final String? expected = _expectedSnapshot(args);
     if ((expected != null && expected != state.snapshotToken) ||
@@ -1503,20 +1414,24 @@ class DesktopToolExecutor implements AssistantToolExecutor {
     String? selfId,
   }) async {
     if (parentId == null) return null;
-    if (parentId == selfId) return '移动失败：不能把待办放到自己下面。';
+    if (parentId == selfId) {
+      return toolFailure('invalid_arguments', '移动失败：不能把待办放到自己下面。');
+    }
     final TodoItem? parent = await todos.findById(parentId);
     if (parent == null || parent.isDeleted) {
-      return '移动失败：目标父待办不存在：$parentId';
+      return toolFailure('not_found', '移动失败：目标父待办不存在：$parentId');
     }
     if (parent.projectId != projectId) {
-      return '移动失败：父待办不属于项目 $projectId。';
+      return toolFailure('invalid_arguments', '移动失败：父待办不属于项目 $projectId。');
     }
     if (selfId == null) return null;
     // 沿 parent 链上溯：命中自身说明目标落在自己的子树里，会形成环。
     String? cursor = parent.parentId;
     final Set<String> seen = <String>{parent.id};
     while (cursor != null && seen.add(cursor)) {
-      if (cursor == selfId) return '移动失败：不能把待办移动到自己的子项下。';
+      if (cursor == selfId) {
+        return toolFailure('invalid_arguments', '移动失败：不能把待办移动到自己的子项下。');
+      }
       cursor = (await todos.findById(cursor))?.parentId;
     }
     return null;
@@ -1530,7 +1445,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   ) async {
     final String title = rawTitle.trim();
     if (title.isEmpty) {
-      return '创建失败：标题不能为空。';
+      return toolFailure('invalid_arguments', '创建失败：标题不能为空。');
     }
     final int now = _clock().millisecondsSinceEpoch;
     final String id = _newId(now, prefix: kind.wireName);
@@ -1556,10 +1471,10 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   ) async {
     final ContentEntity? entity = await content.findById(id);
     if (entity == null) {
-      return '未找到内容：$id';
+      return toolFailure('not_found', '未找到内容：$id');
     }
     if (entity.kind != expected) {
-      return '内容类型不匹配：${entity.kind.wireName}';
+      return toolFailure('type_mismatch', '内容类型不匹配：${entity.kind.wireName}');
     }
     final _EditorContentState state = await _editorState(content, entity);
     final String? expectedToken = _expectedSnapshot(args);

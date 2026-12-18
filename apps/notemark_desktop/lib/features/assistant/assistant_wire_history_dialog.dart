@@ -84,9 +84,8 @@ class _AssistantWireHistoryDialogState
         name: 'assistant-wire.jsonl',
       ).saveTo(target.path);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('原始报文已导出：${target.path}')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('原始报文已导出：${target.path}')));
       }
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
@@ -149,7 +148,7 @@ class _AssistantWireHistoryDialogState
                       children: <Widget>[
                         _records!.isEmpty
                             ? const Center(
-                                child: Text('暂无协议报文。发送新请求后会在本地留存请求正文和原始响应流。'),
+                                child: Text('暂无协议报文。Pi 在本地留存有长度限制的请求正文和执行摘要。'),
                               )
                             : NotemarkScrollbar(
                                 child: ListView.builder(
@@ -163,7 +162,7 @@ class _AssistantWireHistoryDialogState
                                         _records![index];
                                     return ExpansionTile(
                                       title: Text(
-                                        '${index + 1}. ${record.method} · ${record.statusCode ?? '连接失败'}',
+                                        '${index + 1}. ${record.method} · ${record.statusCode ?? record.diagnostics?['stopReason'] ?? '连接失败'}',
                                       ),
                                       subtitle: Text(record.url),
                                       children: <Widget>[

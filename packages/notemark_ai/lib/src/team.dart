@@ -29,11 +29,11 @@ enum AssistantTeamRole {
       value == 'lead' ? AssistantTeamRole.lead : AssistantTeamRole.member;
 }
 
-/// 成员忙碌状态：忙时消息入队，等下一次模型请求注入。
+/// 忙碌时消息排队，停用时不接收新消息。
 enum AssistantTeamMemberStatus {
   idle('idle'),
   busy('busy'),
-  failed('failed');
+  disabled('disabled');
 
   const AssistantTeamMemberStatus(this.wireName);
   final String wireName;
@@ -49,9 +49,11 @@ enum AssistantTeamMemberStatus {
 /// 共享任务板状态。
 enum AssistantTeamTaskStatus {
   pending('pending'),
-  inProgress('inProgress'),
-  completed('completed'),
-  blocked('blocked');
+  claimed('claimed'),
+  inProgress('in_progress'),
+  blocked('blocked'),
+  submitted('submitted'),
+  completed('completed');
 
   const AssistantTeamTaskStatus(this.wireName);
   final String wireName;
@@ -180,6 +182,8 @@ class AssistantTeamMember {
     required this.conversationId,
     required this.lastActiveMs,
     required this.revision,
+    this.duties = '',
+    this.writeScopes = const <String>[],
     this.status = AssistantTeamMemberStatus.idle,
     this.error,
   });
@@ -189,18 +193,23 @@ class AssistantTeamMember {
   final String name;
   final AssistantTeamRole role;
   final String conversationId;
+  final String duties;
+  final List<String> writeScopes;
   final AssistantTeamMemberStatus status;
   final int lastActiveMs;
   final int revision;
   final String? error;
 
   bool get isLead => role == AssistantTeamRole.lead;
+  bool get isEnabled => status != AssistantTeamMemberStatus.disabled;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
     'teamId': teamId,
     'name': name,
     'role': role.wireName,
+    'duties': duties,
+    'writeScopes': writeScopes,
     'conversationId': conversationId,
     'status': status.wireName,
     'lastActiveMs': lastActiveMs,
@@ -214,6 +223,10 @@ class AssistantTeamMember {
         teamId: (json['teamId'] as String?) ?? '',
         name: (json['name'] as String?) ?? '',
         role: AssistantTeamRole.fromWire(json['role'] as String?),
+        duties: (json['duties'] as String?) ?? '',
+        writeScopes: List<String>.from(
+          json['writeScopes'] as List? ?? const [],
+        ),
         conversationId: (json['conversationId'] as String?) ?? '',
         status: AssistantTeamMemberStatus.fromWire(json['status'] as String?),
         lastActiveMs: (json['lastActiveMs'] as num?)?.toInt() ?? 0,
@@ -223,6 +236,8 @@ class AssistantTeamMember {
 
   AssistantTeamMember copyWith({
     String? name,
+    String? duties,
+    List<String>? writeScopes,
     AssistantTeamMemberStatus? status,
     int? lastActiveMs,
     int? revision,
@@ -233,6 +248,8 @@ class AssistantTeamMember {
     teamId: teamId,
     name: name ?? this.name,
     role: role,
+    duties: duties ?? this.duties,
+    writeScopes: writeScopes ?? this.writeScopes,
     conversationId: conversationId,
     status: status ?? this.status,
     lastActiveMs: lastActiveMs ?? this.lastActiveMs,
@@ -256,6 +273,7 @@ class AssistantTeamTask {
     required this.revision,
     this.writeScopes = const <String>[],
     this.status = AssistantTeamTaskStatus.pending,
+    this.notification = 'none',
   });
 
   final String id;
@@ -271,6 +289,9 @@ class AssistantTeamTask {
   /// 两个进行中的任务范围重叠时由 UI/工具提示冲突，不阻止执行。
   final List<String> writeScopes;
   final AssistantTeamTaskStatus status;
+
+  /// 当前派工通知状态。none 未请求，waiting 待投递，queued 已进入持久收件箱。
+  final String notification;
   final int createdMs;
   final int updatedMs;
   final int revision;
@@ -284,6 +305,7 @@ class AssistantTeamTask {
     'createdBy': createdBy,
     'dependsOn': dependsOn,
     'writeScopes': writeScopes,
+    'notification': notification,
     'status': status.wireName,
     'createdMs': createdMs,
     'updatedMs': updatedMs,
@@ -304,6 +326,7 @@ class AssistantTeamTask {
             if (item is String) item,
         ],
         status: AssistantTeamTaskStatus.fromWire(json['status'] as String?),
+        notification: (json['notification'] as String?) ?? 'none',
         createdMs: (json['createdMs'] as num?)?.toInt() ?? 0,
         updatedMs: (json['updatedMs'] as num?)?.toInt() ?? 0,
         revision: (json['revision'] as num?)?.toInt() ?? 0,
@@ -314,11 +337,124 @@ class AssistantTeamTask {
         ],
       );
 
+  /// 计算任务状态和归属。团队成员与依赖的当前值由存储层在写事务中提供。
+  AssistantTeamTask revise({
+    required AssistantTeamMember actor,
+    required int nowMs,
+    String? ownerMemberId,
+    AssistantTeamTaskStatus? status,
+    String? title,
+    String? description,
+    List<String>? dependsOn,
+    List<String>? writeScopes,
+    bool? notify,
+  }) {
+    if (actor.teamId != teamId || !actor.isEnabled) {
+      throw FormatException('操作成员不属于该团队或已停用。');
+    }
+    final String owner =
+        ownerMemberId ??
+        (status == AssistantTeamTaskStatus.claimed && this.ownerMemberId.isEmpty
+            ? actor.id
+            : this.ownerMemberId);
+    final bool reassigned = owner != this.ownerMemberId;
+    final bool claim = this.ownerMemberId.isEmpty && owner == actor.id;
+    final bool release = reassigned && owner.isEmpty;
+    if (!actor.isLead) {
+      if (this.ownerMemberId != actor.id && !claim) {
+        throw FormatException('只能操作自己的任务或认领无主任务。');
+      }
+      if (reassigned && !claim && !release) {
+        throw FormatException('只有团队负责人可以改派任务。');
+      }
+      if (dependsOn != null) throw FormatException('只有团队负责人可以修改前置任务。');
+    }
+    final AssistantTeamTaskStatus next =
+        status ??
+        (claim
+            ? AssistantTeamTaskStatus.claimed
+            : reassigned
+            ? AssistantTeamTaskStatus.pending
+            : this.status);
+    final bool closed =
+        this.status == AssistantTeamTaskStatus.completed ||
+        this.status == AssistantTeamTaskStatus.submitted;
+    if (closed &&
+        (!actor.isLead ||
+            (next != AssistantTeamTaskStatus.pending &&
+                !(this.status == AssistantTeamTaskStatus.submitted &&
+                    next == AssistantTeamTaskStatus.completed)))) {
+      throw FormatException('已提交或已完成的任务只能由负责人验收或重开。');
+    }
+    if (reassigned && !claim && next != AssistantTeamTaskStatus.pending) {
+      throw FormatException('释放或改派任务时必须回到待处理状态。');
+    }
+    switch (next) {
+      case AssistantTeamTaskStatus.pending:
+        break;
+      case AssistantTeamTaskStatus.claimed:
+        if ((owner != actor.id && status != null) ||
+            (this.status != AssistantTeamTaskStatus.pending &&
+                this.status != AssistantTeamTaskStatus.claimed)) {
+          throw FormatException('只能认领待处理且未分配给他人的任务。');
+        }
+      case AssistantTeamTaskStatus.inProgress:
+        if (owner.isEmpty) throw FormatException('请先认领任务。');
+      case AssistantTeamTaskStatus.blocked:
+        break;
+      case AssistantTeamTaskStatus.submitted:
+        if (owner != actor.id || actor.isLead) {
+          throw FormatException('只能由负责该任务的成员提交验收。');
+        }
+        if (this.status == AssistantTeamTaskStatus.blocked) {
+          throw FormatException('请先解除阻塞再提交任务。');
+        }
+      case AssistantTeamTaskStatus.completed:
+        if (!actor.isLead) throw FormatException('请提交任务，由团队负责人验收。');
+        if (owner.isNotEmpty &&
+            owner != actor.id &&
+            this.status != AssistantTeamTaskStatus.submitted) {
+          throw FormatException('成员任务须先提交才能验收。');
+        }
+    }
+    if (title != null && title.trim().isEmpty) {
+      throw FormatException('任务标题不能为空。');
+    }
+    final bool reset =
+        reassigned || closed && next == AssistantTeamTaskStatus.pending;
+    if (notify == true && owner.isEmpty) {
+      throw FormatException('派工通知需要指定成员。');
+    }
+    String delivery = reset ? 'none' : notification;
+    if (delivery != 'queued') {
+      if (notify == true && owner != actor.id) delivery = 'waiting';
+      if (notify == false ||
+          owner.isEmpty ||
+          next == AssistantTeamTaskStatus.completed ||
+          next == AssistantTeamTaskStatus.submitted ||
+          next == AssistantTeamTaskStatus.inProgress) {
+        delivery = 'none';
+      }
+    }
+    return copyWith(
+      ownerMemberId: owner,
+      status: next,
+      title: title,
+      description: description,
+      dependsOn: dependsOn,
+      writeScopes: writeScopes,
+      notification: delivery,
+      updatedMs: nowMs,
+      revision: revision + 1,
+    );
+  }
+
   AssistantTeamTask copyWith({
     String? title,
     String? description,
     String? ownerMemberId,
     AssistantTeamTaskStatus? status,
+    String? notification,
     List<String>? dependsOn,
     List<String>? writeScopes,
     int? updatedMs,
@@ -331,6 +467,7 @@ class AssistantTeamTask {
     ownerMemberId: ownerMemberId ?? this.ownerMemberId,
     createdBy: createdBy,
     dependsOn: dependsOn ?? this.dependsOn,
+    notification: notification ?? this.notification,
     writeScopes: writeScopes ?? this.writeScopes,
     status: status ?? this.status,
     createdMs: createdMs,

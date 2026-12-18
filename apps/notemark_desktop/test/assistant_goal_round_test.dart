@@ -58,7 +58,10 @@ class _GoalService extends AssistantService {
   Future<void> Function()? afterRead;
 
   @override
-  Future<AssistantGoal?> activeGoal(String spaceId, String conversationId) async {
+  Future<AssistantGoal?> activeGoal(
+    String spaceId,
+    String conversationId,
+  ) async {
     final current = await super.activeGoal(spaceId, conversationId);
     final callback = afterRead;
     afterRead = null;
@@ -128,11 +131,7 @@ class _CountingGateway implements AssistantAgentGateway {
 }
 
 void main() {
-  ({
-    _GoalService service,
-    _CountingGateway gateway,
-    NotemarkV2PathsImpl paths,
-  })
+  ({_GoalService service, _CountingGateway gateway, NotemarkV2PathsImpl paths})
   createService() {
     final Directory root = Directory.systemTemp.createTempSync(
       'notemark_goal_round_',
@@ -205,16 +204,12 @@ void main() {
     env = createService();
     await env.service.createConversation('s1', id: 'c1', nowMs: 1);
     await saveGoal(env.paths, goal(maxGoalRounds: 1));
-    env.service.subAgentRegistry.registerStart(
-      'sub-1',
-      conversationId: 'c1',
-      task: '任务 A',
-    );
-    env.service.subAgentRegistry.registerStart(
-      'sub-2',
-      conversationId: 'c1',
-      task: '任务 B',
-    );
+    env.service
+        .subAgentRegistryFor('s1')
+        .registerStart('sub-1', conversationId: 'c1', task: '任务 A');
+    env.service
+        .subAgentRegistryFor('s1')
+        .registerStart('sub-2', conversationId: 'c1', task: '任务 B');
 
     final runner = env.service.startTurn(
       spaceId: 's1',
@@ -238,25 +233,29 @@ void main() {
       reason: '没有真正开轮时轮次不能提前消耗',
     );
 
-    env.service.subAgentRegistry.registerResult(
-      const AssistantSubAgentResult(
-        id: 'sub-1',
-        text: '完成 A',
-        toolCalls: 0,
-        cancelled: false,
-      ),
-    );
+    env.service
+        .subAgentRegistryFor('s1')
+        .registerResult(
+          const AssistantSubAgentResult(
+            id: 'sub-1',
+            text: '完成 A',
+            toolCalls: 0,
+            cancelled: false,
+          ),
+        );
     await pause();
     expect(env.gateway.runs, 1, reason: '还有一个子代理在运行，继续静默');
 
-    env.service.subAgentRegistry.registerResult(
-      const AssistantSubAgentResult(
-        id: 'sub-2',
-        text: '完成 B',
-        toolCalls: 0,
-        cancelled: false,
-      ),
-    );
+    env.service
+        .subAgentRegistryFor('s1')
+        .registerResult(
+          const AssistantSubAgentResult(
+            id: 'sub-2',
+            text: '完成 B',
+            toolCalls: 0,
+            cancelled: false,
+          ),
+        );
     await waitFor(() => env.gateway.runs >= 2);
     await pause();
     expect(env.gateway.runs, 2, reason: '子树静默后恰好续一轮');
@@ -274,16 +273,24 @@ void main() {
       await service.createConversation('s1', id: 'c1', nowMs: 1);
       final initial = goal(maxGoalRounds: 1);
       await saveGoal(env.paths, initial);
-      service.subAgentRegistry.registerStart('sub', conversationId: 'c1', task: '核对');
-      await service.startTurn(
-        spaceId: 's1',
-        conversationId: 'c1',
-        config: _config(),
-        history: const [
-          AssistantMessage(role: AssistantRole.user, content: '开始目标', createdMs: 1),
-        ],
-        continueGoal: true,
-      ).done;
+      service
+          .subAgentRegistryFor('s1')
+          .registerStart('sub', conversationId: 'c1', task: '核对');
+      await service
+          .startTurn(
+            spaceId: 's1',
+            conversationId: 'c1',
+            config: _config(),
+            history: const [
+              AssistantMessage(
+                role: AssistantRole.user,
+                content: '开始目标',
+                createdMs: 1,
+              ),
+            ],
+            continueGoal: true,
+          )
+          .done;
       await pause();
       expect(env.gateway.runs, 1);
       Future<void> edit() => saveGoal(
@@ -295,9 +302,16 @@ void main() {
       } else {
         await edit();
       }
-      service.subAgentRegistry.registerResult(
-        const AssistantSubAgentResult(id: 'sub', text: '已核对', toolCalls: 0, cancelled: false),
-      );
+      service
+          .subAgentRegistryFor('s1')
+          .registerResult(
+            const AssistantSubAgentResult(
+              id: 'sub',
+              text: '已核对',
+              toolCalls: 0,
+              cancelled: false,
+            ),
+          );
       await waitFor(() => env.gateway.runs >= 2);
       await pause();
       expect(env.gateway.runs, 2);
@@ -306,7 +320,10 @@ void main() {
       expect(saved.title, '核对新目标');
       expect(saved.status, AssistantGoalStatus.blocked);
       final messages = await service.messages('s1', 'c1');
-      expect(messages.where((m) => m.content.contains('目标：核对新目标')), hasLength(1));
+      expect(
+        messages.where((m) => m.content.contains('目标：核对新目标')),
+        hasLength(1),
+      );
     });
   }
 
@@ -428,7 +445,11 @@ void main() {
       conversationId: 'c1',
       config: _config(),
       history: const <AssistantMessage>[
-        AssistantMessage(role: AssistantRole.user, content: '开始目标', createdMs: 1),
+        AssistantMessage(
+          role: AssistantRole.user,
+          content: '开始目标',
+          createdMs: 1,
+        ),
       ],
       continueGoal: true,
     );
@@ -480,11 +501,9 @@ void main() {
     env = createService();
     await env.service.createConversation('s1', id: 'c1', nowMs: 1);
     await saveGoal(env.paths, goal(maxGoalRounds: 3));
-    env.service.subAgentRegistry.registerStart(
-      'sub-1',
-      conversationId: 'c1',
-      task: '任务 A',
-    );
+    env.service
+        .subAgentRegistryFor('s1')
+        .registerStart('sub-1', conversationId: 'c1', task: '任务 A');
 
     final runner = env.service.startTurn(
       spaceId: 's1',
@@ -509,14 +528,16 @@ void main() {
       'goal-1',
       AssistantGoalStatus.paused,
     );
-    env.service.subAgentRegistry.registerResult(
-      const AssistantSubAgentResult(
-        id: 'sub-1',
-        text: '完成 A',
-        toolCalls: 0,
-        cancelled: false,
-      ),
-    );
+    env.service
+        .subAgentRegistryFor('s1')
+        .registerResult(
+          const AssistantSubAgentResult(
+            id: 'sub-1',
+            text: '完成 A',
+            toolCalls: 0,
+            cancelled: false,
+          ),
+        );
     await pause();
 
     expect(env.gateway.runs, 1, reason: '目标已暂停，待开续轮必须作废');
@@ -534,11 +555,9 @@ void main() {
     env = createService();
     await env.service.createConversation('s1', id: 'c1', nowMs: 1);
     await saveGoal(env.paths, goal(maxGoalRounds: 2));
-    env.service.subAgentRegistry.registerStart(
-      'sub-1',
-      conversationId: 'c1',
-      task: '任务 A',
-    );
+    env.service
+        .subAgentRegistryFor('s1')
+        .registerStart('sub-1', conversationId: 'c1', task: '任务 A');
 
     final AssistantMessage start = AssistantMessage(
       role: AssistantRole.user,
@@ -565,14 +584,16 @@ void main() {
     await waitFor(() => env.gateway.runs >= 2);
     expect(env.gateway.runs, 2, reason: '用户输入先执行');
 
-    env.service.subAgentRegistry.registerResult(
-      const AssistantSubAgentResult(
-        id: 'sub-1',
-        text: '完成 A',
-        toolCalls: 0,
-        cancelled: false,
-      ),
-    );
+    env.service
+        .subAgentRegistryFor('s1')
+        .registerResult(
+          const AssistantSubAgentResult(
+            id: 'sub-1',
+            text: '完成 A',
+            toolCalls: 0,
+            cancelled: false,
+          ),
+        );
     await waitFor(() => env.gateway.runs >= 3);
     await pause();
 
@@ -611,9 +632,8 @@ void main() {
       env.paths.databaseFile('s1'),
     );
     try {
-      final List<AssistantGoal> goals = await SqliteAssistantGoalStore(
-        database,
-      ).listGoals('c1');
+      final List<AssistantGoal> goals = await SqliteAssistantGoalStore(database)
+          .listGoals('c1');
       expect(goals.single.status, AssistantGoalStatus.active);
       expect(goals.single.activation, AssistantGoalActivation.disarmed);
       expect(goals.single.roundsStarted, 0);

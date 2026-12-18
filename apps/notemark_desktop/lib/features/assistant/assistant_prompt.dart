@@ -76,7 +76,7 @@ String buildAssistantSystemPrompt({
     if (canDelegate)
       subAgentDelegationInstructionFor(
         canPersist:
-            toolNames.contains('team.create_task') &&
+            toolNames.contains('team.manage_member') &&
             toolNames.contains('send_message'),
       ),
     if (canWaitAgent || canUseJobs)

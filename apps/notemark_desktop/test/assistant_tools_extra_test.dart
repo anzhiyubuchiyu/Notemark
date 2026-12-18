@@ -34,17 +34,15 @@ void main() {
     DesktopToolExecutor executor,
     String name,
     Map<String, dynamic> args,
-  ) async =>
-      jsonDecode(
-            await executor.execute(
-              AssistantToolCall(
-                id: 'call',
-                name: name,
-                argumentsJson: jsonEncode(args),
-              ),
-            ),
-          )
-          as Map<String, dynamic>;
+  ) async => jsonDecode(
+    await executor.execute(
+      AssistantToolCall(
+        id: 'call',
+        name: name,
+        argumentsJson: jsonEncode(args),
+      ),
+    ),
+  ) as Map<String, dynamic>;
 
   test('笔记读取、编辑器快照与块操作', () async {
     final ({Directory root, NotemarkV2PathsImpl paths}) space = createSpace();
@@ -155,18 +153,33 @@ void main() {
     );
     expect(replaced['changed'], isTrue);
 
-    final List<dynamic> written =
-        jsonDecode(
-              await executor.execute(
-                const AssistantToolCall(
-                  id: 'batch',
-                  name: 'write_notes',
-                  argumentsJson: '{"items":[{"id":"n1","body":"批量结果"}]}',
-                ),
-              ),
-            )
-            as List<dynamic>;
+    final List<dynamic> written = jsonDecode(
+      await executor.execute(
+        const AssistantToolCall(
+          id: 'batch',
+          name: 'write_notes',
+          argumentsJson: '{"items":[{"id":"n1","body":"批量结果"}]}',
+        ),
+      ),
+    ) as List<dynamic>;
     expect(written, hasLength(1));
+    final append = await call(executor, 'edit_note', {
+      'action': 'append',
+      'id': 'missing',
+      'text': '不要写入',
+    });
+    expect(append['ok'], isFalse);
+    expect(append['code'], 'not_found');
+    expect(append, isNot(contains('appended')));
+    final partial = await call(executor, 'write_notes', {
+      'items': [
+        {'id': 'n1', 'body': '批量结果'},
+        {'id': 'missing', 'body': '不要写入'},
+      ],
+    });
+    expect(partial['ok'], isFalse);
+    expect(partial['code'], 'batch_failed');
+    expect(partial['items'], hasLength(2));
 
     final Map<String, dynamic> read = await call(
       executor,
@@ -275,40 +288,33 @@ void main() {
     final DesktopToolExecutor executor = DesktopToolExecutor(
       paths: space.paths,
       spaceId: 's1',
-      subAgentStarter:
-          (
-            String task,
-            Set<String> allowed,
-            List<String> attachmentIds,
-            String? agentName,
-            String? runId,
-
-            String? forkFrom,
-          ) async {
-            tasks.add(task);
-            attachments.add(attachmentIds);
-            names.add(agentName);
-            return 'agent-${tasks.length}';
-          },
+      subAgentStarter: (assignment, tools) async {
+        tasks.add(assignment.task);
+        attachments.add(assignment.attachments);
+        names.add(assignment.name);
+        return 'agent-${tasks.length}';
+      },
     );
 
     final Map<String, dynamic> run = await call(
       executor,
       'sub_agent',
       <String, dynamic>{
-        'action': 'run',
-        'task': '检查一',
-        'attachments': <String>['file-a', 'file-b'],
+        'tasks': [
+          {
+            'task': '检查一',
+            'attachments': ['file-a', 'file-b'],
+          },
+        ],
       },
     );
-    expect(run['ids'], <String>['agent-1']);
+    expect((run['runs'] as List).map((r) => r['run_id']), <String>['agent-1']);
     expect(attachments.single, <String>['file-a', 'file-b']);
 
     final Map<String, dynamic> delegate = await call(
       executor,
       'sub_agent',
       <String, dynamic>{
-        'action': 'delegate',
         'tasks': <Map<String, dynamic>>[
           <String, dynamic>{'task': '检查二'},
           <String, dynamic>{
@@ -318,7 +324,10 @@ void main() {
         ],
       },
     );
-    expect(delegate['ids'], <String>['agent-2', 'agent-3']);
+    expect((delegate['runs'] as List).map((r) => r['run_id']), <String>[
+      'agent-2',
+      'agent-3',
+    ]);
     expect(tasks, <String>['检查一', '检查二', '检查三']);
     expect(attachments, <List<String>>[
       <String>['file-a', 'file-b'],

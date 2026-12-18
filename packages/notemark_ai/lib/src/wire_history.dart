@@ -14,6 +14,7 @@ class AssistantWireRecord {
     required this.responseBody,
     this.statusCode,
     this.responseHeaders = const <String, String>{},
+    this.diagnostics,
     this.error,
   });
   final int createdMs;
@@ -26,11 +27,15 @@ class AssistantWireRecord {
   final String responseBody;
   final String? error;
 
+  /// Pi 请求与执行摘要。没有原始响应流时 responseBody 保持为空。
+  final Map<String, dynamic>? diagnostics;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'createdMs': createdMs,
     'method': method,
     'url': url,
     'requestHeaders': requestHeaders,
+    if (diagnostics != null) 'diagnostics': diagnostics,
     'requestBody': requestBody,
     'statusCode': statusCode,
     'responseHeaders': responseHeaders,
@@ -53,6 +58,7 @@ class AssistantWireRecord {
         ),
         responseBody: json['responseBody'] as String? ?? '',
         error: json['error'] as String?,
+        diagnostics: json['diagnostics'] as Map<String, dynamic>?,
       );
 }
 

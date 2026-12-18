@@ -14,6 +14,98 @@ class _FakeTeamService implements AssistantTeamServicePort {
   final StreamController<AssistantTeamChange> _changes =
       StreamController<AssistantTeamChange>.broadcast();
 
+  final StreamController<String> _runs = StreamController<String>.broadcast();
+  final Map<String, Map<String, dynamic>> runs = {
+    'm-1': {'run_id': 'm-1#1', 'agent_id': 'm-1', 'status': 'running'},
+    'm-2': {
+      'run_id': 'm-2#2',
+      'agent_id': 'm-2',
+      'status': 'failed',
+      'summary': '连接中断',
+    },
+  };
+
+  @override
+  Stream<String> get runChanges => _runs.stream;
+
+  @override
+  Map<String, dynamic>? latestRun(String memberId) => runs[memberId];
+
+  @override
+  Future<AssistantTeamMember> setTeamMemberEnabled({
+    required String spaceId,
+    required String teamId,
+    required String memberId,
+    required bool enabled,
+  }) async {
+    calls.add('enable:$spaceId:$teamId:$memberId:$enabled');
+    final changed = _snapshot.members
+        .singleWhere((m) => m.id == memberId)
+        .copyWith(
+          status: enabled
+              ? AssistantTeamMemberStatus.idle
+              : AssistantTeamMemberStatus.disabled,
+        );
+    _snapshot = _copyWith(
+      members: [
+        for (final member in _snapshot.members)
+          member.id == memberId ? changed : member,
+      ],
+    );
+    return changed;
+  }
+
+  @override
+  Future<AssistantTeamTask> createTeamTask({
+    required String spaceId,
+    required String teamId,
+    required String actorMemberId,
+    required String title,
+    required String description,
+    required String assignedTo,
+    bool notify = false,
+  }) async {
+    calls.add('create:$spaceId:$teamId:$actorMemberId:$assignedTo:$notify');
+    final task = AssistantTeamTask(
+      id: 'created-${_snapshot.tasks.length}',
+      teamId: teamId,
+      title: title,
+      description: description,
+      ownerMemberId: assignedTo,
+      createdBy: actorMemberId,
+      dependsOn: const [],
+      createdMs: 1,
+      updatedMs: 1,
+      revision: 1,
+      notification: notify ? 'waiting' : 'none',
+    );
+    _snapshot = _copyWith(tasks: [..._snapshot.tasks, task]);
+    return task;
+  }
+
+  @override
+  Future<AssistantTeamTask> updateTeamTask({
+    required String spaceId,
+    required String teamId,
+    required String actorMemberId,
+    required String taskId,
+    required int expectedRevision,
+    required AssistantTeamTaskStatus status,
+  }) async {
+    calls.add(
+      'review:$spaceId:$teamId:$actorMemberId:$taskId:$expectedRevision:${status.name}',
+    );
+    final changed = _snapshot.tasks
+        .singleWhere((task) => task.id == taskId)
+        .copyWith(status: status, revision: expectedRevision + 1);
+    _snapshot = _copyWith(
+      tasks: [
+        for (final task in _snapshot.tasks) task.id == taskId ? changed : task,
+      ],
+    );
+    return changed;
+  }
+
   final List<String> calls = <String>[];
   String? lastFrom;
   String? lastTo;
@@ -41,18 +133,20 @@ class _FakeTeamService implements AssistantTeamServicePort {
     lastFrom = fromMemberId;
     lastTo = toMemberId;
     lastBody = body;
-    _snapshot = _withMessages(<AssistantTeamMessage>[
-      ..._snapshot.messages,
-      AssistantTeamMessage(
-        id: 'msg-2',
-        teamId: teamId,
-        fromMemberId: fromMemberId,
-        toMemberId: toMemberId,
-        body: body,
-        kind: kind,
-        createdMs: 2,
-      ),
-    ]);
+    _snapshot = _copyWith(
+      messages: <AssistantTeamMessage>[
+        ..._snapshot.messages,
+        AssistantTeamMessage(
+          id: 'msg-2',
+          teamId: teamId,
+          fromMemberId: fromMemberId,
+          toMemberId: toMemberId,
+          body: body,
+          kind: kind,
+          createdMs: 2,
+        ),
+      ],
+    );
     return _snapshot.messages.last;
   }
 
@@ -82,16 +176,22 @@ class _FakeTeamService implements AssistantTeamServicePort {
 
   void setSnapshot(AssistantTeamSnapshot snapshot) => _snapshot = snapshot;
 
-  AssistantTeamSnapshot _withMessages(List<AssistantTeamMessage> messages) =>
-      AssistantTeamSnapshot(
-        team: _snapshot.team,
-        members: _snapshot.members,
-        tasks: _snapshot.tasks,
-        goals: _snapshot.goals,
-        messages: messages,
-      );
+  AssistantTeamSnapshot _copyWith({
+    List<AssistantTeamMessage>? messages,
+    List<AssistantTeamMember>? members,
+    List<AssistantTeamTask>? tasks,
+  }) => AssistantTeamSnapshot(
+    team: _snapshot.team,
+    members: members ?? _snapshot.members,
+    tasks: tasks ?? _snapshot.tasks,
+    goals: _snapshot.goals,
+    messages: messages ?? _snapshot.messages,
+  );
 
-  void dispose() => _changes.close();
+  void dispose() {
+    _changes.close();
+    _runs.close();
+  }
 }
 
 const AssistantTeam _team = AssistantTeam(
@@ -120,6 +220,8 @@ const List<AssistantTeamMember> _members = <AssistantTeamMember>[
     id: 'm-1',
     teamId: 'team-1',
     name: '研究员',
+    duties: '资料调研',
+    writeScopes: ['docs/', 'notes/'],
     role: AssistantTeamRole.member,
     conversationId: 'conv-1',
     status: AssistantTeamMemberStatus.busy,
@@ -129,13 +231,12 @@ const List<AssistantTeamMember> _members = <AssistantTeamMember>[
   AssistantTeamMember(
     id: 'm-2',
     teamId: 'team-1',
-    name: '故障成员',
+    name: '校对员',
     role: AssistantTeamRole.member,
     conversationId: 'conv-2',
-    status: AssistantTeamMemberStatus.failed,
+    status: AssistantTeamMemberStatus.disabled,
     lastActiveMs: 1,
     revision: 1,
-    error: '连接中断',
   ),
 ];
 
@@ -234,7 +335,7 @@ const AiProviderConfig _writableConfig = AiProviderConfig(
 );
 
 void main() {
-  testWidgets('无团队时只提示由主 agent 建团，不提供手工管理入口', (WidgetTester tester) async {
+  testWidgets('无团队时提示通过主对话建团', (WidgetTester tester) async {
     _setDesktopView(tester);
     final _FakeTeamService service = _FakeTeamService(
       const AssistantTeamSnapshot(),
@@ -244,14 +345,16 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.text('当前会话尚未加入团队'), findsOneWidget);
-    expect(find.textContaining('团队由主 agent 创建和推进'), findsOneWidget);
+    expect(find.textContaining('让主代理创建团队'), findsOneWidget);
     expect(find.text('创建共享目标团队'), findsNothing);
     expect(find.widgetWithText(TextField, '团队名称'), findsNothing);
     expect(find.text('添加成员'), findsNothing);
     expect(find.text('派发任务'), findsNothing);
   });
 
-  testWidgets('面板只读展示目标、成员与任务，团队消息使用 Markdown 渲染', (WidgetTester tester) async {
+  testWidgets('面板区分成员身份、最近运行与任务，团队消息使用 Markdown 渲染', (
+    WidgetTester tester,
+  ) async {
     _setDesktopView(tester);
     final _FakeTeamService service = _FakeTeamService(_teamSnapshot());
     addTearDown(service.dispose);
@@ -265,19 +368,20 @@ void main() {
     expect(find.widgetWithText(TextField, '新说明'), findsNothing);
     expect(find.byTooltip('保存目标'), findsNothing);
 
-    // 成员状态、错误与权限只读展示：权限统一继承主 agent，不再有编辑权限控件。
     expect(find.text('运行中'), findsOneWidget);
-    expect(find.text('失败'), findsOneWidget);
-    expect(find.text('连接中断'), findsOneWidget);
+    expect(find.text('已停用'), findsOneWidget);
+    expect(find.text('最近运行：失败 · 连接中断'), findsOneWidget);
+    expect(find.text('成员 · m-1'), findsOneWidget);
+    expect(find.text('职责：资料调研'), findsOneWidget);
+    expect(find.text('写入范围：docs/、notes/'), findsOneWidget);
     expect(find.textContaining('研究员'), findsWidgets);
-    expect(find.textContaining('继承主权限'), findsWidgets);
     expect(find.textContaining('可编辑'), findsNothing);
     expect(find.textContaining('只读'), findsNothing);
     expect(find.text('允许编辑（受当前执行模式限制）'), findsNothing);
     expect(find.byType(CheckboxListTile), findsNothing);
     expect(find.widgetWithText(TextField, '成员名称'), findsNothing);
 
-    // 任务只读展示负责人与依赖，人工认领/状态推进/派发入口全部移除。
+    expect(find.text('新建任务'), findsOneWidget);
     expect(find.text('整理资料'), findsOneWidget);
     expect(find.textContaining('负责人：未认领'), findsOneWidget);
     expect(find.text('认领'), findsNothing);
@@ -311,7 +415,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     // lead 行标注主 agent，点击不进入子代理详情。
-    expect(find.textContaining('lead · 主 agent（主对话）'), findsOneWidget);
+    expect(find.textContaining('lead · 主代理（主对话）'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey<String>('team-member-m-lead')));
     await tester.pump();
     expect(opened, isEmpty);
@@ -346,9 +450,167 @@ void main() {
 
     expect(service.calls, contains('send'));
     expect(service.lastFrom, 'm-lead');
-    expect(service.lastTo, isNotEmpty);
-    expect(service.lastTo, isNot(''));
+    expect(service.lastTo, 'm-1');
     expect(service.lastBody, '请继续');
+  });
+
+  testWidgets('停用当前收件人后禁止继续投递，恢复后可选，运行结果独立保留', (tester) async {
+    _setDesktopView(tester);
+    final service = _FakeTeamService(_teamSnapshot());
+    addTearDown(service.dispose);
+    await tester.pumpWidget(_panel(service));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('team-toggle-m-lead')), findsNothing);
+    await tester.tap(find.text('停用'));
+    await tester.pump();
+    expect(service.calls, ['enable:space-1:team-1:m-1:false']);
+    expect(find.text('已停用'), findsNWidgets(2));
+    expect(find.text('暂无可用收件人'), findsOneWidget);
+    expect(find.textContaining('研究员 → 管理者'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('team-toggle-m-2')));
+    await tester.pump();
+    expect(service.calls.last, 'enable:space-1:team-1:m-2:true');
+    expect(find.text('最近运行：失败 · 连接中断'), findsOneWidget);
+    expect(find.text('空闲'), findsNWidgets(2));
+    await tester.enterText(find.widgetWithText(TextField, '给团队成员发消息…'), '已恢复');
+    await tester.pump();
+    await tester.tap(find.text('发送'));
+    await tester.pump();
+    expect(service.lastTo, 'm-2');
+  });
+
+  testWidgets('成员运行摘要随运行事件更新', (tester) async {
+    _setDesktopView(tester);
+    final service = _FakeTeamService(_teamSnapshot())..runs.remove('m-1');
+    addTearDown(service.dispose);
+    await tester.pumpWidget(_panel(service));
+    await tester.pump();
+    expect(find.text('暂无运行记录'), findsOneWidget);
+    for (final status in {
+      'queued': '排队中',
+      'running': '运行中',
+      'cancelling': '取消中',
+      'cancelled': '已取消',
+      'interrupted': '已中断',
+      'succeeded': '已完成',
+    }.entries) {
+      service.runs['m-1'] = {
+        'status': status.key,
+        'agent_id': 'm-1',
+        'run_id': 'm-1#4',
+      };
+      service._runs.add('m-1');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('最近运行：${status.value}'), findsOneWidget);
+    }
+  });
+
+  testWidgets('验收、重开均使用最新任务修订号和真实主代理身份', (tester) async {
+    _setDesktopView(tester);
+    final task = _teamSnapshot().tasks.single.copyWith(
+      status: AssistantTeamTaskStatus.submitted,
+      ownerMemberId: 'm-1',
+      revision: 6,
+      notification: 'queued',
+    );
+    final service = _FakeTeamService(_teamSnapshot(tasks: [task]));
+    addTearDown(service.dispose);
+    await tester.pumpWidget(_panel(service));
+    await tester.pump();
+    expect(find.text('待验收'), findsOneWidget);
+    expect(find.textContaining('通知已入队'), findsOneWidget);
+    await tester.ensureVisible(find.text('验收'));
+    await tester.tap(find.text('验收'));
+    await tester.pump();
+    expect(find.text('已验收'), findsOneWidget);
+    expect(find.text('验收'), findsNothing);
+    await tester.tap(find.text('重开'));
+    await tester.pump();
+    expect(find.text('待处理'), findsOneWidget);
+    expect(find.text('重开'), findsNothing);
+    expect(service.calls, [
+      'review:space-1:team-1:m-lead:t-1:6:completed',
+      'review:space-1:team-1:m-lead:t-1:7:pending',
+    ]);
+  });
+
+  testWidgets('非主代理不可操作成员、团队和任务，任务板区分认领、受阻与待验收', (tester) async {
+    _setDesktopView(tester);
+    final service = _FakeTeamService(
+      _teamSnapshot(
+        tasks: [
+          for (final status in AssistantTeamTaskStatus.values)
+            AssistantTeamTask(
+              id: status.name,
+              teamId: 'team-1',
+              title: status.name,
+              description: '',
+              ownerMemberId: 'm-1',
+              createdBy: 'm-lead',
+              dependsOn: const [],
+              createdMs: 1,
+              updatedMs: 1,
+              revision: 1,
+              status: status,
+            ),
+        ],
+      ),
+    );
+    addTearDown(service.dispose);
+    await tester.pumpWidget(_panel(service, conversationId: 'conv-1'));
+    await tester.pump();
+    for (final label in ['停用', '恢复', '暂停', '结束', '新建任务', '验收', '重开']) {
+      expect(find.text(label), findsNothing);
+    }
+    for (final label in ['待处理', '已认领', '进行中', '受阻', '待验收', '已验收']) {
+      expect(find.text(label), findsWidgets);
+    }
+  });
+
+  testWidgets('新建任务只可指派给启用成员，通知默认关闭，可显式勾选', (tester) async {
+    _setDesktopView(tester);
+    final service = _FakeTeamService(_teamSnapshot());
+    addTearDown(service.dispose);
+    await tester.pumpWidget(_panel(service));
+    await tester.pump();
+    for (final notify in [false, true]) {
+      await tester.ensureVisible(find.text('新建任务'));
+      await tester.tap(find.text('新建任务'));
+      await tester.pump();
+      final checkbox = find.byType(CheckboxListTile);
+      expect(tester.widget<CheckboxListTile>(checkbox).onChanged, isNull);
+      await tester.enterText(
+        find.widgetWithText(TextField, '任务标题'),
+        '  更新索引  ',
+      );
+      await tester.pump();
+      final assignee = find.byKey(const ValueKey('team-task-owner'));
+      await tester.ensureVisible(assignee);
+      await tester.tap(assignee);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('校对员'), findsOneWidget);
+      await tester.tap(find.text('研究员').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
+      expect(tester.widget<CheckboxListTile>(checkbox).onChanged, isNotNull);
+      if (notify) {
+        await tester.ensureVisible(checkbox);
+        await tester.tap(find.text('通知负责人'));
+        await tester.pump();
+      }
+      await tester.ensureVisible(find.text('创建任务'));
+      await tester.tap(find.text('创建任务'));
+      await tester.pump();
+      expect(service.calls.last, 'create:space-1:team-1:m-lead:m-1:$notify');
+      expect(find.text('更新索引'), findsWidgets);
+      expect(
+        find.textContaining(notify ? '通知待投递' : '研究员 · 未通知'),
+        findsOneWidget,
+      );
+    }
   });
 
   testWidgets('团队生命周期按钮保留：暂停会调用对应接口', (WidgetTester tester) async {

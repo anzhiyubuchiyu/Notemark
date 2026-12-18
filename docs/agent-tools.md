@@ -11,7 +11,7 @@
 - Pi 内置工具负责文件和命令操作，包括 `read`、`write`、`edit`、`grep`、`find`、`ls`、`bash`、`powershell`。它们使用本轮解析出的工作目录。
 - 宿主工具负责 Pi 无法覆盖的领域对象：SQLite 内容、待办、标签、链接、记忆、技能、附件元数据与子代理。
 - 读写类工具必须先经过 `AssistantPermissionGate`；UI 修改还要求读取令牌。
-- 子代理和团队成员自动继承主代理当前的执行模式、写入、数据域、记忆权限和可派工具，无需在任务中单独授权。运行中撤权即时生效，新增权限从下一轮开始生效。只有主代理能继续派发、等待或中断代理、向用户提问、建队、切换团队调度，以及使用 `terminal_*`、`job_*`。团队成员还可使用已开放的共享任务板和目标工具。
+- 子代理和团队成员自动继承主代理当前的执行模式、写入、数据域、记忆权限和可派工具，无需在任务中单独授权。运行中撤权即时生效，新增权限从下一轮开始生效。只有主代理能继续派发、等待或中断代理、向用户提问、建队、切换团队调度，以及使用 `terminal_*`、`job_*`。团队成员可查看共同目标、登记任务、认领和提交自己的任务。共同目标由负责人更新。
 - 工具描述要写明调用后果与终态：必带的快照令牌、分页上限、失败是否可重试、返回结构是 JSON 还是纯文本。模型看到「重试无效」就不会空转，看到「须带 snapshot_token」就不会先写后读。
 
 ## Pi 与宿主的边界
@@ -29,14 +29,21 @@
 
 升级时在 `packages/notemark_pi_worker` 运行 `rtk npm run verify:pi`。该命令构建 Worker、运行 Node 测试，并用桌面端真实目录、Dart 网关与本地模拟模型服务检验打包产物。跨语言检查需要已解析依赖的 Flutter 工作区，覆盖中文检索首位命中、工具声明体积、技能点名、工具回调与跨轮收起。
 
+### 调用结果与报文
+
+宿主用顶层 `ok: false` 表示失败，网关据此设置 `isError`。参数错误、拒绝授权和项目认知查询失败附带 `code`、`error`、`retriable`。批量写入部分失败时，先核对 `items` 中各项结果。
+
+Pi 报文的 `diagnostics` 以 `runId`、`sequence` 和 `requestId` 关联每次模型请求。记录包含请求长度、截断标志、工具声明总数和 SHA-256、至多 256 个工具名、结束原因以及至多 64 次直接工具调用的 ID、名称和状态。请求正文超过 65536 字符时保留首尾各 32768 字符。模型输出仅记录摘要，`responseBody` 为空。网关在取消或 worker 异常中断时可从请求开始事件补记摘要，此时可能没有正文和执行结果。
+
 ## 文件写入并发控制
 
 多个 AGENT 会话可能同时用内置 `read`/`write`/`edit` 修改同一个工作区文件。worker 在 Pi 内置文件工具外统一套一层并发控制（`packages/notemark_pi_worker/src/concurrency.mjs`），一个 worker 进程内的所有会话共享同一份状态，默认启用，宿主可在 start 帧下发 `fileConcurrency: false` 关闭。
 
-- **认领（advisory 锁）**：`write`/`edit` 前先认领目标路径。路径被另一个存活会话占用时拒绝写入并回告模型改做其它文件，而不是挂起等锁。认领带租约（默认 120 秒），过期自动失效，不会因会话崩溃或忘记释放而永久占用；只有持有者本人能释放。
+- **路径认领**。同一 worker 内，`write` 和 `edit` 从版本检查开始独占目标路径，底层写入和复核结束后释放。即使调用已超时，在途写入仍持有路径。普通非写入认领按租约过期。
 - **乐观并发（CAS）**：`read` 成功后把读到的那一版内容哈希记为基线；`write`/`edit` 前比对磁盘现状，若已不是自己读过的那一版（被别的会话、应用内编辑器或人工改动）则拒绝写入并提示重新 `read`，避免静默覆盖。写入成功后刷新基线，同一会话的连续修改正常工作。
 - **最近写入来源**由宿主按绝对路径在内存中保留一条记录。Pi `write`/`edit` 成功或本地编辑器保存成功后登记 SHA-256。模型在 `read` 结果里收到英文 `FileState`，在 CAS 冲突时收到 `FileConflict`。`self` 仅指本次运行，`agent` 附带其他运行的 `agent_id` 和 `run_id`，`human` 指本地编辑器保存。无记录、文件消失或指纹不符时为 `unknown`。来源不参与授权和冲突裁决，标记不写入文件、会话或诊断报文。
-- **边界**：认领只约束检查本层的会话写者；非协作写者（应用内编辑器、人工、其它进程）只能由 CAS 的内容哈希在落笔时兜住。CAS 校验与内置工具实际写盘之间是极短窗口，单 worker 进程内可忽略。Windows 路径按大小写不敏感归一处理。
+- **取消与超时**。通过 Pi 公开的工具工厂注入文件操作，落笔前再次检查版本，写完后比对目标字节的 SHA-256 和磁盘内容。已核实的写入即使被取消也更新本地基线。若尚未核实，需重新 `read` 后再修改。CodeMode 可以先报告 `cancelled`，此时原调用仍可能完成写入。
+- **边界**。路径认领只约束同一 worker。内容检查与实际写盘之间仍有时间窗口，无法提供跨进程原子性。Windows 路径按大小写不敏感归一处理。
 
 ## 系统提示词分层
 
@@ -45,7 +52,7 @@
 - **人格与身份**：用户可覆盖的系统提示词保持原样；根、子代理、团队负责人与团队成员的身份段只描述本轮可见的通信工具。
 - **项目规则**：工作区及上级的 `AGENTS.md`/`CLAUDE.md` 与 `.local.md` 覆盖层，用 `<system-reminder>` 包装；声明为项目规则且优先级在全局规则之后；以 `.git` 为项目边界。
 - **工具行为规则**：文件读/写/编辑/查找/搜索、命令退出码与命令路由、后台任务、后台终端、终端人机边界；工作清单规则在 `worklist_write` 可用时独立下发。每条只在对应工具实际可见时注入；只读档不出现写文件与命令规则。宿主 `read/grep/find/ls` 不经过 shell；全局或项目规则要求 RTK 等包装器时，只有 `bash/powershell` 命令显式写出包装器，不能假设 hook 自动改写。
-- **子代理与团队**：并行派发、等待策略、结果收集、文件冲突协调；团队负责人与普通成员使用不同规则，普通成员不引用 `wait_agent`、`team.mode`、`sub_agent` 等负责人工具。任务就绪不会自动唤醒成员。
+- **子代理与团队**：并行派发、等待策略、结果收集、文件冲突协调；团队负责人与普通成员使用不同规则，普通成员不引用 `wait_agent`、`team.mode`、`sub_agent` 等负责人工具。只有明确开启通知的任务才会在依赖满足后投递。
 - **运行时事实**：平台、当天日期与时区、工作目录名；只给名称不给绝对路径。
 - **记忆与 MCP**。宿主在每轮提示中提供记忆规范、可用模块、MCP 服务说明和连接失败信息。主会话、子代理与团队成员按项目登记的根目录共享内置 Codebase Memory 索引。没有项目目录时不会索引全局工作目录。Pi 继续连接用户启用的普通 MCP 服务。
 
@@ -53,7 +60,7 @@
 
 ## 工具清单
 
-NoteMark 的 63 个内置函数由 `desktopToolSpecs` 定义。每个入口只属于一种授权，`action` 选择同组操作。内置函数页保存个人开关，权限面板按当前配置显示可用数量和限制原因。Pi 自带工具、用户配置的 MCP 和内置项目查询工具单独管理。
+NoteMark 的 65 个内置函数由 `desktopToolSpecs` 定义。每个入口只属于一种授权，`action` 选择同组操作。内置函数页保存个人开关，权限面板按当前配置显示可用数量和限制原因。Pi 自带工具、用户配置的 MCP 和内置项目查询工具单独管理。
 
 项目认知工具使用 `codebase_` 前缀。用 `codebase_get_architecture` 了解结构，`codebase_search_graph` 查找符号，`codebase_trace_path` 跟踪调用，`codebase_detect_changes` 查看改动影响。宿主绑定项目、启动后台索引并核对索引目录。模型只能发起当前项目的查询。索引建立中或不可用时，可以直接核对源码。
 
@@ -71,7 +78,13 @@ NoteMark 的 63 个内置函数由 `desktopToolSpecs` 定义。每个入口只�
 - 内容管理用 `rename` / `attach` / `trash`，知识库还支持 `move`。标签用 `create` / `assign` / `remove`，双链用 `create` / `delete`；`search_links` 可选 `backlinks`。以内容 id 操作时还要检查实际目标的数据域。
 - 待办读取用 `list` / `get` / `notes` / `note`，写入用 `create` / `update` / `delete` / `restore`。`list` 返回 `id`、`title`、`completed`、`projectId`、`parentId`、`orderIndex`、`updatedMs`，用 `limit` / `offset` 分页并回 `hasMore`、`nextOffset`；`get` 额外带 `noteCount`、`fileCount`、`issueCount`、`activityCount`。
 - `notes` 列出待办关联的笔记与文档（含 `todoNote` 附属笔记），`note` 用 `noteId` 读其中一条的正文。两者都归待办任务域：附属笔记始终可见，普通笔记与知识库条目各自按其数据域裁剪，被略去的条目计入 `omitted`。只传该待办关联的 `noteId`，否则返回 `note_not_attached`。
-- `update` 支持批量改 `completed`；改 `title`、`parentId`、`projectId` 一次只能一条，移动时校验父项存在、同项目且不落在自身子树内。`delete` 连同子任务与附属笔记一起进回收站，`restore` 一并带回；已删除的待办按 `missing_todo` 返回。会话用 `list_conversations` 浏览或按标题检索，`read_conversation_history` 查看历史，`manage_conversation` 新建或改名。
+- `update` 支持批量改 `completed`；改 `title`、`parentId`、`projectId` 一次只能一条，移动时校验父项存在、同项目且不落在自身子树内。`delete` 连同子任务与附属笔记一起进回收站，`restore` 一并带回；已删除的待办按 `missing_todo` 返回。
+
+### 会话与调用历史
+
+- `list_conversations` 的 `list` 和 `search` 返回同形分页对象。搜索在当前空间按标题做字面匹配，先过滤再按创建顺序倒序分页。默认每页 30 条，上限 100 条。读取 `items`，有下一页时将 `nextOffset` 传给 `offset`。新建或改名使用 `manage_conversation`。
+- `read_conversation_history` 按消息顺序分页，支持 `role`、`toolName`、`toolCallId`、`errorsOnly`。默认只返回工具调用关系和状态，参数及结果正文分别由 `includeToolArguments` 和 `includeToolResults` 请求，受权限和脱敏处理约束。
+- 历史页的 `maxBytes` 按编码后 JSON 的 UTF-8 字节数计算，默认 16384，范围 1024 至 49152。若 `hasMore` 为真，保留筛选与详情选项，将 `nextOffset` 和 `nextContentOffset` 分别传回 `offset` 和 `contentOffset`。缺省的正文偏移为 0。
 
 ### 工具发现与分组
 
@@ -81,7 +94,7 @@ NoteMark 的 63 个内置函数由 `desktopToolSpecs` 定义。每个入口只�
 | --- | --- |
 | 笔记、知识库、待办任务、记忆库、附件、会话、全局指令、主题 | 按领域注册为 `deferred`，首次提供组名 |
 | 技能、提问、工作清单、代理协作、运行控制和必要的 Pi 文件工具 | 按授权直接声明 |
-| 单项发现 | 用 Pi 的 `tool_search` 搜索动作、对象或工具名，BM25 检索名称、命名空间、说明和参数，默认最多返回 8 项 |
+| 单项发现 | `tool_search` 按完整注册名搜索只加载该工具。自然语言查询由 Pi 的 BM25 检索名称、命名空间、说明和参数，默认最多返回 8 项 |
 | 批量激活 | 用 `load_tool_group` 指定一个确切组名，加载该组已授权但尚未激活的宿主工具 |
 
 命中的工具从下一次模型请求开始提供参数定义。新用户轮收起已发现的宿主业务工具，同一轮的工具往返可继续使用。搜索和按组加载只改变声明范围。子代理与团队成员先按角色和白名单裁剪，再参与发现。
@@ -140,21 +153,15 @@ NoteMark 的 63 个内置函数由 `desktopToolSpecs` 定义。每个入口只�
 
 ### 团队协作
 
-团队创建、成员与任务调度、消息投递，以及目标与暂停/恢复控制。团队成员是特殊子代理（共享目标、运行中可继续收消息）。
+负责人用 `team.create_team` 建团，用 `team.manage_member` 添加、停用或恢复常驻成员。添加时可传 `role` 说明分工，用 `write_scopes` 标明工作区内的文件或目录。写入范围用于提示重叠，不提供路径锁或额外授权。成员状态为 `idle`、`busy`、`disabled`。停用会请求取消在途运行，停用期间不接收新消息。负责人不可停用。
 
-任务流转集中在 `team.update_task`：`action` 取 `claim`（认领无主任务给自己并进入 `inProgress`）、`start`（自己的任务进入 `inProgress`）、`complete`、`reopen`（完成的退回 `pending`）、`release`（清空 owner，仅负责人）、`edit`（改标题/描述）、`reassign`（改派 owner，仅负责人）。每次都要带 `team.snapshot` 给出的 `expected_revision` 做 CAS；进入 `inProgress` 或 `completed` 要求依赖已全部完成且无循环依赖。
+`team.create_task` 记录标题、验收说明、`assigned_to`、`depends_on` 和写入范围。默认只登记。负责人为其他成员设置 `notify: true` 时，依赖全部通过验收后才投递。任务的 `notification` 为 `none`、`waiting` 或 `queued`，分别表示无需通知、等待条件、通知已入队。任务与收件箱消息在同一事务内保存。调度开启且通知入队时 `scheduled` 为真，实际开工和结果需查看成员运行与任务状态。
 
-创建任务时可用 `write_scopes` 声明预期改写的文件或目录前缀（相对工作区根）。它只是协作提示：写范围重叠会被提示，但不阻止执行，也不构成锁。
+`team.update_task` 使用 `task_id` 和 `expected_revision`。遇到 `revision_conflict` 应重新读取 `team.snapshot` 并检查最新状态。成员用 `claim` 认领无主任务，用 `start` 开始或恢复工作，受阻时用 `block`，交付时用 `submit` 提交验收。负责人核实后用 `complete` 验收，或用 `reopen` 重开。还可用 `edit` 修改标题或描述、`release` 释放任务，负责人用 `reassign` 改派。任务状态依次涉及 `pending`、`claimed`、`in_progress`、`blocked`、`submitted` 和 `completed`。成员运行结束后任务仍按任务板操作流转。
 
-调度开关集中在 `team.mode`：`pause` 保留消息但不唤醒成员，`resume` 恢复调度并重新触发未读，`close` 结束团队（之后同一会话可重新建团）。
+`team.mode` 的 `pause` 暂停调度，`resume` 重查未读消息，`close` 关闭团队并保留任务各自的状态。`team.snapshot` 给出成员身份、分工、状态、最近运行、任务和目标，收件箱正文单独注入。成员已显式发送完成报告时，宿主不会重复发送自动完成报告。
 
-`team.snapshot` 面向模型只给流转必需的信息：团队标识、成员（id/name/role/status）、任务与共享目标；收件箱不进快照，消息由 `send_message` 与运行注入承担。界面侧仍读完整快照。
-
-团队成员不单独建：用 `sub_agent` 的 `persistent=true`（仅 `action=run`）把该子代理注册为常驻成员，再从派发方投一条任务消息给这个成员；成员是子代理，靠消息被唤醒，派发本身不直接启动运行，因此名册状态、团队工具授权与完成上报都只有一条路径。缺团队上下文或用于 `delegate` 时明确报错，不静默降级。
-
-成员正常结束且有正文时向负责人发送完成报告。提前收尾时使用普通消息告知停止原因并附已有输出，没有正文也会通知。成员本次已显式发送完成报告时，宿主不再自动重复上报。任务板状态由任务操作更新。
-
-工具：`team.create_task`, `team.create_team`, `team.mode`, `team.snapshot`, `team.update_goal`, `team.update_task`
+工具包括 `team.create_team`、`team.manage_member`、`team.create_task`、`team.update_task`、`team.update_goal`、`team.mode` 和 `team.snapshot`。
 
 ### 后台终端
 
@@ -187,24 +194,20 @@ NoteMark 的 63 个内置函数由 `desktopToolSpecs` 定义。每个入口只�
 
 子代理树、结果卡片与向用户提问。
 
-子代理树的主会话是根，面向模型固定叫 `lead`；每个子代理有一个在兄弟之间唯一的名称（`sub_agent` 的 `name` 参数，省略时依次取 `agent-1`、`agent-2`），完整名是从根起的路径，例如 `reviewer/checker`。名称只在小写字母、数字与连字符内，且不能占用 `lead`。
+主会话固定叫 `lead`。`list_agents` 返回当前会话的代理、各自的 `last_run` 和并发计数 `running`、`limit`、`remaining`。常驻成员每次唤醒都有新的 `run_id`。运行状态包括 `queued`、`running`、`cancelling`、`succeeded`、`failed`、`cancelled`、`interrupted`。重启恢复时，未结算的运行标记为 `interrupted`。
 
-`list_agents` 返回整棵树的快照：首行是共享容量 `running`/`limit`（上限 8），随后是 `lead` 与全部可达后代，每行 `<名称> [running|inactive] — 描述`。`running` 表示正在执行，`inactive` 表示当前没有轮次在跑，都不代表任务完成或失败。
+`send_message` 按当前会话中的名称或标识投递。团队消息经持久收件箱投递，`all` 发给其他可用团队成员。临时代理只在运行期间接收补充消息。向 `lead` 发送 `kind: completion` 时可附 `attachments` 和 `remaining_issues`。消息不结束运行。只有主代理可用 `interrupt_agent` 按 `run_id` 请求停止，旧轮次无法中止新轮次。
 
-`send_message` 在树内任意成员之间投递消息：工作中的目标在下一次步骤收到；目标是常驻团队成员时落进团队收件箱并重新唤醒它，目标是一次性子代理时按「已结束就拒绝」处理；`agent` 传 `all` 表示扇出给团队其余成员，结果回报实际收件人数。`attachments` 只送图片，`kind` 标记消息类型（`text`/`taskAssignment`/`completion`/`goalUpdate`，省略按 `text`）。目标是根时按「代理消息」投递——根正在生成就随下一次模型请求一次性注入（正文带「【代理消息 · 来自 <名称>】… 不是用户本人指令」前缀），根空闲时只在会话里留一条 `system` 留痕，不主动开新一轮，也不进用户的引导/排队队列。同一来源在 90 秒内重复送来的同一段内容只投递一次，已被追加消息唤醒的子代理不必把上一轮结论原样重报。`interrupt_agent` 只有根可用，只停目标当前轮并立即返回；常驻团队成员之后仍可通过 `send_message` 继续，一次性子代理被停后不会再跑，需要重新派发。子代理自身不可再派发子代理（委派深度上限 1）。
-
-`wait_agent` 等待子代理或团队成员结算，等待期间不占用模型轮次：`until=settled`（默认）等到目标结束或它给根发来消息，`until=progress` 在任何状态变化时即返回；到期未满足条件时返回当前快照并标记 `timed_out=true`，可以再次等待。`agent_id` 可传 `list_agents` 输出的名称（含从根起的路径）或运行标识，与 `send_message` 同一口径；名字不在树上时直接报 `unknown_agent`，不会空等到超时。需要等待时优先用它，不要反复轮询 `list_agents`。
+`wait_agent` 的 `run_ids` 省略时锁定当前活跃运行，`mode` 选 `any` 或 `all`。`until` 默认 `report`，在汇报或结束时返回，`progress` 等状态变化，`finished` 只等终态。返回 `reason`、`timed_out` 和 `runs`。等待默认 60 秒，最长 300 秒，超时不取消运行。`include_text` 开启时返回简短摘要。
 
 子代理结束时，宿主以一条「后台子代理 <名称> 已完成」的代理消息把结局与结尾正文送给父会话（被停止、失败各有对应文案；因轮次上限或重复调用保护提前收尾时写「已提前收尾（原因），结论仍有效」）：父会话仍在运行时随下一次模型请求注入；父会话空闲时作为新一轮的输入自动唤醒，派发方结束本轮后无需挂起轮询，完成时会被唤醒接着处理。
 
 提前收尾不是失败：worker 用 `{stop, stopReason}` 事件上报轮次上限与重复调用保护，宿主把它映射成 `AssistantSubAgentResult.stopReason`（`error` 为空），正文照常作为报告交付。重复调用保护首次越界只拒绝该次调用并把原因回给模型，让模型有机会写出结论；同一签名继续越界 2 次才整轮截断。这类代理消息以 `system` 角色留痕：会话里可见、导出可见，但历史种子与上下文重建不把它当作用户输入，用户也无法在待发送区取消它。
 
-`sub_agent` 只负责启动：`action=run` 起一个任务、`action=delegate` 一次起多个独立任务，返回子代理名称后立即结束。读树用 `list_agents`、等结果用 `wait_agent`、停止用 `interrupt_agent`、续聊用 `send_message`；子代理的结论由完成通知带回，不需要额外的轮询动作。
+主代理用 `sub_agent` 的 `tasks` 数组派发独立临时任务。每轮最多六个新任务，每项包含 `task` 和可选的 `name`、`context_from`、`context_mode`、`attachments`、`write_scopes`。名称以小写字母开头，只用小写字母、数字与连字符，最长 32 位，保留 `lead`、`all`、`none`。派发前整批检查名称、附件、上下文、轮次和并发额度。同轮同任务、上下文、权限、附件与范围可复用在途运行。返回的 `runs` 按输入顺序列出代理和运行标识、名称、状态与 `reused`，写入范围重叠时附 `scope_conflicts`。
 
-上下文来源由 `fork_from` 决定：省略时沿用默认（继承父会话的 user 消息）、`none` 从空上下文开始、其余值按 `list_agents` 的 agent 名取该代理的已完成轮次。名不存在时直接回报错误，不静默退化成空上下文。
+`context_from` 默认为 `lead`，按 `user_history` 继承清理后的用户消息。`none` 仅接收新任务。指定当前会话已结束的运行标识、代理标识或名称时默认使用 `handoff`，交接运行摘要、证据和有界正文。`task_only` 只传任务。代理交接不会增加权限。附件使用当前空间的文件 ID，缺失或已删除时拒绝整批派发。
 
-跨代理的图片交接只走附件 id：`sub_agent` 的 `task` / `tasks[]` 与 `send_message` 都接受 `attachments`（`file_objects` id 数组），由宿主统一解析成入模图片，挂在与该任务正文同一条 user 消息上，每条消息最多 8 张；非图片或已删除的附件 id 被跳过。团队成员被唤醒时按本轮消息的附件 id 解析图片，运行中追加的消息同样带图注入。
+`agent_result` 按 `run_id` 读取已结束运行。正文每页默认 2048，最多 8192 个字符串单元，分页会避开代理对中间位置，续读将 `next_offset` 传回 `offset`。宿主从成功的文件工具回执提取 `changed_files`，只为可识别且有明确退出码的验证命令生成 `verification`。两者都可能不完整，需另行核对工作区。交付正文、遗留问题和附件由代理报告。
 
-图片回传到主代理只有文本通道：子代理报告与团队消息都只返回文本，需要把图带回来时只能先落成附件再给出 id。
-
-工具：`ask_user_question`, `show_result_card`, `sub_agent`, `send_message`, `interrupt_agent`, `list_agents`, `wait_agent`
+工具包括 `ask_user_question`、`show_result_card`、`sub_agent`、`agent_result`、`send_message`、`interrupt_agent`、`list_agents` 和 `wait_agent`。

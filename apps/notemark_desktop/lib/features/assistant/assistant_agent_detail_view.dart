@@ -8,6 +8,7 @@ import 'assistant_conversation_list.dart';
 import 'assistant_message_view.dart';
 import 'assistant_service.dart';
 import 'assistant_stream_accumulator.dart';
+import 'assistant_task_tree.dart';
 import 'assistant_transcript_view.dart';
 
 /// 子代理 / 团队成员的只读运行详情。
@@ -26,7 +27,7 @@ class AssistantAgentDetailView extends StatefulWidget {
     required this.service,
     required this.conversationId,
     required this.runId,
-    this.spaceId = '',
+    required this.spaceId,
     this.title = '子代理详情',
     this.compact = false,
     this.workspaceDirectory,
@@ -73,7 +74,6 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
   StreamSubscription<String>? _sub;
   int _sequence = -1;
 
-
   /// 当前流的增量时间线：与主对话共用同一个聚合器，工具卡按 toolCallId 更新。
   final AssistantTimelineAccumulator _timeline = AssistantTimelineAccumulator();
 
@@ -82,7 +82,9 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
   Map<String, String> _toolResults = const <String, String>{};
   Map<String, List<AssistantImage>> _toolImages =
       const <String, List<AssistantImage>>{};
-  AssistantSubAgentResult? _result;
+  AssistantTaskStatus _runStatus = AssistantTaskStatus.idle;
+  String? _agentId;
+  String? _error;
   String _status = '';
 
   /// 渲染用的消息序列：运行中在末尾补一条空占位助手消息。
@@ -110,11 +112,14 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
     _sync();
     // 只在该 run 有新事件时刷新，不做周期轮询：轮询会让组件在测试与后台
     // 常驻期间持续空转，也会在销毁后留下未取消的定时器。
-    _sub = widget.service.subAgentRegistry.changes.listen(_onChange);
+    _sub = widget.service
+        .subAgentRegistryFor(widget.spaceId)
+        .changes
+        .listen(_onChange);
   }
 
   void _onChange(String id) {
-    if (!mounted || id != widget.runId) return;
+    if (!mounted || id != _agentId) return;
     // 同一帧只取一次历史与增量；注册表在水位断档时提供完整未提交流。
     _syncFrame ??= WidgetsBinding.instance.scheduleFrameCallback((_) {
       _syncFrame = null;
@@ -125,12 +130,17 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
   @override
   void didUpdateWidget(covariant AssistantAgentDetailView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.service != widget.service) {
+    if (oldWidget.service != widget.service ||
+        oldWidget.spaceId != widget.spaceId) {
       _sub?.cancel();
-      _sub = widget.service.subAgentRegistry.changes.listen(_onChange);
+      _sub = widget.service
+          .subAgentRegistryFor(widget.spaceId)
+          .changes
+          .listen(_onChange);
     }
     if (oldWidget.runId != widget.runId ||
-        oldWidget.service != widget.service) {
+        oldWidget.service != widget.service ||
+        oldWidget.spaceId != widget.spaceId) {
       _reset();
       _sync();
     }
@@ -155,18 +165,24 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
     _liveSteps = const <AssistantTimelineEntry>[];
     _toolResults = const <String, String>{};
     _toolImages = const <String, List<AssistantImage>>{};
-    _result = null;
+    _agentId = null;
+    _runStatus = AssistantTaskStatus.idle;
+    _error = null;
     _status = '';
     _scrollState.setFollowBottom(true);
     _roundStart = null;
     _stream.value = const AssistantStreamSnapshot();
   }
 
-  void _drainEvents(List<AssistantMessage> messages, int roundStart) {
-    final registry = widget.service.subAgentRegistry;
-    final int sequence = registry.eventSequence(widget.runId);
+  void _drainEvents(
+    String agentId,
+    List<AssistantMessage> messages,
+    int roundStart,
+  ) {
+    final registry = widget.service.subAgentRegistryFor(widget.spaceId);
+    final int sequence = registry.eventSequence(agentId);
     if (sequence == _sequence) return;
-    final batch = registry.liveEvents(widget.runId, afterSequence: _sequence);
+    final batch = registry.liveEvents(agentId, afterSequence: _sequence);
     if (batch.reset) _timeline.clear();
     for (final event in batch.events) {
       switch (event.kind) {
@@ -206,40 +222,48 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
   }
 
   void _sync() {
-    final AssistantSubAgentRegistry registry = widget.service.subAgentRegistry;
-    final AssistantSubAgentResult? result = registry.result(widget.runId);
-    // 历史的权威来源是 registry.history；恢复的记录在 result.history 里兜底。
-    final List<AssistantMessage> history = registry.history(widget.runId);
-    final List<AssistantMessage> messages = history.isNotEmpty
-        ? history
-        : (result?.history ?? history);
-    final Map<String, dynamic> activity = registry.status(widget.runId);
-    final int elapsedMs = activity['elapsedMs'] as int? ?? 0;
-    final String? currentTool = registry.currentTool(widget.runId)?.toolName;
-    final bool finished = result != null || activity['finished'] == true;
-    final bool cancelled = result?.cancelled ?? (activity['cancelled'] == true);
-    final int toolCalls =
-        result?.toolCalls ?? activity['toolCalls'] as int? ?? 0;
-    final String statusSuffix =
-        ' · $toolCalls 次工具 · ${(elapsedMs / 1000).toStringAsFixed(1)} 秒';
-    if (finished) {
-      _status = cancelled
-          ? '已取消$statusSuffix'
-          : (result?.error ?? '').isNotEmpty
-          ? '失败$statusSuffix'
-          : '已完成$statusSuffix';
-    } else {
-      _status =
-          '${currentTool == null ? '正在生成…' : '正在调用 $currentTool'}$statusSuffix';
+    final AssistantSubAgentRegistry registry = widget.service
+        .subAgentRegistryFor(widget.spaceId);
+    final info = registry.runInfo(widget.runId);
+    final String? agentId = info?['agent_id'] as String?;
+    if (info == null || agentId == null) {
+      _reset();
+      setState(() {});
+      return;
     }
-    final int roundStart = activity['historyStart'] as int? ?? messages.length;
-    _drainEvents(messages, roundStart);
+    // 增量流以成员身份寻址。旧运行归档后只取它自己的历史区间，避免串入下一轮。
+    final bool latest = registry.runIdOf(agentId) == widget.runId;
+    _agentId = latest ? agentId : null;
+    final activity = latest ? registry.status(agentId) : null;
+    final history = latest
+        ? registry.history(agentId)
+        : registry.runHistory(widget.runId);
+    final messages = latest && history.isEmpty
+        ? registry.result(agentId)?.history ?? history
+        : history;
+    final status = AssistantTaskStatus.fromRun(info);
+    final bool finished = !status.active;
+    final int elapsedMs =
+        activity?['elapsedMs'] as int? ??
+        ((info['finished_at_ms'] as int? ?? 0) -
+            (info['started_at_ms'] as int? ?? 0));
+    final int toolCalls = info['tool_calls'] as int? ?? 0;
+    final String tool = info['current_tool'] as String? ?? '';
+    final String label = status == AssistantTaskStatus.running
+        ? (tool.isEmpty ? '正在生成…' : '正在调用 $tool')
+        : status.label;
+    _status =
+        '$label · $toolCalls 次工具 · ${(elapsedMs / 1000).toStringAsFixed(1)} 秒';
+    final int roundStart = activity?['historyStart'] as int? ?? messages.length;
+    if (!finished) _drainEvents(agentId, messages, roundStart);
+    final bool wasActive = _runStatus.active;
+    _runStatus = status;
     if (!identical(messages, _history) ||
-        !identical(_result, result) ||
+        wasActive != status.active ||
         _roundStart != roundStart) {
       _history = messages;
       _roundStart = roundStart;
-      _result = result;
+      _error = info['error'] as String?;
       _projectHistory(roundStart, finished: finished);
       setState(() {});
     }
@@ -266,9 +290,7 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
     ];
     // 与主对话同一条占位规则：运行中补一条空助手消息，由流式气泡取代。
     _renderMessages = assistantRenderMessages(
-      liveStart >= _history.length
-          ? _history
-          : _history.sublist(0, liveStart),
+      liveStart >= _history.length ? _history : _history.sublist(0, liveStart),
       sending: !finished,
     );
     // 已由历史接手的工具卡写进时间线：主对话与只读详情走同一个扣减入口，
@@ -318,12 +340,10 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final String? error = _result?.error;
-    final bool running = _result == null;
-    final bool cancelled =
-        _result?.cancelled == true ||
-        (_result == null && _status.startsWith('已取消'));
-    final bool failed = !running && !cancelled && (error ?? '').isNotEmpty;
+    final bool running = _runStatus.active;
+    final bool failed =
+        _runStatus == AssistantTaskStatus.failed ||
+        _runStatus == AssistantTaskStatus.interrupted;
     final Widget body = AssistantTranscriptView(
       scroll: _scrollState,
       messages: _renderMessages,
@@ -364,7 +384,7 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
         Expanded(child: body),
         // 失败原因用设计系统横幅呈现，与页面其它错误提示一致；
         // 面板模式与独立模式都显示在内容下方。
-        if (failed)
+        if (failed && (_error?.isNotEmpty ?? false))
           Padding(
             padding: const EdgeInsets.fromLTRB(
               AppSpacing.md,
@@ -372,10 +392,7 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
               AppSpacing.md,
               AppSpacing.sm,
             ),
-            child: NotemarkBanner(
-              tone: NotemarkTone.danger,
-              message: error ?? '',
-            ),
+            child: NotemarkBanner(tone: NotemarkTone.danger, message: _error!),
           ),
       ],
     );
@@ -402,13 +419,12 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
   /// 只是进度指示换成按结果取色的状态图标。
   Widget _statusRow(ThemeData theme) {
     if (_status.isEmpty) return const SizedBox.shrink();
-    final bool cancelled = _result?.cancelled == true;
-    final bool failed = (_result?.error ?? '').isNotEmpty;
+    final bool cancelled = _runStatus == AssistantTaskStatus.cancelled;
+    final bool failed =
+        _runStatus == AssistantTaskStatus.failed ||
+        _runStatus == AssistantTaskStatus.interrupted;
     return Padding(
-      padding: const EdgeInsets.only(
-        top: AppSpacing.xs,
-        bottom: AppSpacing.sm,
-      ),
+      padding: const EdgeInsets.only(top: AppSpacing.xs, bottom: AppSpacing.sm),
       child: AssistantRunStatusRow(
         label: _status,
         running: false,
@@ -417,7 +433,7 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
             : failed
             ? 'circle-alert'
             : 'circle-check',
-        color: failed ? theme.colorScheme.error : null,
+        color: _runStatus.color(theme),
       ),
     );
   }

@@ -193,17 +193,20 @@ void main() {
         'team.snapshot',
         'team.create_task',
         'team.update_task',
-        'team.update_goal',
         'read_notes',
       ]),
       reason: '团队成员首轮也要能认领任务并回报结果',
     );
-    for (final String name in <String>['team.create_team', 'sub_agent']) {
+    for (final String name in <String>[
+      'team.update_goal',
+      'team.create_team',
+      'sub_agent',
+    ]) {
       expect(member.contains(name), isFalse, reason: '成员不得建队或递归派发：$name');
     }
   });
 
-  test('persistent 派发的默认工具集包含团队成员工具', () {
+  test('常驻成员可以使用任务板', () {
     expect(
       desktopAssistantTools.any(
         (AssistantTool tool) =>
@@ -211,7 +214,7 @@ void main() {
             AssistantSubAgentRuntime.isTeamMemberTool(tool.name),
       ),
       isTrue,
-      reason: '任务板工具必须在成员工具白名单里，持久派发才会默认放行',
+      reason: '任务板工具必须在成员工具白名单里',
     );
   });
 
@@ -232,24 +235,16 @@ void main() {
         'sub_agent',
         'team.mode',
       },
-      subAgentStarter:
-          (
-            String task,
-            Set<String> allowedTools,
-            List<String> attachmentIds,
-            String? agentName,
-            String? runId,
-            String? forkFrom,
-          ) async {
-            inherited = allowedTools;
-            return 'sub-default';
-          },
+      subAgentStarter: (assignment, allowedTools) async {
+        inherited = allowedTools;
+        return 'sub-default';
+      },
     );
     await executor.execute(
       const AssistantToolCall(
         id: 'delegate-default',
         name: 'sub_agent',
-        argumentsJson: '{"task":"查找项目符号"}',
+        argumentsJson: '{"tasks":[{"task":"查找项目符号"}]}',
       ),
     );
     expect(

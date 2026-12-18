@@ -122,6 +122,7 @@ async function runStart(frame) {
   }
   // 收到取消也不收尾、也不再写任何帧：模拟底层命令既无法 abort 也永不返回。
   if (request.model === 'deaf-cancel') {
+    write({type:'model_started', id, payload:{wire:{url:'https://fixture.invalid', diagnostics:{requestId:'cancel-id'}}}});
     await host(id, 'tool', {id:'call-hang', name:'lookup', arguments:'{}'});
     await new Promise(() => {});
     return;

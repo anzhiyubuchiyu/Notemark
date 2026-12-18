@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 
 import 'activity.dart';
 import 'agent_runtime.dart';
@@ -8,10 +9,9 @@ import 'cancellation.dart';
 import 'sub_agent.dart';
 import 'models.dart';
 
-/// 子代理种类：普通子代理与共享目标的团队成员。
-///
-/// 团队复用子代理的运行状态、结果与取消能力，区别是它有固定标识，
-/// 每次运行时复用同一条记录，而不是每次新起一条。
+part 'sub_agent_evidence.dart';
+
+/// 常驻成员拥有固定身份，每次唤醒生成独立轮次。临时代理的标识即本次运行标识。
 enum AssistantSubAgentKind {
   subAgent('subagent'),
   team('team');
@@ -98,6 +98,81 @@ class AssistantSubAgentRegistry {
   static const int activityTaskPreviewLength = 120;
 
   final Map<String, _SubAgentRun> _runs = <String, _SubAgentRun>{};
+  final Map<String, String> _agentByRun = {};
+  final Map<String, String> _spaces = {};
+
+  /// 会话标识由空间内的数据库分配。拒绝把不同空间的同一标识挂在同一棵树上。
+  bool bindSpace(String spaceId, String conversationId) =>
+      _spaces.putIfAbsent(conversationId, () => spaceId) == spaceId;
+
+  /// 只记录本轮已投递给负责人的交付信息，不把代理自报混入工具证据。
+  void recordDelivery(
+    String runId,
+    List<String> attachments,
+    List<String> issues,
+  ) {
+    final run = _runs[_agentByRun[runId]];
+    if (run == null || run.runId != runId || run.result != null) return;
+    run.deliverables.addAll(attachments);
+    run.issues.addAll(issues);
+  }
+
+  /// 只登记过名册、尚未派发任务的成员没有运行标识。
+  String? runIdOf(String agentId) => _runs[agentId]?.runId;
+
+  String? agentForRun(String rootId, String runId) {
+    final id = _agentByRun[runId];
+    if (id == null || rootIdFor(_runs[id]!.conversationId) != rootId) {
+      return null;
+    }
+    return id;
+  }
+
+  Map<String, dynamic>? runInfo(String runId) {
+    final id = _agentByRun[runId];
+    if (id == null) return null;
+    final run = _runs[id]!;
+    if (run.runId != runId) return run.archives[runId]!.info();
+    return {
+      'run_id': runId,
+      'agent_id': id,
+      'name': run.displayName.isEmpty ? id : run.displayName,
+      'kind': run.kind.wireName,
+      'status': run.status,
+      'finished': run.result != null,
+      'error': run.result?.error,
+      'stop_reason': run.result?.stopReason ?? '',
+      'tool_calls': run.toolCalls,
+      'current_tool': run.currentTool?.toolName ?? '',
+      'awaiting_parent': run.awaitingParent,
+      'started_at_ms': run.startedAtMs,
+      'finished_at_ms': run.finishedAtMs,
+      'summary': _preview(run.result?.text.trim() ?? '', 240),
+      'write_scopes': run.writeScopes.toList(),
+      'attachments': run.deliverables.toList(),
+      'remaining_issues': run.issues.toList(),
+      ...run.evidence.info(),
+    };
+  }
+
+  String? runText(String runId) {
+    final run = _runs[_agentByRun[runId]];
+    if (run == null) return null;
+    return run.runId == runId ? run.result?.text : run.archives[runId]!.text;
+  }
+
+  /// 完整会话只持久化一份，归档保存每轮在会话历史中的半开区间。
+  List<AssistantMessage> runHistory(String runId) {
+    final run = _runs[_agentByRun[runId]];
+    if (run == null) return const [];
+    final archive = run.archives[runId];
+    return List.unmodifiable(
+      run.history.getRange(
+        archive?.start ?? run.historyStart,
+        archive?.end ?? run.history.length,
+      ),
+    );
+  }
 
   /// 已占位但尚未落成的同级名称，按创建者分组。
   final Map<String, Set<String>> _claims = <String, Set<String>>{};
@@ -142,7 +217,10 @@ class AssistantSubAgentRegistry {
   static String rootIdFor(String conversationId) => 'lead:$conversationId';
 
   static bool isAgentName(String value) =>
-      value != rootAgentName && _agentNamePattern.hasMatch(value);
+      value != rootAgentName &&
+      value != 'all' &&
+      value != 'none' &&
+      _agentNamePattern.hasMatch(value);
 
   /// 为一个新子代理确定名字：省略时取同级第一个空闲的 `agent-N`。
   ///
@@ -162,8 +240,8 @@ class AssistantSubAgentRegistry {
   }
 
   Set<String> _takenNames(String parentId) => {
-    for (final run in _runs.values)
-      if (run.parentId == parentId) run.agentName,
+    for (final entry in _runs.entries)
+      if (parentOf(entry.key) == parentId) entry.value.displayName,
     ...?_claims[parentId],
   };
 
@@ -173,7 +251,7 @@ class AssistantSubAgentRegistry {
       if (!isAgentName(trimmed)) {
         throw FormatException(
           '子代理名称「$trimmed」无效：只能用小写字母、数字与连字符，字母开头，'
-          '最长 32 个字符，且不能是 lead。',
+          '最长 32 个字符，且不能是 lead、all 或 none。',
         );
       }
       if (takenNames.contains(trimmed)) {
@@ -205,16 +283,19 @@ class AssistantSubAgentRegistry {
   /// 名字取 [name] 优先、[agentName] 兜底：团队成员的标识由宿主生成且不可读，
   /// 面向模型的名字只存在 [name] 里；普通子代理的名字在 [agentName]。
   String? pathOf(String id) {
+    final origin = _runs[id];
+    if (origin == null) return null;
     final List<String> names = <String>[];
     var current = id;
     for (var guard = 0; guard < 65; guard += 1) {
       final _SubAgentRun? run = _runs[current];
       if (run == null) {
-        return current.startsWith('lead:') && names.isNotEmpty
+        return current == rootIdFor(origin.conversationId) && names.isNotEmpty
             ? names.join('/')
             : null;
       }
-      final String name = run.name.isNotEmpty ? run.name : run.agentName;
+      if (run.conversationId != origin.conversationId) return null;
+      final String name = run.displayName;
       if (name.isEmpty) return null;
       names.insert(0, name);
       current = parentOf(current);
@@ -248,28 +329,23 @@ class AssistantSubAgentRegistry {
   /// 都返回 null，避免模型凭猜测向树外成员投递。
   String? resolveAgent({required String rootId, required String reference}) {
     final String text = reference.trim();
-    if (text.isEmpty) return null;
+    if (text.isEmpty || !rootId.startsWith('lead:')) return null;
     if (text == rootAgentName) return rootId;
-    final String conversationId = rootId.startsWith('lead:')
-        ? rootId.substring('lead:'.length)
-        : '';
-    final List<String> scoped = idsFor(
-      conversationId: conversationId.isEmpty ? null : conversationId,
-    );
-    for (final String id in scoped) {
-      if (id == text || pathOf(id) == text) return id;
+    String? match;
+    for (final String id in _idsForRoot(rootId)) {
+      if (id != text && pathOf(id) != text) continue;
+      if (match != null) return null;
+      match = id;
     }
-    return null;
+    return match;
   }
 
-  /// 会话根可达的全部子代理，按创建层级稳定展开；状态只表达轮次活动。
+  Iterable<String> _idsForRoot(String rootId) =>
+      _runs.keys.where((id) => rootIdFor(_runs[id]!.conversationId) == rootId);
+
+  /// 会话根可达的全部子代理，按创建层级稳定展开。
   List<Map<String, dynamic>> descendants(String rootId) {
-    final String conversationId = rootId.startsWith('lead:')
-        ? rootId.substring('lead:'.length)
-        : '';
-    final List<String> scoped = idsFor(
-      conversationId: conversationId.isEmpty ? null : conversationId,
-    );
+    final scoped = _idsForRoot(rootId).toList();
     final List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
     var frontier = <String>[rootId];
     for (var depth = 1; depth < 16 && frontier.isNotEmpty; depth += 1) {
@@ -282,6 +358,8 @@ class AssistantSubAgentRegistry {
           'id': id,
           'name': addressOf(id),
           'description': run.task,
+          'run_id': run.runId,
+          'run_status': run.status,
           'status': run.result == null ? 'running' : 'inactive',
           'parentId': parentOf(id),
           'depth': depth,
@@ -294,17 +372,13 @@ class AssistantSubAgentRegistry {
 
   /// 树容量：`running` 是未结束的子级数量，不含根。
   ({int running, int limit}) capacity(String rootId) {
-    final String conversationId = rootId.startsWith('lead:')
-        ? rootId.substring('lead:'.length)
-        : '';
-    final int running = idsFor(
-      conversationId: conversationId.isEmpty ? null : conversationId,
-    ).where((String id) => _runs[id]!.result == null).length;
+    final int running = _idsForRoot(rootId)
+        .where((id) => _runs[id]!.result == null)
+        .length;
     return (running: running, limit: defaultConcurrencyLimit);
   }
 
-  /// 注册一次运行。相同 [id] 再次注册表示同一团队重新开始，
-  /// 保留消息历史并清除上一次的结果。
+  /// 常驻成员的身份和收件箱跨轮保留，每轮的交付、历史区间和证据独立。
   void registerStart(
     String id, {
     String conversationId = '',
@@ -319,58 +393,106 @@ class AssistantSubAgentRegistry {
     int depth = 0,
     Set<String> allowedTools = const <String>{},
     List<String> attachmentIds = const <String>[],
+    List<String> writeScopes = const <String>[],
   }) {
-    final _SubAgentRun? existing = _runs[id];
-    if (agentName.isNotEmpty) _claims[parentId]?.remove(agentName);
-    if (existing != null) {
-      if (existing.kind != kind) {
-        throw StateError('子代理 ID 已被其他种类占用。');
-      }
-      existing
-        ..conversationId = conversationId
-        ..turnId = turnId
-        ..task = task
-        ..forkFrom = forkFrom?.trim() ?? ''
-        ..name = name.isEmpty ? existing.name : name
-        ..agentName = agentName.isEmpty ? existing.agentName : agentName
-        ..parentId = parentId.isEmpty ? existing.parentId : parentId
-        ..depth = depth == 0 ? existing.depth : depth
-        ..allowedTools = <String>{...allowedTools}
-        ..attachmentIds = <String>[...attachmentIds]
-        ..cancellation = cancellation ?? AssistantRunCancellation()
-        ..result = null
-        ..finishedAtMs = null
-        ..startedAtMs = DateTime.now().millisecondsSinceEpoch
-        ..historyStart = existing.history.length
-        ..currentTool = null
-        ..toolCalls = 0
-        ..countedToolCalls.clear()
-        ..lastEvent = 'started'
-        ..lastEventAtMs = DateTime.now().millisecondsSinceEpoch
-        ..awaitingParent = false
-        ..read = false;
-      _appendEvent(existing, 'started');
-      _notify(id);
-      return;
+    final existing = _runs[id];
+    if (existing != null && existing.kind != kind) {
+      throw StateError('子代理 ID 已被其他种类占用。');
     }
-    _runs[id] =
-        _SubAgentRun(
-            conversationId,
-            turnId,
-            cancellation ?? AssistantRunCancellation(),
-            kind,
-          )
-          ..task = task
-          ..forkFrom = forkFrom?.trim() ?? ''
-          ..name = name
-          ..agentName = agentName
-          ..parentId = parentId
-          ..depth = depth
-          ..allowedTools = <String>{...allowedTools}
-          ..attachmentIds = <String>[...attachmentIds];
-    _appendEvent(_runs[id]!, 'started');
+    if (existing != null &&
+        existing.conversationId != conversationId &&
+        (existing.conversationId.isNotEmpty ||
+            kind == AssistantSubAgentKind.team)) {
+      throw StateError('子代理 ID 已被其他会话占用。');
+    }
+    final parent = parentId.isNotEmpty ? parentId : existing?.parentId ?? '';
+    final owner = parent.isEmpty ? rootIdFor(conversationId) : parent;
+    final display = name.isEmpty ? existing?.name ?? '' : name;
+    final alias = agentName.isEmpty ? existing?.agentName ?? '' : agentName;
+    final label = display.isEmpty ? alias : display;
+    if (label.isNotEmpty &&
+        _runs.entries.any(
+          (entry) =>
+              entry.key != id &&
+              parentOf(entry.key) == owner &&
+              entry.value.displayName == label,
+        )) {
+      throw FormatException('子代理名称「$label」已被同级子代理使用。');
+    }
+    final handle = cancellation ?? AssistantRunCancellation();
+    final run = existing ?? _SubAgentRun(conversationId, turnId, handle, kind);
+    final member = kind == AssistantSubAgentKind.team;
+    final ordinal = run.archives.length + (run.runId == null ? 1 : 2);
+    final runId = member ? '$id#$ordinal' : id;
+    if (_agentByRun.containsKey(runId) && _agentByRun[runId] != id) {
+      throw StateError('运行 ID 已被占用。');
+    }
+    if (member && run.runId != null) _archive(id, run);
+    _claims[owner]?.remove(label);
+    run
+      ..runId = runId
+      ..conversationId = conversationId
+      ..turnId = turnId
+      ..task = task
+      ..forkFrom = forkFrom?.trim() ?? ''
+      ..name = display
+      ..agentName = alias
+      ..parentId = parent
+      ..depth = depth == 0 ? run.depth : depth
+      ..allowedTools = {...allowedTools}
+      ..attachmentIds = [...attachmentIds]
+      ..writeScopes = _scopes(writeScopes)
+      ..deliverables.clear()
+      ..issues.clear()
+      ..evidence = _RunEvidence()
+      ..cancellation = handle
+      ..result = null
+      ..finishedAtMs = null
+      ..startedAtMs = DateTime.now().millisecondsSinceEpoch
+      ..historyStart = run.history.length
+      ..currentTool = null
+      ..toolCalls = 0
+      ..conversations = 0
+      ..countedToolCalls.clear()
+      ..lastEvent = 'started'
+      ..lastEventAtMs = run.startedAtMs
+      ..interrupted = false
+      ..awaitingParent = false
+      ..read = false;
+    _runs[id] = run;
+    _agentByRun[runId] = id;
+    _appendEvent(run, 'started');
     _notify(id);
+    unawaited(
+      handle.whenCancelled.then((_) {
+        if (_runs[id]?.cancellation == handle && run.result == null) {
+          _notify(id);
+        }
+      }),
+    );
   }
+
+  void _archive(String id, _SubAgentRun run) {
+    final runId = run.runId!;
+    if (run.result == null) {
+      run.cancellation.cancel();
+      run.interrupt(id);
+    }
+    run.archives[runId] = _ArchivedRun(
+      runInfo(runId)!,
+      run.result!.text,
+      run.historyStart,
+      run.history.length,
+    );
+  }
+
+  static List<String> _scopes(List<String> scopes) =>
+      scopes
+          .map((scope) => scope.trim())
+          .where((scope) => scope.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort();
 
   bool contains(String id) => _runs.containsKey(id);
 
@@ -386,8 +508,10 @@ class AssistantSubAgentRegistry {
     String? forkFrom,
     required Set<String> allowedTools,
     List<String> attachmentIds = const <String>[],
+    List<String> writeScopes = const <String>[],
   }) {
     final String normalized = task.trim();
+    final scopeKey = jsonEncode(_scopes(writeScopes));
     if (normalized.isEmpty) return null;
     final String toolsKey = _toolsKey(allowedTools);
     final String attachmentsKey = _idsKey(attachmentIds);
@@ -401,6 +525,7 @@ class AssistantSubAgentRegistry {
       if (run.forkFrom != (forkFrom?.trim() ?? '')) continue;
       if (_toolsKey(run.allowedTools) != toolsKey) continue;
       if (_idsKey(run.attachmentIds) != attachmentsKey) continue;
+      if (jsonEncode(run.writeScopes) != scopeKey) continue;
       return entry.key;
     }
     return null;
@@ -523,12 +648,14 @@ class AssistantSubAgentRegistry {
 
   void registerResult(AssistantSubAgentResult result) {
     final _SubAgentRun? run = _runs[result.id];
-    if (run == null) return;
+    if (run == null || run.result != null) return;
+    final cancelled = result.cancelled || run.cancellation.isCancelled;
+    run.currentTool = null;
     run.result = AssistantSubAgentResult(
       id: result.id,
       text: result.text,
       toolCalls: run.toolCalls,
-      cancelled: result.cancelled,
+      cancelled: cancelled,
       error: result.error,
       stopReason: result.stopReason,
       history: run.history.isEmpty
@@ -537,7 +664,8 @@ class AssistantSubAgentRegistry {
     );
     run.finishedAtMs = DateTime.now().millisecondsSinceEpoch;
     run.awaitingParent = false;
-    final String kind = result.cancelled
+    run.lastEventAtMs = run.finishedAtMs!;
+    final String kind = cancelled
         ? 'cancelled'
         : result.error == null
         ? 'completed'
@@ -557,7 +685,7 @@ class AssistantSubAgentRegistry {
 
   void recordEvent(String id, AssistantRunEvent event) {
     final _SubAgentRun? run = _runs[id];
-    if (run == null) return;
+    if (run == null || run.result != null) return;
     final bool hasToolCall =
         event.toolCallId.isNotEmpty && event.toolName.isNotEmpty;
     if (hasToolCall && run.countedToolCalls.add(event.toolCallId)) {
@@ -585,6 +713,7 @@ class AssistantSubAgentRegistry {
     final bool toolFinished = AssistantActivity.isTerminalStatus(
       event.toolStatus,
     );
+    if (hasToolCall) run.evidence.observe(event, finished: toolFinished);
     if (hasToolCall && !toolFinished) {
       // 一次工具的完整投影保留在事件里：面板据 toolCallId 稳定识别同一张卡，
       // 参数与结果和落库后的工具步骤完全一致。
@@ -609,7 +738,9 @@ class AssistantSubAgentRegistry {
         toolStatus: event.toolStatus,
         elapsedMs: event.elapsedMs,
       );
-    } else if (hasToolCall && toolFinished) {
+    } else if (hasToolCall &&
+        toolFinished &&
+        run.currentTool?.toolCallId == event.toolCallId) {
       run.currentTool = null;
     }
     _appendEvent(
@@ -630,7 +761,7 @@ class AssistantSubAgentRegistry {
 
   void recordMessage(String id, AssistantMessage message) {
     final _SubAgentRun? run = _runs[id];
-    if (run == null) return;
+    if (run == null || run.result != null) return;
     run.history.add(message);
     run.historySnapshot = null;
     if (message.role == AssistantRole.assistant) {
@@ -641,11 +772,12 @@ class AssistantSubAgentRegistry {
 
   /// 标记/清除「已向会话根发消息，等根表态」的状态。
   ///
-  /// 等待方（`wait_agent until=settled`）把它当成一种终止条件：根收到了消息，
-  /// 就不必再干等这条运行自己结束。
+  /// 根收到消息后，等待报告的调用方即可继续。
   void markAwaitingParent(String id, {bool value = true}) {
     final _SubAgentRun? run = _runs[id];
-    if (run == null || run.awaitingParent == value) return;
+    if (run == null || run.result != null || run.awaitingParent == value) {
+      return;
+    }
     run.awaitingParent = value;
     _notify(id);
   }
@@ -666,10 +798,15 @@ class AssistantSubAgentRegistry {
       'task': run.task,
       'name': run.name,
       'allowedTools': run.allowedTools.toList(),
-      'history': run.history.map((message) => message.toJson()).toList(),
+      'write_scopes': run.writeScopes.toList(),
+      ...run.evidence.info(),
+      'attachments': run.deliverables.toList(),
+      'remaining_issues': run.issues.toList(),
+      'archives': [for (final value in run.archives.values) value.toJson()],
+      'history': run.history.map(_snapshotMessage).toList(),
       'historyStart': run.historyStart,
       'resultText': run.result?.text,
-      'events': run.events.map((event) => event.toJson()).toList(),
+      'events': run.events.map(_snapshotEvent).toList(),
     };
   }
 
@@ -684,6 +821,19 @@ class AssistantSubAgentRegistry {
                 ? AssistantSubAgentKind.team
                 : AssistantSubAgentKind.subAgent,
           )
+          ..runId = data['run_id'] as String?
+          ..parentId = data['parentId'] as String? ?? ''
+          ..depth = data['depth'] as int? ?? 0
+          ..writeScopes = (data['write_scopes'] as List? ?? const [])
+              .whereType<String>()
+              .toList()
+          ..deliverables.addAll(
+            (data['attachments'] as List? ?? const []).cast<String>(),
+          )
+          ..issues.addAll(
+            (data['remaining_issues'] as List? ?? const []).cast<String>(),
+          )
+          ..evidence = _RunEvidence.restore(data)
           ..name = data['name'] as String? ?? ''
           ..agentName = data['agentName'] as String? ?? ''
           ..task = data['task'] as String? ?? ''
@@ -725,25 +875,40 @@ class AssistantSubAgentRegistry {
       );
     }
     run.eventSequence = run.events.isEmpty ? -1 : run.events.last.sequence;
-    run.historyStart =
-        (data['historyStart'] as num?)?.toInt() ?? run.history.length;
-    run.result = AssistantSubAgentResult(
-      id: id,
-      text: data['resultText'] as String? ?? data['text'] as String? ?? '',
-      toolCalls: run.toolCalls,
-      cancelled: data['cancelled'] == true,
-      error:
-          data['error'] as String? ??
-          (data['finished'] == false ? '运行已中断。' : null),
-      history: List<AssistantMessage>.of(run.history),
+    run.historyStart = (data['historyStart'] as int? ?? 0).clamp(
+      0,
+      run.history.length,
     );
+    for (final raw in data['archives'] as List? ?? const []) {
+      final archive = _ArchivedRun.fromJson(raw as Map<String, dynamic>);
+      run.archives[archive.runId] = archive;
+    }
+    final runIds = [...run.archives.keys, ?run.runId];
+    if (runIds.any(_agentByRun.containsKey)) throw StateError('运行 ID 已被占用。');
+    if (data['finished'] == false || data['status'] == 'interrupted') {
+      run.interrupt(id);
+    } else {
+      run.result = AssistantSubAgentResult(
+        id: id,
+        text: data['resultText'] as String? ?? data['text'] as String? ?? '',
+        toolCalls: run.toolCalls,
+        cancelled: data['cancelled'] == true,
+        error: data['error'] as String?,
+        stopReason: data['stopReason'] as String? ?? '',
+        history: List<AssistantMessage>.of(run.history),
+      );
+    }
     _runs[id] = run;
+    for (final runId in runIds) {
+      _agentByRun[runId] = id;
+    }
+    _claims[parentOf(id)]?.remove(run.displayName);
     _notify(id);
   }
 
   void recordModelRequest(String id) {
     final _SubAgentRun? run = _runs[id];
-    if (run == null) return;
+    if (run == null || run.result != null) return;
     run.conversations++;
     run.lastEvent = 'request';
     run.lastEventAtMs = DateTime.now().millisecondsSinceEpoch;
@@ -808,7 +973,8 @@ class AssistantSubAgentRegistry {
   }
 
   void cancel(String id) {
-    _runs[id]?.cancellation.cancel();
+    final run = _runs[id];
+    if (run != null && run.result == null) run.cancellation.cancel();
   }
 
   void markRead(String id) {
@@ -825,6 +991,11 @@ class AssistantSubAgentRegistry {
   ///
   /// 在途运行先取消再移除，避免删除会话后仍有后台任务在写记录。
   void removeConversation(String conversationId) {
+    _spaces.remove(conversationId);
+    _claims.remove(rootIdFor(conversationId));
+    _agentByRun.removeWhere(
+      (_, id) => _runs[id]?.conversationId == conversationId,
+    );
     final List<String> removed = <String>[];
     for (final MapEntry<String, _SubAgentRun> entry in _runs.entries.toList()) {
       if (entry.value.conversationId != conversationId) continue;
@@ -833,6 +1004,7 @@ class AssistantSubAgentRegistry {
       } on Object {
         // 运行已结束。
       }
+      _claims.remove(entry.key);
       _runs.remove(entry.key);
       removed.add(entry.key);
     }
@@ -905,9 +1077,9 @@ class AssistantSubAgentRegistry {
     return <String, dynamic>{
       'id': id,
       'kind': run.kind.wireName,
-      // 子代理运行只有名字段（agentName），显示名未单独指定时沿用它，
-      // 避免调用方读到空名字。
-      'name': run.name.isEmpty ? run.agentName : run.name,
+      'run_id': run.runId,
+      'status': run.status,
+      'name': run.displayName,
       'agentName': run.agentName,
       'path': pathOf(id),
       'parentId': parentOf(id),
@@ -928,7 +1100,7 @@ class AssistantSubAgentRegistry {
       'historyStart': run.historyStart,
       'eventSequence': run.eventSequence,
       'currentTool': run.currentTool?.toolName ?? '',
-      'cancelled': run.result?.cancelled ?? run.cancellation.isCancelled,
+      'cancelled': run.result?.cancelled ?? false,
       'error': run.result?.error,
       'stopReason': run.result?.stopReason ?? '',
       'unread': run.result != null && !run.read,
@@ -946,9 +1118,84 @@ class AssistantSubAgentRegistry {
   }
 }
 
+class _ArchivedRun {
+  _ArchivedRun(this._info, this.text, this.start, this.end);
+
+  factory _ArchivedRun.fromJson(Map<String, dynamic> data) => _ArchivedRun(
+    data['info'] as Map<String, dynamic>,
+    data['text'] as String,
+    data['start'] as int,
+    data['end'] as int,
+  );
+
+  final Map<String, dynamic> _info;
+  final String text;
+  final int start, end;
+  String get runId => _info['run_id'] as String;
+
+  Map<String, dynamic> info() => {
+    ..._info,
+    'write_scopes': List<String>.from(_info['write_scopes'] as List),
+    'attachments': List<String>.from(_info['attachments'] as List),
+    'remaining_issues': List<String>.from(_info['remaining_issues'] as List),
+    'changed_files': List<String>.from(_info['changed_files'] as List),
+    'verification': [
+      for (final item in _info['verification'] as List)
+        Map<String, dynamic>.from(item as Map),
+    ],
+  };
+
+  Map<String, dynamic> toJson() => {
+    'info': info(),
+    'text': text,
+    'start': start,
+    'end': end,
+  };
+}
+
 class _SubAgentRun {
   _SubAgentRun(this.conversationId, this.turnId, this.cancellation, this.kind);
   String conversationId, turnId;
+  String? runId;
+  final Map<String, _ArchivedRun> archives = {};
+  List<String> writeScopes = const [];
+  final deliverables = <String>{};
+  final issues = <String>{};
+  _RunEvidence evidence = _RunEvidence();
+  bool interrupted = false;
+
+  String get displayName => name.isEmpty ? agentName : name;
+
+  String get status {
+    if (runId == null) return 'idle';
+    if (interrupted) return 'interrupted';
+    if (result == null) {
+      if (cancellation.isCancelled) return 'cancelling';
+      return lastEvent == 'started' ? 'queued' : 'running';
+    }
+    if (result!.cancelled) return 'cancelled';
+    return result!.error == null ? 'succeeded' : 'failed';
+  }
+
+  void interrupt(String id) {
+    interrupted = true;
+    awaitingParent = false;
+    currentTool = null;
+    lastEvent = 'interrupted';
+    finishedAtMs ??= DateTime.now().millisecondsSinceEpoch;
+    lastEventAtMs = finishedAtMs!;
+    result = AssistantSubAgentResult(
+      id: id,
+      text: '',
+      toolCalls: toolCalls,
+      cancelled: false,
+      error: '运行已中断。',
+      history: List.of(history),
+    );
+    for (final message in messages) {
+      if (message.state == 'pending') message.state = 'undelivered';
+    }
+  }
 
   /// 本次子任务的原始任务文本，用于派发侧去重。
   String task = '';

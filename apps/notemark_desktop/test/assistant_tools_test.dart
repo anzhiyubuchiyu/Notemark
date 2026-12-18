@@ -35,17 +35,15 @@ void main() {
         jsonDecode(created) as Map<String, dynamic>;
     final String id = createdJson['id'] as String;
 
-    final Map<String, dynamic> read =
-        jsonDecode(
-              await executor.execute(
-                AssistantToolCall(
-                  id: 'c2',
-                  name: 'read_note',
-                  argumentsJson: jsonEncode(<String, dynamic>{'id': id}),
-                ),
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> read = jsonDecode(
+      await executor.execute(
+        AssistantToolCall(
+          id: 'c2',
+          name: 'read_note',
+          argumentsJson: jsonEncode(<String, dynamic>{'id': id}),
+        ),
+      ),
+    ) as Map<String, dynamic>;
     expect(read['title'], '测试笔记');
     expect(read['body'], '第一行');
 
@@ -56,32 +54,28 @@ void main() {
         argumentsJson: jsonEncode(<String, dynamic>{'id': id, 'text': '第二行'}),
       ),
     );
-    final Map<String, dynamic> updated =
-        jsonDecode(
-              await executor.execute(
-                AssistantToolCall(
-                  id: 'c4',
-                  name: 'read_note',
-                  argumentsJson: jsonEncode(<String, dynamic>{'id': id}),
-                ),
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> updated = jsonDecode(
+      await executor.execute(
+        AssistantToolCall(
+          id: 'c4',
+          name: 'read_note',
+          argumentsJson: jsonEncode(<String, dynamic>{'id': id}),
+        ),
+      ),
+    ) as Map<String, dynamic>;
     expect(updated['body'], '第一行\n第二行');
 
     // create_note 创建的是笔记，通过 read_notes 校验
     // （read_documents 现在只返回 document 类型）。
-    final Map<String, dynamic> list =
-        jsonDecode(
-              await executor.execute(
-                const AssistantToolCall(
-                  id: 'c5',
-                  name: 'read_notes',
-                  argumentsJson: '{}',
-                ),
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> list = jsonDecode(
+      await executor.execute(
+        const AssistantToolCall(
+          id: 'c5',
+          name: 'read_notes',
+          argumentsJson: '{}',
+        ),
+      ),
+    ) as Map<String, dynamic>;
     expect(list['ok'], isTrue);
     expect(list['count'], 1);
     expect(list['items'], hasLength(1));
@@ -125,17 +119,15 @@ void main() {
       clock: () => DateTime.fromMillisecondsSinceEpoch(2000),
     );
 
-    final Map<String, dynamic> doc =
-        jsonDecode(
-              await executor.execute(
-                const AssistantToolCall(
-                  id: 'd1',
-                  name: 'create_library_item',
-                  argumentsJson: '{"title":"文档","body":"正文"}',
-                ),
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> doc = jsonDecode(
+      await executor.execute(
+        const AssistantToolCall(
+          id: 'd1',
+          name: 'create_library_item',
+          argumentsJson: '{"title":"文档","body":"正文"}',
+        ),
+      ),
+    ) as Map<String, dynamic>;
     final String docId = doc['id'] as String;
 
     await executor.execute(
@@ -158,46 +150,40 @@ void main() {
         }),
       ),
     );
-    final Map<String, dynamic> moved =
-        jsonDecode(
-              await executor.execute(
-                AssistantToolCall(
-                  id: 'd4',
-                  name: 'move_content',
-                  argumentsJson: jsonEncode(<String, dynamic>{
-                    'id': docId,
-                    'parentId': 'f1',
-                  }),
-                ),
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> moved = jsonDecode(
+      await executor.execute(
+        AssistantToolCall(
+          id: 'd4',
+          name: 'move_content',
+          argumentsJson: jsonEncode(<String, dynamic>{
+            'id': docId,
+            'parentId': 'f1',
+          }),
+        ),
+      ),
+    ) as Map<String, dynamic>;
     expect(moved['parentId'], 'f1');
-    final Map<String, dynamic> read =
-        jsonDecode(
-              await executor.execute(
-                AssistantToolCall(
-                  id: 'd5',
-                  name: 'read_library_item',
-                  argumentsJson: jsonEncode(<String, dynamic>{'id': docId}),
-                ),
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> read = jsonDecode(
+      await executor.execute(
+        AssistantToolCall(
+          id: 'd5',
+          name: 'read_library_item',
+          argumentsJson: jsonEncode(<String, dynamic>{'id': docId}),
+        ),
+      ),
+    ) as Map<String, dynamic>;
     expect(read['title'], '新标题');
     expect(read['body'], '新正文');
 
-    final Map<String, dynamic> todo =
-        jsonDecode(
-              await executor.execute(
-                const AssistantToolCall(
-                  id: 't1',
-                  name: 'create_todo',
-                  argumentsJson: '{"title":"待办"}',
-                ),
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> todo = jsonDecode(
+      await executor.execute(
+        const AssistantToolCall(
+          id: 't1',
+          name: 'create_todo',
+          argumentsJson: '{"title":"待办"}',
+        ),
+      ),
+    ) as Map<String, dynamic>;
     final String todoId = todo['id'] as String;
     await executor.execute(
       AssistantToolCall(
@@ -209,73 +195,64 @@ void main() {
         }),
       ),
     );
-    final Map<String, dynamic> todoRead =
-        jsonDecode(
-              await executor.execute(
-                AssistantToolCall(
-                  id: 't3',
-                  name: 'read_todo',
-                  argumentsJson: jsonEncode(<String, dynamic>{'id': todoId}),
-                ),
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> todoRead = jsonDecode(
+      await executor.execute(
+        AssistantToolCall(
+          id: 't3',
+          name: 'read_todo',
+          argumentsJson: jsonEncode(<String, dynamic>{'id': todoId}),
+        ),
+      ),
+    ) as Map<String, dynamic>;
     expect(todoRead['completed'], isTrue);
 
-    final Map<String, dynamic> tagsJson =
-        jsonDecode(
-              await executor.execute(
-                const AssistantToolCall(
-                  id: 'l1',
-                  name: 'list_tags',
-                  argumentsJson: '{}',
-                ),
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> tagsJson = jsonDecode(
+      await executor.execute(
+        const AssistantToolCall(
+          id: 'l1',
+          name: 'list_tags',
+          argumentsJson: '{}',
+        ),
+      ),
+    ) as Map<String, dynamic>;
     expect(tagsJson['ok'], isTrue);
     expect(tagsJson['items'], isA<List<dynamic>>());
 
-    final Map<String, dynamic> filesJson =
-        jsonDecode(
-              await executor.execute(
-                const AssistantToolCall(
-                  id: 'l2',
-                  name: 'list_attachments',
-                  argumentsJson: '{}',
-                ),
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> filesJson = jsonDecode(
+      await executor.execute(
+        const AssistantToolCall(
+          id: 'l2',
+          name: 'list_attachments',
+          argumentsJson: '{}',
+        ),
+      ),
+    ) as Map<String, dynamic>;
     expect(filesJson['ok'], isTrue);
     expect(filesJson['items'], isA<List<dynamic>>());
 
-    final Map<String, dynamic> convJson =
-        jsonDecode(
-              await executor.execute(
-                const AssistantToolCall(
-                  id: 'c1',
-                  name: 'list_conversations',
-                  argumentsJson: '{}',
-                ),
-              ),
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> convJson = jsonDecode(
+      await executor.execute(
+        const AssistantToolCall(
+          id: 'c1',
+          name: 'list_conversations',
+          argumentsJson: '{}',
+        ),
+      ),
+    ) as Map<String, dynamic>;
     expect(convJson['ok'], isTrue);
     expect(convJson['count'], 1);
     expect(convJson['items'], hasLength(1));
-    final List<dynamic> history =
-        jsonDecode(
-              await executor.execute(
-                const AssistantToolCall(
-                  id: 'c2',
-                  name: 'read_conversation_history',
-                  argumentsJson: '{}',
-                ),
-              ),
-            )
-            as List<dynamic>;
-    expect(history, hasLength(1));
+    final Map<String, dynamic> history = jsonDecode(
+      await executor.execute(
+        const AssistantToolCall(
+          id: 'c2',
+          name: 'read_conversation_history',
+          argumentsJson: '{}',
+        ),
+      ),
+    ) as Map<String, dynamic>;
+    expect(history['items'], hasLength(1));
+    expect(history['items'].single['content'], '你好');
 
     await executor.execute(
       AssistantToolCall(
