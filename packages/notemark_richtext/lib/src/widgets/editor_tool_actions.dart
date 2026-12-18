@@ -1591,7 +1591,8 @@ extension _EditorToolActions on _NotemarkRichTextEditorState {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
+          _DragHoverGuard(
+            child: Row(
             children: <Widget>[
               LucideIcon(
                 formula
@@ -1679,6 +1680,7 @@ extension _EditorToolActions on _NotemarkRichTextEditorState {
               if (!widget.readOnly)
                 _blockDeleteButton(block.id, tooltip: '删除代码块'),
             ],
+          ),
           ),
           if (mermaid && block.code.trim().isNotEmpty)
             Padding(
@@ -2196,4 +2198,51 @@ class _LocalEditSurface {
   final TextEditingController controller;
 
   bool get isCell => row != null && column != null;
+}
+
+/// 拖选文本期间让子树内的小控件不产生鼠标悬停反馈。
+///
+/// 代码块、表格内部的按钮（语言选择、复制、删除、行列操作等）依赖 Material
+/// 的悬停底色；拖选正文时指针扫过它们会闪出浅底，看起来像被选中。这里按拖拽
+/// 会话状态在子树内切换到无悬停主题，静止时不改变任何反馈。
+class _DragHoverGuard extends StatefulWidget {
+  const _DragHoverGuard({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_DragHoverGuard> createState() => _DragHoverGuardState();
+}
+
+class _DragHoverGuardState extends State<_DragHoverGuard> {
+  late final VoidCallback _unsubscribe;
+  bool _suppressing = NotemarkDragSession.isSuppressing;
+
+  @override
+  void initState() {
+    super.initState();
+    _unsubscribe = NotemarkDragSession.addListener(_onSessionChanged);
+  }
+
+  @override
+  void dispose() {
+    _unsubscribe();
+    super.dispose();
+  }
+
+  void _onSessionChanged() {
+    if (!mounted) return;
+    final bool suppressing = NotemarkDragSession.isSuppressing;
+    if (suppressing == _suppressing) return;
+    setState(() => _suppressing = suppressing);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Theme(
+      data: _suppressing ? notemarkHoverFreeTheme(theme) : theme,
+      child: widget.child,
+    );
+  }
 }

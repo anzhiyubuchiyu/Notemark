@@ -91,7 +91,7 @@ function withRunPolicy(definition, runtime, host, createFileTool, operations) {
 }
 
 /** 使用公开 registerTool 替换同名定义，Pi 自行刷新声明、检索索引和脚本可调用集合。 */
-export function sessionTools(runtime, host, hostDefinitions) {
+export function sessionTools(runtime, host, hostDefinitions, mcpServers = {}) {
   const names = new Set(hostDefinitions.map(tool => tool.name));
   const hasGroups = hostDefinitions.some(registeredGroupOf);
   const protect = tool => withRunPolicy(tool, runtime, host);
@@ -140,10 +140,36 @@ export function sessionTools(runtime, host, hostDefinitions) {
     ])]);
   }
 
-  // 只补齐本次 Pi 会话的能力基线。重建时新工厂没有旧基线，仍能检测设置变更。
-  let mcpBaseline;
-  function trackMcpTools(baseline) {
-    mcpBaseline = baseline;
+  // 只为配置未变且尚未注册工具的服务保留上次名单。它只用于变更通知，不参与工具激活。
+  const pendingMcp = new Set(Object.keys(mcpServers).filter(name =>
+    mcpServers[name].enabled !== false && mcpServers[name].exposure !== 'hidden' &&
+    isDeepStrictEqual(mcpServers[name], runtime.lastTools?.mcpServers[name])));
+  const mcpOwners = new Map();
+  let baseline;
+  function toolBaseline(toolNames) {
+    const names = new Set(toolNames);
+    const previous = runtime.lastTools;
+    if (previous && pendingMcp.size) {
+      for (const [name, server] of previous.mcpOwners) {
+        // 资源工具由所有支持资源的服务共享，没有独立的服务名。
+        if (!previous.names.has(name) || (server && !pendingMcp.has(server))) continue;
+        names.add(name);
+        mcpOwners.set(name, server);
+      }
+    }
+    baseline = names;
+    return { names, mcpServers, mcpOwners };
+  }
+
+  // 只记录 Pi 内置 MCP 扩展注册的命令，其他扩展也可能注册同名命令。
+  let mcpStatus;
+  function observeMcpStartup(session) {
+    if (!pendingMcp.size) return;
+    const settled = () => pendingMcp.clear();
+    if (!mcpStatus) return settled();
+    // Worker 使用无界面的命令上下文。无参数 /mcp 等待所有启动连接结束，包含失败和空清单。
+    // 只在后台等它完成，首个模型请求沿用 Pi 自己的等待策略。
+    void mcpStatus.handler('', session.extensionRunner.createCommandContext()).then(settled, settled);
   }
 
   // MCP 可在首个模型请求之后才注册工具，包括没有服务名前缀的资源工具。
@@ -153,10 +179,22 @@ export function sessionTools(runtime, host, hostDefinitions) {
       ...entry,
       factory: pi => entry.factory({
         ...pi,
+        registerCommand(name, command) {
+          if (entry.name === 'mcp' && name === 'mcp') mcpStatus = command;
+          return pi.registerCommand(name, command);
+        },
         registerTool(tool) {
           const result = pi.registerTool(protect(tool));
-          if (entry.name === 'mcp' && tool.exposure !== 'hidden') {
-            mcpBaseline?.add(tool.name);
+          if (entry.name === 'mcp') {
+            // Pi 按服务批量注册，别名保留未经工具名规范化的配置名。
+            const server = tool.namespace?.aliases?.[0];
+            pendingMcp.delete(server);
+            if (tool.exposure !== 'hidden') {
+              mcpOwners.set(tool.name, server);
+              baseline?.add(tool.name);
+            } else {
+              mcpOwners.delete(tool.name);
+            }
           }
           return result;
         },
@@ -164,7 +202,7 @@ export function sessionTools(runtime, host, hostDefinitions) {
     };
   }
 
-  return { extension, extensionFactory, installBuiltins, restrict, activate, trackMcpTools };
+  return { extension, extensionFactory, installBuiltins, restrict, activate, observeMcpStartup, toolBaseline };
 }
 
 /** 在途调用可能已通过旧 schema 校验，在宿主回调前按当前权限复核。 */

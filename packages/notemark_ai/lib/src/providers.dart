@@ -74,7 +74,7 @@ const String aiDefaultReasoningEffort = 'high';
 class AiReasoningLevel {
   const AiReasoningLevel({required this.level, required this.apiValue});
 
-  /// 档位名：off/minimal/low/medium/high/xhigh/max。
+  /// 档位名；默认提供 off/minimal/low/medium/high/xhigh/max，也可填写自定义名称。
   final String level;
 
   /// 传给供应商的参数值；空字符串表示关闭思考。
@@ -90,7 +90,7 @@ class AiReasoningLevel {
     final String level = rawLevel is String ? rawLevel.trim() : '';
     final Object? rawApiValue = json['apiValue'];
     return AiReasoningLevel(
-      level: aiReasoningLevelOptions.contains(level) ? level : 'low',
+      level: level.isEmpty ? 'low' : level,
       apiValue: rawApiValue is String ? rawApiValue : '',
     );
   }

@@ -153,6 +153,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('已删除的附属笔记仍显示为待办笔记，不会变成解除关联', (WidgetTester tester) async {
+    final ProviderContainer container = await pumpApp(tester);
+    final TodoItem item = (await tester.runAsync(
+      () => container
+          .read(todosProvider.notifier)
+          .add(title: '整理测试报告', projectId: 'default'),
+    ))!;
+    final String noteId = (await tester.runAsync(() async {
+      final KnowledgeStore store = (await container.read(
+        knowledgeStoreProvider.future,
+      ))!;
+      final SqliteContentRepository content = SqliteContentRepository(
+        store.database,
+      );
+      await content.insert(
+        const ContentEntity(
+          id: 'todo-note-deleted',
+          kind: ContentKind.todoNote,
+          title: '过程记录',
+          createdMs: 1,
+          updatedMs: 1,
+        ),
+        body: const ContentBody(
+          contentId: 'todo-note-deleted',
+          body: '',
+          updatedMs: 1,
+        ),
+      );
+      TodoDetailsStore(store.database).attach(
+        item.id,
+        'note',
+        'todo-note-deleted',
+        1000,
+      );
+      await content.softDelete('todo-note-deleted', deletedAtMs: 2000);
+      return 'todo-note-deleted';
+    }))!;
+    await openTodo(tester, container, item);
+    await settle(tester);
+
+    expect(find.text('笔记已删除'), findsOneWidget);
+    expect(find.text('待办笔记'), findsOneWidget);
+    // 附属笔记的按钮是删除笔记，不是解除关联。
+    expect(find.byTooltip('删除笔记'), findsOneWidget);
+    expect(find.byTooltip('解除关联'), findsNothing);
+    final TodoDetailsSnapshot? details = container
+        .read(todoDetailsProvider(item.id))
+        .value;
+    expect(details?.noteIds, contains(noteId));
+    expect(details?.noteKinds[noteId], 'todoNote');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('关联来的笔记可解除关联，笔记本身留在库里', (WidgetTester tester) async {
     final ProviderContainer container = await pumpApp(tester);
     final ContentEntity note = (await tester.runAsync(
@@ -198,6 +251,50 @@ void main() {
         )) ??
         const <ContentEntity>[];
     expect(index.map((ContentEntity item) => item.id), contains(note.id));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('待办详情添加标签后立即回显并记录活动', (WidgetTester tester) async {
+    final ProviderContainer container = await pumpApp(tester);
+    final TodoItem item = (await tester.runAsync(
+      () => container
+          .read(todosProvider.notifier)
+          .add(title: '整理测试报告', projectId: 'default'),
+    ))!;
+    await tester.pump();
+    await openTodo(tester, container, item);
+
+    // 先落一个真实标签，打开选择器时勾选它。
+    await tester.runAsync(() async {
+      final KnowledgeStore store = (await container.read(
+        knowledgeStoreProvider.future,
+      ))!;
+      store.saveTag(const Tag(id: 'tag-1', name: '工作', createdMs: 1));
+    });
+    container.invalidate(knowledgeSnapshotProvider);
+    await settle(tester);
+    await tester.tap(find.text('信息'));
+    await settle(tester);
+    expect(find.text('未添加标签'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ActionChip, '选择标签'));
+    await settle(tester);
+    await tester.tap(find.text('工作').last);
+    await settle(tester);
+    await settle(tester);
+    // 关闭选择器后详情页立即显示标签，不用重新打开。
+    await tester.tapAt(const Offset(2, 2));
+    await settle(tester);
+
+    expect(find.text('未添加标签'), findsNothing);
+    expect(find.text('工作'), findsOneWidget);
+    final TodoDetailsSnapshot? details = container
+        .read(todoDetailsProvider(item.id))
+        .value;
+    expect(
+      details?.activity.any((Map<String, Object?> e) => e['action'] == '更新标签'),
+      isTrue,
+    );
     expect(tester.takeException(), isNull);
   });
 

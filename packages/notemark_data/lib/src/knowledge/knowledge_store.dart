@@ -15,6 +15,7 @@ class KnowledgeSnapshot {
     required this.members,
     required this.entityTags,
     required this.recentIds,
+    this.todoTitles = const <String, String>{},
   });
   final List<ContentEntity> contents;
   final List<Tag> tags;
@@ -23,6 +24,9 @@ class KnowledgeSnapshot {
   final Map<String, Set<String>> members;
   final Map<String, Set<String>> entityTags;
   final List<String> recentIds;
+
+  /// 未删除待办的 id 与标题；标签关系同样覆盖待办，供知识组织页展示。
+  final Map<String, String> todoTitles;
 }
 
 /// 当前空间的文字笔记、链接集、标签和最近访问记录。
@@ -57,12 +61,21 @@ class KnowledgeStore {
       if (!visible.contains(contentId)) continue;
       (members[row['set_id'] as String] ??= <String>{}).add(contentId);
     }
+    final Map<String, String> todoTitles = <String, String>{
+      for (final row in database.select(
+        'SELECT id,title FROM todo_rows WHERE deleted_at IS NULL',
+      ))
+        row['id'] as String: row['title'] as String? ?? '',
+    };
     final Map<String, Set<String>> entityTags = <String, Set<String>>{};
     for (final row in database.select(
       'SELECT entity_id,tag_id FROM entity_tags',
     )) {
       final String entityId = row['entity_id'] as String;
-      if (!visible.contains(entityId)) continue;
+      // 标签可挂在内容与待办上：待办不在 content_rows 里，单独按 todo_rows 判断。
+      if (!visible.contains(entityId) && !todoTitles.containsKey(entityId)) {
+        continue;
+      }
       (entityTags[entityId] ??= <String>{}).add(row['tag_id'] as String);
     }
     return KnowledgeSnapshot(
@@ -82,6 +95,7 @@ class KnowledgeStore {
       ],
       members: members,
       entityTags: entityTags,
+      todoTitles: todoTitles,
       recentIds: <String>[
         for (final row in database.select(
           'SELECT content_id FROM recent_content_rows ORDER BY opened_ms DESC',

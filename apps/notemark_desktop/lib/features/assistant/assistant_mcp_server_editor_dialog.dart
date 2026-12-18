@@ -127,6 +127,7 @@ class _AssistantMcpServerEditorDialogState
             : const <String, String>{},
         environment: environment,
         fullAccess: existing?.fullAccess ?? false,
+        exposure: existing?.exposure ?? AssistantMcpExposure.direct,
       ),
       error: null,
     );
@@ -183,7 +184,7 @@ class _AssistantMcpServerEditorDialogState
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 Text(
-                  'MCP 服务用于向 Agent 提供外部工具与资源。stdio 适合本地进程，HTTP 适合远程服务。',
+                  '启动本地进程请选择 STDIO，已有服务地址请选择 HTTP。工具调用方式可在服务列表中设置。',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -200,17 +201,17 @@ class _AssistantMcpServerEditorDialogState
                 DropdownButtonFormField<AssistantMcpTransportKind>(
                   initialValue: _transport,
                   decoration: const InputDecoration(
-                    labelText: '传输方式',
+                    labelText: '连接方式',
                     border: OutlineInputBorder(),
                   ),
                   items: const <DropdownMenuItem<AssistantMcpTransportKind>>[
                     DropdownMenuItem<AssistantMcpTransportKind>(
                       value: AssistantMcpTransportKind.stdio,
-                      child: Text('stdio · 本地进程'),
+                      child: Text('STDIO · 本地进程'),
                     ),
                     DropdownMenuItem<AssistantMcpTransportKind>(
                       value: AssistantMcpTransportKind.http,
-                      child: Text('HTTP · 远程服务'),
+                      child: Text('HTTP · 服务地址'),
                     ),
                   ],
                   onChanged: (AssistantMcpTransportKind? value) {

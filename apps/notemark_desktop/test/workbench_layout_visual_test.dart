@@ -716,7 +716,7 @@ void main() {
     );
     await _capture(tester, workspace, scene);
 
-    // 远程文件：连接清单与表单在左侧面板，编辑区只承载目录浏览。
+    // 远程文件：当前连接与已保存连接在左侧面板，编辑区只承载目录浏览。
     await tester.tap(find.byTooltip('远程文件'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
@@ -726,7 +726,7 @@ void main() {
     );
     expect(find.byType(RemoteFilesNavigationPane), findsOneWidget);
     expect(find.byType(RemoteFilesPage), findsOneWidget);
-    expect(find.text('新建连接'), findsOneWidget);
+    expect(find.byTooltip('新建连接'), findsOneWidget);
     // 面板首次显示时从仓储读取连接清单，等真实 I/O 完成再截图。
     await tester.runAsync(() async {
       await Future<void>.delayed(const Duration(milliseconds: 80));

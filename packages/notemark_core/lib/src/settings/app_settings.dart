@@ -20,6 +20,30 @@ enum ThemePreference {
   }
 }
 
+/// 正文保存方式：编辑内容何时写入数据库或本地磁盘。
+///
+/// 笔记、知识库文档与本地文件统一遵循同一设置。
+enum SaveMode {
+  /// 切换页面时保存：切换标签、关闭标签或退出应用时自动落盘正文。
+  onPageSwitch('on-page-switch'),
+
+  /// 手动保存：只有 Ctrl+S 或保存按钮才落盘正文。
+  manual('manual');
+
+  const SaveMode(this.wireName);
+
+  final String wireName;
+
+  static SaveMode fromWire(String? value) {
+    for (final mode in SaveMode.values) {
+      if (mode.wireName == value) {
+        return mode;
+      }
+    }
+    return SaveMode.onPageSwitch;
+  }
+}
+
 /// 全局应用设置。
 @immutable
 class AppSettings {
@@ -28,6 +52,7 @@ class AppSettings {
     this.locale = 'zh-CN',
     this.closeToTray = false,
     this.notificationsEnabled = true,
+    this.saveMode = SaveMode.onPageSwitch,
     this.bodyFontSize = defaultBodyFontSize,
     this.uiFontSize = defaultUiFontSize,
     this.updatedMs = 0,
@@ -49,6 +74,9 @@ class AppSettings {
   final bool closeToTray;
   final bool notificationsEnabled;
 
+  /// 正文保存方式，作用于笔记、知识库文档与本地文件编辑器。
+  final SaveMode saveMode;
+
   /// 正文字号（像素）：编辑器正文与 AI 消息正文的基准字号。
   final double bodyFontSize;
 
@@ -63,6 +91,7 @@ class AppSettings {
     String? locale,
     bool? closeToTray,
     bool? notificationsEnabled,
+    SaveMode? saveMode,
     double? bodyFontSize,
     double? uiFontSize,
     int? updatedMs,
@@ -73,6 +102,7 @@ class AppSettings {
       locale: locale ?? this.locale,
       closeToTray: closeToTray ?? this.closeToTray,
       notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
+      saveMode: saveMode ?? this.saveMode,
       bodyFontSize: bodyFontSize ?? this.bodyFontSize,
       uiFontSize: uiFontSize ?? this.uiFontSize,
       updatedMs: updatedMs ?? this.updatedMs,
@@ -85,6 +115,7 @@ class AppSettings {
     'locale': locale,
     'closeToTray': closeToTray,
     'notificationsEnabled': notificationsEnabled,
+    'saveMode': saveMode.wireName,
     'bodyFontSize': bodyFontSize,
     'uiFontSize': uiFontSize,
     'updatedMs': updatedMs,
@@ -98,6 +129,9 @@ class AppSettings {
     locale: (json['locale'] as String?) ?? 'zh-CN',
     closeToTray: json['closeToTray'] == true,
     notificationsEnabled: json['notificationsEnabled'] != false,
+    saveMode: SaveMode.fromWire(
+      json['saveMode'] is String ? json['saveMode'] as String : null,
+    ),
     bodyFontSize: _fontSize(
       json['bodyFontSize'],
       min: minBodyFontSize,

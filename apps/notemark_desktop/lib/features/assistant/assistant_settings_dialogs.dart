@@ -342,6 +342,10 @@ class _AssistantProviderSettingsFormState
       error = '服务地址和模型不能为空。';
     } else if (turns == null || turns < 1 || turns > 1024) {
       error = '运行轮次须为 1–1024 的整数。';
+    } else if (_levels.any(
+      (_ReasoningLevelDraft draft) => draft.level.isEmpty,
+    )) {
+      error = '推理档位名称不能为空。';
     }
     if (error != null) {
       setState(() => _validationError = error);
@@ -814,24 +818,85 @@ class _AssistantProviderSettingsFormState
         children: <Widget>[
           Expanded(
             flex: 2,
-            child: DropdownButtonFormField<String>(
-              key: ValueKey<String>(
-                'provider-reasoning-level-$index-${draft.level}',
-              ),
-              initialValue: draft.level,
-              isExpanded: true,
-              decoration: const InputDecoration(),
-              items: <DropdownMenuItem<String>>[
-                for (final String option in aiReasoningLevelOptions)
-                  DropdownMenuItem<String>(value: option, child: Text(option)),
-              ],
-              onChanged: (String? value) {
-                if (value == null) return;
+            child: Autocomplete<String>(
+              key: ValueKey<String>('provider-reasoning-level-$index'),
+              textEditingController: draft.levelController,
+              focusNode: draft.levelFocus,
+              // 预设档位作为建议；输入不在列表里的自定义名称同样生效。
+              optionsBuilder: (TextEditingValue value) {
+                final String query = value.text.trim().toLowerCase();
+                if (query.isEmpty) return aiReasoningLevelOptions;
+                return aiReasoningLevelOptions.where(
+                  (String option) => option.toLowerCase().contains(query),
+                );
+              },
+              onSelected: (String value) {
                 setState(() {
-                  draft.level = value;
+                  draft.levelController.text = value;
                   if (value == 'off') draft.controller.clear();
                 });
               },
+              fieldViewBuilder:
+                  (
+                    BuildContext fieldContext,
+                    TextEditingController textController,
+                    FocusNode focusNode,
+                    VoidCallback onFieldSubmitted,
+                  ) {
+                    return TextField(
+                      key: ValueKey<String>(
+                        'provider-reasoning-level-field-$index',
+                      ),
+                      controller: textController,
+                      focusNode: focusNode,
+                      onChanged: (String value) {
+                        setState(() {
+                          if (value.trim() == 'off') draft.controller.clear();
+                        });
+                      },
+                      decoration: const InputDecoration(hintText: '档位'),
+                    );
+                  },
+              optionsViewBuilder:
+                  (
+                    BuildContext optionsContext,
+                    AutocompleteOnSelected<String> onSelected,
+                    Iterable<String> options,
+                  ) {
+                    final ThemeData optionsTheme = Theme.of(optionsContext);
+                    return Align(
+                      alignment: Alignment.topLeft,
+                      child: Material(
+                        elevation: 4,
+                        color: optionsTheme.colorScheme.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        clipBehavior: Clip.antiAlias,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxHeight: 220,
+                            minWidth: 120,
+                          ),
+                          child: ListView(
+                            padding: EdgeInsets.zero,
+                            shrinkWrap: true,
+                            children: <Widget>[
+                              for (final String option in options)
+                                InkWell(
+                                  onTap: () => onSelected(option),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.md,
+                                      vertical: AppSpacing.sm,
+                                    ),
+                                    child: Text(option),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
@@ -908,13 +973,26 @@ class _AssistantProviderSettingsFormState
 
 /// 档位表里一行正在编辑的档位。
 class _ReasoningLevelDraft {
-  _ReasoningLevelDraft({required this.level, required String apiValue})
-    : controller = TextEditingController(text: apiValue);
+  _ReasoningLevelDraft({required String level, required String apiValue})
+    : levelController = TextEditingController(text: level),
+      controller = TextEditingController(text: apiValue);
 
-  String level;
+  /// 档位名输入框；可从预设档位挑选，也可直接填写自定义名称。
+  final TextEditingController levelController;
+
+  /// 档位输入框的焦点；与 [levelController] 一并交给 Autocomplete。
+  final FocusNode levelFocus = FocusNode();
+
+  /// API 参数值输入框。
   final TextEditingController controller;
 
-  void dispose() => controller.dispose();
+  String get level => levelController.text.trim();
+
+  void dispose() {
+    levelController.dispose();
+    levelFocus.dispose();
+    controller.dispose();
+  }
 }
 
 /// 输入类型复选框：文字与勾选框同行，整行可点击。

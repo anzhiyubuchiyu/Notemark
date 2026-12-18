@@ -441,7 +441,7 @@ void main() {
     );
   });
 
-  testWidgets('行首四小点默认完全隐藏，悬停到该行才显示', (WidgetTester tester) async {
+  testWidgets('行首竖条默认完全隐藏，悬停到该行才显示', (WidgetTester tester) async {
     final NotemarkRichTextController controller = NotemarkRichTextController(
       document: RichTextDocument.of(<BlockNode>[
         TextBlockNode(
@@ -472,28 +472,51 @@ void main() {
       return tester.widget<AnimatedOpacity>(mark).opacity;
     }
 
-    // 静止时两行都完全不可见：不留任何淡点残影。
+    // 静止时两行都完全不可见：不留任何残影。
     expect(handleOpacity('p0'), 0);
     expect(handleOpacity('p1'), 0);
 
-    // 标记是四个圆点，且外面不再包一层带底色的方块。
-    final Finder marks = find.descendant(
-      of: find.byType(NotemarkRichTextEditor),
-      matching: find.byWidgetPredicate(
-        (Widget widget) =>
-            widget is Container &&
-            widget.decoration is BoxDecoration &&
-            (widget.decoration! as BoxDecoration).shape == BoxShape.circle,
-      ),
-    );
-    expect(marks.evaluate().length, 8, reason: '两行各四个圆点');
+    // 每个行首标记是一根宽 2、比正文行高略长的圆角竖条，而不是四个圆点。
+    for (final String blockId in <String>['p0', 'p1']) {
+      final Finder handle = find.byKey(
+        ValueKey<String>('rich-editor-block-handle-$blockId'),
+      );
+      final Finder bar = find.descendant(
+        of: handle,
+        matching: find.byWidgetPredicate(
+          (Widget widget) =>
+              widget is Container &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration! as BoxDecoration).borderRadius ==
+                  BorderRadius.circular(1),
+        ),
+      );
+      expect(bar, findsOneWidget);
+      final BoxDecoration decoration =
+          tester.widget<Container>(bar).decoration! as BoxDecoration;
+      expect(decoration.shape, BoxShape.rectangle);
+      final Size barSize = tester.getSize(bar);
+      expect(barSize.width, 2);
+      expect(barSize.height, greaterThan(14), reason: '竖条比正文行高略长');
+      expect(
+        find.descendant(of: handle, matching: find.byType(AnimatedContainer)),
+        findsNothing,
+        reason: '竖条外不应再有一层带底色的方块',
+      );
+    }
+    // 2×2 圆点方阵已移除。
     expect(
       find.descendant(
-        of: find.byKey(const ValueKey<String>('rich-editor-block-handle-p0')),
-        matching: find.byType(AnimatedContainer),
+        of: find.byType(NotemarkRichTextEditor),
+        matching: find.byWidgetPredicate(
+          (Widget widget) =>
+              widget is Container &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration! as BoxDecoration).shape == BoxShape.circle,
+        ),
       ),
       findsNothing,
-      reason: '圆点外不应再有一层带底色的方块',
+      reason: '不再绘制 2×2 圆形标记',
     );
 
     // 鼠标移到第一行：只有这一行显示。

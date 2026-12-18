@@ -1,10 +1,13 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:path/path.dart' as p;
+
+import 'assistant_image_viewer.dart';
 
 /// 附件只占一行，追加时滚到最新一项，删除时保留阅读位置。
 class AssistantAttachmentStrip extends StatefulWidget {
@@ -161,50 +164,26 @@ class _AttachmentTile extends StatelessWidget {
   }
 
   void _preview(BuildContext context) {
-    showNotemarkDialog<void>(
-      context: context,
-      builder: (context) => Dialog(
-        child: SizedBox(
-          width: 900,
-          height: 680,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        attachment.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: '关闭预览',
-                      icon: const LucideIcon('x', size: 16),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: InteractiveViewer(
-                  maxScale: 6,
-                  child: SizedBox.expand(
-                    child: Image.file(
-                      file,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, _, _) =>
-                          const Center(child: Text('无法预览图片')),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+    showAssistantImageViewer(
+      context,
+      image: Image.file(
+        file,
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => const Center(child: Text('无法预览图片')),
       ),
+      onSave: () async {
+        final FileSaveLocation? location = await getSaveLocation(
+          suggestedName: attachment.name.isEmpty
+              ? 'image.png'
+              : attachment.name,
+        );
+        if (location == null) return;
+        await XFile(
+          file.path,
+          mimeType: attachment.mimeType,
+          name: attachment.name,
+        ).saveTo(location.path);
+      },
     );
   }
 

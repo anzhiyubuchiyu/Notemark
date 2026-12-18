@@ -54,6 +54,15 @@ class SettingsController extends AsyncNotifier<AppSettings> {
     await saveSettings(current.copyWith(notificationsEnabled: value));
   }
 
+  /// 切换正文保存方式：切换页面时保存 / 手动保存。
+  Future<void> setSaveMode(SaveMode mode) async {
+    final AppSettings? current = state.value;
+    if (current == null) {
+      return;
+    }
+    await saveSettings(current.copyWith(saveMode: mode));
+  }
+
   /// 保存正文字号：作用于 Markdown 编辑器正文与 AI 消息正文。
   Future<void> setBodyFontSize(double value) async {
     final AppSettings? current = state.value;

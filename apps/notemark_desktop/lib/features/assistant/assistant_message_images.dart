@@ -7,6 +7,7 @@ import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
 import 'assistant_disclosure.dart';
+import 'assistant_image_viewer.dart';
 
 /// 工具图片的内联摘要。折叠时不挂载缩略图，也不解码图片。
 class AssistantImageSummary extends StatefulWidget {
@@ -120,6 +121,7 @@ class _AssistantImageSummaryState extends State<AssistantImageSummary> {
                   thumbWidth: count == 1 ? 248 : 148,
                   thumbHeight: count == 1 ? 158 : 104,
                   borderRadius: AppRadius.lg,
+                  fit: BoxFit.contain,
                   padding: const EdgeInsets.only(
                     top: AppSpacing.xs,
                     bottom: AppSpacing.sm,
@@ -149,6 +151,7 @@ class AssistantMessageImages extends StatelessWidget {
     this.thumbHeight = 132,
     this.borderRadius = 8,
     this.framed = false,
+    this.fit = BoxFit.contain,
     this.alignment = WrapAlignment.start,
     this.padding = const EdgeInsets.only(top: 8),
   });
@@ -157,6 +160,10 @@ class AssistantMessageImages extends StatelessWidget {
   final double thumbWidth;
   final double thumbHeight;
   final double borderRadius;
+
+  /// 缩略图填充方式：默认 contain（完整显示内容，宽截图不被裁）；
+  /// 需要铺满圆角方块的小图（如聊天附件）由调用方显式传 cover。
+  final BoxFit fit;
 
   /// 工具输出带预览底色与悬停放大提示。
   final bool framed;
@@ -178,6 +185,7 @@ class AssistantMessageImages extends StatelessWidget {
             height: thumbHeight,
             borderRadius: borderRadius,
             framed: framed,
+            fit: fit,
           ),
       ],
     ),
@@ -196,6 +204,7 @@ class _AssistantImageThumb extends StatefulWidget {
     required this.height,
     required this.borderRadius,
     required this.framed,
+    required this.fit,
   });
 
   final AssistantImage image;
@@ -203,6 +212,7 @@ class _AssistantImageThumb extends StatefulWidget {
   final double width;
   final double height;
   final double borderRadius;
+  final BoxFit fit;
 
   @override
   State<_AssistantImageThumb> createState() => _AssistantImageThumbState();
@@ -267,7 +277,7 @@ class _AssistantImageThumbState extends State<_AssistantImageThumb> {
           height: (height * ratio).round(),
           policy: ResizeImagePolicy.fit,
         ),
-        fit: BoxFit.contain,
+        fit: widget.fit,
         semanticLabel: name,
         errorBuilder: (_, _, _) => const Center(child: Text('图片无法显示')),
       );
@@ -346,65 +356,24 @@ class _AssistantImageThumbState extends State<_AssistantImageThumb> {
     final Uint8List? bytes = _bytes;
     if (bytes == null) return;
     final image = widget.image;
-    showNotemarkDialog<void>(
-      context: context,
-      builder: (BuildContext dialogContext) => Dialog(
-        child: SizedBox(
-          width: 900,
-          height: 700,
-          child: Column(
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Text(
-                        image.name.isEmpty ? '图片' : image.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '另存为',
-                    onPressed: () async {
-                      final FileSaveLocation? location = await getSaveLocation(
-                        suggestedName: image.name.isEmpty
-                            ? 'image.png'
-                            : image.name,
-                      );
-                      if (location == null) return;
-                      await XFile.fromData(
-                        bytes,
-                        mimeType: image.mimeType,
-                        name: image.name,
-                      ).saveTo(location.path);
-                    },
-                    icon: const LucideIcon('download'),
-                  ),
-                  IconButton(
-                    tooltip: '关闭',
-                    onPressed: () => Navigator.pop(dialogContext),
-                    icon: const LucideIcon('x'),
-                  ),
-                ],
-              ),
-              Expanded(
-                child: InteractiveViewer(
-                  minScale: 0.5,
-                  maxScale: 5,
-                  child: Image.memory(
-                    bytes,
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, _, _) => const Text('图片无法显示'),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+    showAssistantImageViewer(
+      context,
+      image: Image.memory(
+        bytes,
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => const Text('图片无法显示'),
       ),
+      onSave: () async {
+        final FileSaveLocation? location = await getSaveLocation(
+          suggestedName: image.name.isEmpty ? 'image.png' : image.name,
+        );
+        if (location == null) return;
+        await XFile.fromData(
+          bytes,
+          mimeType: image.mimeType,
+          name: image.name,
+        ).saveTo(location.path);
+      },
     );
   }
 }

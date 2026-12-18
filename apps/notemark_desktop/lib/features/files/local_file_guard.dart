@@ -105,6 +105,7 @@ Future<bool> confirmClosingLocalFiles(
   bool requireSaved = false,
   bool closeAfter = false,
   Iterable<String>? paths,
+  bool autoSave = false,
 }) async {
   final selected = paths?.toSet();
   final files = ref
@@ -114,6 +115,17 @@ Future<bool> confirmClosingLocalFiles(
       .toList();
   for (final file in files) {
     if (!file.dirty && !file.saving) continue;
+    if (autoSave) {
+      try {
+        final bool ok = await ref
+            .read(localFilesControllerProvider.notifier)
+            .save(file.path);
+        if (!ok) return false;
+      } catch (_) {
+        return false;
+      }
+      continue;
+    }
     if (!context.mounted) return false;
     final decision = await showNotemarkDialog<String>(
       context: context,

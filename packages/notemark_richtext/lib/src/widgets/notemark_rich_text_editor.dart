@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -606,8 +607,14 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
   /// 的正上方，而不是浮在版心之外。
   static const double _toolbarInset = 6;
 
-  /// 行首手柄的点击方块边长；行首槽位按它计算纵向居中偏移。
+  /// 行首手柄的最小方块边长；非文本块没有正文行高时，行首槽位取这个高度。
   static const double _blockHandleExtent = 16;
+
+  /// 行首竖条在首行行高基础上额外拉长的长度。
+  static const double _blockHandleBarExtra = 4;
+
+  /// 行首竖条距内容左缘的间距，让竖条离首字更远。
+  static const double _blockHandleLeftInset = 2;
 
   /// 由文档同步到 TextField 时置位，避免把回写当作用户选区变化。
   bool _applyingFromDocument = false;
@@ -2719,9 +2726,44 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
       ),
       _ => Text(block.plainText, style: widget.textStyle),
     };
-    final double handleTop = math.max(
-      0,
-      (_firstLineHeight(theme, block) - _blockHandleExtent) / 2,
+    final double firstLineHeight = _firstLineHeight(theme, block);
+    final double handleBarHeight = firstLineHeight + _blockHandleBarExtra;
+    // 图片块：竖条拉满整张图片的高度；其余块竖条按首行行高略长、居中于首行。
+    final bool stretchHandle = block is ImageBlockNode;
+    final Widget row = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (stretchHandle)
+          const SizedBox(width: _gutterWidth)
+        else
+          // 行首竖条：占左侧留白，纵向居中于首行；不参与正文对齐。
+          SizedBox(
+            width: _gutterWidth,
+            height: firstLineHeight,
+            child: ValueListenableBuilder<int?>(
+              valueListenable: _hoveredBlockIndex,
+              builder:
+                  (BuildContext context, int? hovered, Widget? child) =>
+                      _buildBlockHandle(
+                        theme,
+                        index,
+                        blockId: block.id,
+                        active:
+                            hovered == index || _blockMenuBlockId == block.id,
+                        slotHeight: firstLineHeight,
+                        barHeight: handleBarHeight,
+                      ),
+            ),
+          ),
+        Expanded(
+          child: _withDocumentSelection(
+            theme,
+            block,
+            selection,
+            _withComments(theme, block, content),
+          ),
+        ),
+      ],
     );
     return NotemarkHoverRegion(
       // 整块（含行间留白与行首槽位）保持文本光标：文字行之间移动时
@@ -2734,61 +2776,90 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
         key: _blockKeyFor(block.id),
         child: Padding(
           padding: EdgeInsets.symmetric(vertical: _blockVerticalGap(block)),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              // 行首方块：弱化常驻，悬停或用它打开菜单时加深，点击弹出该行的操作。
-              // 顶边按首行行高下移，让方块落在首行中线上，不贴着块顶。
-              SizedBox(
-                width: _gutterWidth,
-                child: Padding(
-                  padding: EdgeInsets.only(left: 1, top: handleTop),
-                  child: ValueListenableBuilder<int?>(
-                    valueListenable: _hoveredBlockIndex,
-                    builder:
-                        (BuildContext context, int? hovered, Widget? child) =>
-                            _buildBlockHandle(
-                              theme,
-                              index,
-                              blockId: block.id,
-                              active:
-                                  hovered == index ||
-                                  _blockMenuBlockId == block.id,
-                            ),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: _withDocumentSelection(
-                  theme,
-                  block,
-                  selection,
-                  _withComments(theme, block, content),
-                ),
-              ),
-            ],
-          ),
+          child: stretchHandle
+              // 竖条叠在左侧留白上，上下贴齐块（即图片）高度。
+              ? Stack(
+                  children: <Widget>[
+                    row,
+                    if (!widget.readOnly)
+                      Positioned(
+                        left: 0,
+                        top: 0,
+                        bottom: 0,
+                        width: _gutterWidth,
+                        child: ValueListenableBuilder<int?>(
+                          valueListenable: _hoveredBlockIndex,
+                          builder:
+                              (
+                                BuildContext context,
+                                int? hovered,
+                                Widget? child,
+                              ) => _buildBlockHandle(
+                                theme,
+                                index,
+                                blockId: block.id,
+                                active:
+                                    hovered == index ||
+                                    _blockMenuBlockId == block.id,
+                                stretch: true,
+                              ),
+                        ),
+                      ),
+                  ],
+                )
+              : row,
         ),
       ),
     );
   }
 
-  /// 行首方块手柄：单击打开该行的操作菜单。
+  /// 行首竖条手柄：单击打开该行的操作菜单。
   ///
-  /// 静止时只留四粒淡点，悬停时浮出一块按钮底，明确它是可点的行操作。
+  /// 文本块竖条垂直居中于首行、比行高略长；图片块竖条拉满整张图片的高度。
+  /// 宽度固定，颜色固定为次级文字色；静止时隐藏，悬停到该行时显现。
   Widget _buildBlockHandle(
     ThemeData theme,
     int index, {
     required String blockId,
     required bool active,
+    double? slotHeight,
+    double? barHeight,
+    bool stretch = false,
   }) {
     if (widget.readOnly) {
-      return const SizedBox(
-        width: _blockHandleExtent,
-        height: _blockHandleExtent,
-      );
+      return stretch
+          ? const SizedBox.shrink()
+          : SizedBox(width: _gutterWidth, height: slotHeight);
     }
-    final Color accent = theme.colorScheme.primary;
+    final Color markColor = theme.colorScheme.onSurfaceVariant;
+    final Widget bar = _BlockHandleMark(
+      color: markColor,
+      height: stretch ? double.infinity : barHeight!,
+    );
+    final Widget content = SizedBox(
+      key: _blockHandleKeyFor(blockId),
+      width: _gutterWidth,
+      height: stretch ? null : slotHeight,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: const EdgeInsets.only(left: _blockHandleLeftInset),
+          child: AnimatedOpacity(
+            duration: const Duration(milliseconds: 120),
+            opacity: active ? 1 : 0,
+            // 文本块竖条比首行略高：OverflowBox 让它上下溢出而不撑高行。
+            child: stretch
+                ? bar
+                : OverflowBox(
+                    alignment: Alignment.centerLeft,
+                    minHeight: barHeight,
+                    maxHeight: barHeight,
+                    child: bar,
+                  ),
+          ),
+        ),
+      ),
+    );
     return Tooltip(
       message: '行操作',
       child: NotemarkHoverRegion(
@@ -2797,19 +2868,7 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
           key: ValueKey<String>('rich-editor-block-handle-$blockId'),
           behavior: HitTestBehavior.opaque,
           onTapUp: (TapUpDetails details) => unawaited(_openBlockMenu(blockId)),
-          child: SizedBox(
-            key: _blockHandleKeyFor(blockId),
-            width: _blockHandleExtent,
-            height: _blockHandleExtent,
-            child: Center(
-              // 只留四个圆点本身：不再包带底色的方块，悬停时才显现。
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 120),
-                opacity: active ? 1 : 0,
-                child: _BlockHandleMark(color: accent),
-              ),
-            ),
-          ),
+          child: content,
         ),
       ),
     );
@@ -3580,7 +3639,8 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.all(6),
-            child: Wrap(
+            child: _DragHoverGuard(
+              child: Wrap(
               spacing: 6,
               runSpacing: 4,
               children: <Widget>[
@@ -3646,6 +3706,7 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
                   _blockDeleteButton(block.id, tooltip: '删除表格'),
               ],
             ),
+          ),
           ),
           if (_tableNotice?.blockId == block.id)
             Padding(
@@ -4444,6 +4505,13 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
             availableWidth,
           ),
       onSelect: () => setState(() => _selectedImageId = block.id),
+      onCopy: () => unawaited(
+        _copyImageBlock(
+          block: block,
+          rawSource: rawSource,
+          resolvedSource: source,
+        ),
+      ),
       onDeselect: () {
         if (_selectedImageId == block.id) {
           setState(() => _selectedImageId = null);
@@ -4462,6 +4530,52 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
         widget.controller.executeCommand(DeleteBlockCommand(blockIndex: index));
       },
     );
+  }
+
+  /// 复制图片到剪贴板：优先以富文本形式写入 data URI 图片，让外部应用
+  /// （Word、浏览器等）粘贴出图片；读不到本地文件时退回复制来源文本。
+  Future<void> _copyImageBlock({
+    required ImageBlockNode block,
+    required String rawSource,
+    required String resolvedSource,
+  }) async {
+    final File? file = ImageSources.isSvg(resolvedSource)
+        ? null
+        : ImageSources.localFile(resolvedSource);
+    if (file != null) {
+      try {
+        final bytes = await file.readAsBytes();
+        final String mime = _imageMimeType(resolvedSource);
+        final String alt = (block.alt ?? '')
+            .replaceAll('&', '&amp;')
+            .replaceAll('"', '&quot;')
+            .replaceAll('<', '&lt;');
+        final String html =
+            '<img src="data:$mime;base64,${base64Encode(bytes)}" alt="$alt">';
+        final Future<void> Function(String html, String text)? writer =
+            widget.onWriteRichClipboard;
+        if (writer != null) {
+          await writer(html, rawSource);
+        } else {
+          await Clipboard.setData(ClipboardData(text: rawSource));
+        }
+        return;
+      } on Object {
+        // 落到下面的纯文本兜底。
+      }
+    }
+    await Clipboard.setData(ClipboardData(text: rawSource));
+  }
+
+  static String _imageMimeType(String source) {
+    final String lower = source.toLowerCase();
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+      return 'image/jpeg';
+    }
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.bmp')) return 'image/bmp';
+    return 'image/png';
   }
 
   Widget _buildImageContent(
@@ -5146,47 +5260,31 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
   ];
 }
 
-/// 行首标记：四个实心圆点拼成 2×2 的方阵。
+/// 行首标记：一根极细的圆角竖条。
 ///
-/// 只有圆点本身，不带外层底色方块、描边或阴影；整体明暗由外层透明度控制。
-/// 方阵边长固定且四周留白对称，因此在 [Center] 里上下左右都落在中线。
+/// 只有竖条本身，不带外层底色方块、描边或阴影；整体明暗由外层透明度控制。
+/// 竖条垂直居中于首行，宽度固定，颜色由调用方给定（固定为次级文字色）。
 class _BlockHandleMark extends StatelessWidget {
-  const _BlockHandleMark({required this.color});
+  const _BlockHandleMark({required this.color, required this.height});
 
-  /// 圆点的颜色；整体明暗由外层 [AnimatedOpacity] 控制。
+  /// 竖条的颜色。
   final Color color;
 
-  /// 单个圆点的直径。
-  static const double _dot = 3.0;
+  /// 竖条的高度。
+  final double height;
 
-  /// 相邻圆点的间距。
-  static const double _gap = 2.0;
-
-  /// 方阵总边长：两粒圆点加一道间距。
-  static const double _extent = _dot * 2 + _gap;
+  /// 竖条的宽度。
+  static const double barWidth = 2.0;
 
   @override
   Widget build(BuildContext context) {
-    // 四个实心圆点，不带任何外层包裹与阴影。
-    Widget dot() => Container(
-      width: _dot,
-      height: _dot,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-    );
-    return SizedBox.square(
-      dimension: _extent,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: <Widget>[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: <Widget>[dot(), dot()],
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: <Widget>[dot(), dot()],
-          ),
-        ],
+    // 一根两端全圆角的竖条，不带任何外层包裹与阴影。
+    return Container(
+      width: barWidth,
+      height: height,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(barWidth / 2),
       ),
     );
   }
@@ -5664,12 +5762,12 @@ class _RichTextEditingController extends TextEditingController {
 /// 图片选中手势组：点击该组以外的区域取消图片选中。
 const String _imageSelectionGroup = 'notemark-editor-image-selection';
 
-/// 图片档位：相对图片原始尺寸的缩放比例（大/中/小，实际比例由宿主选定）。
+/// 图片档位：按图片原始尺寸的比例缩放（小 25%、中 75%、大 125%）。
 const List<({String label, double scale})> _imagePresets =
     <({String label, double scale})>[
-      (label: '小', scale: 0.6),
-      (label: '中', scale: 1.0),
-      (label: '大', scale: 1.6),
+      (label: '小', scale: 0.25),
+      (label: '中', scale: 0.75),
+      (label: '大', scale: 1.25),
     ];
 
 /// 图片块局部状态组件。
@@ -5687,6 +5785,7 @@ class _ResizableImage extends StatefulWidget {
     required this.onDeselect,
     required this.onWidth,
     required this.onAlignment,
+    required this.onCopy,
     required this.onDelete,
   });
 
@@ -5698,6 +5797,7 @@ class _ResizableImage extends StatefulWidget {
   final VoidCallback onDeselect;
   final ValueChanged<double> onWidth;
   final ValueChanged<BlockAlignment> onAlignment;
+  final VoidCallback onCopy;
   final VoidCallback? onDelete;
 
   @override
@@ -6005,35 +6105,47 @@ class _ResizableImageState extends State<_ResizableImage> {
                         // 图片尚未解码或高度为 0 时仍保留手柄高度，避免手柄落到块外无法命中。
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(minHeight: 16),
-                          child: Stack(
-                            clipBehavior: Clip.none,
-                            children: <Widget>[
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxHeight: _NotemarkRichTextEditorState
-                                      ._maxImageHeight,
-                                ),
-                                child: widget.contentBuilder(
-                                  width,
-                                  availableWidth,
-                                ),
+                          // 选中态用前景描边标出图片边界：不参与布局，选中前后尺寸不变。
+                          child: Container(
+                            foregroundDecoration: BoxDecoration(
+                              border: Border.all(
+                                color: widget.selected
+                                    ? Theme.of(context).colorScheme.primary
+                                    : const Color(0x00000000),
+                                width: 2,
                               ),
-                              if (!widget.readOnly)
-                                Positioned(
-                                  right:
-                                      widget.block.alignment ==
-                                          BlockAlignment.right
-                                      ? null
-                                      : 0,
-                                  left:
-                                      widget.block.alignment ==
-                                          BlockAlignment.right
-                                      ? 0
-                                      : null,
-                                  bottom: 0,
-                                  child: _handle(availableWidth),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: <Widget>[
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxHeight: _NotemarkRichTextEditorState
+                                        ._maxImageHeight,
+                                  ),
+                                  child: widget.contentBuilder(
+                                    width,
+                                    availableWidth,
+                                  ),
                                 ),
-                            ],
+                                if (!widget.readOnly)
+                                  Positioned(
+                                    right:
+                                        widget.block.alignment ==
+                                            BlockAlignment.right
+                                        ? null
+                                        : 0,
+                                    left:
+                                        widget.block.alignment ==
+                                            BlockAlignment.right
+                                        ? 0
+                                        : null,
+                                    bottom: 0,
+                                    child: _handle(availableWidth),
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -6126,6 +6238,7 @@ class _ResizableImageState extends State<_ResizableImage> {
             icon: _imageAlignmentIcon(entry.$2),
             checked: widget.block.alignment == entry.$2,
           ),
+        _EditorMenuEntry.item(value: 'copy', label: '复制', icon: 'copy'),
         if (widget.onDelete != null) ...<_EditorMenuEntry>[
           const _EditorMenuEntry.divider(),
           _EditorMenuEntry.item(
@@ -6138,6 +6251,10 @@ class _ResizableImageState extends State<_ResizableImage> {
       ],
     );
     if (result == null || !context.mounted) {
+      return;
+    }
+    if (result == 'copy') {
+      widget.onCopy();
       return;
     }
     if (result == 'delete') {

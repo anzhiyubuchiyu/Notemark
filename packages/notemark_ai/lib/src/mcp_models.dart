@@ -1,4 +1,4 @@
-/// MCP 传输方式。
+/// MCP 连接方式。
 enum AssistantMcpTransportKind {
   stdio('stdio'),
   http('http');
@@ -17,21 +17,24 @@ enum AssistantMcpTransportKind {
   }
 }
 
-/// MCP 服务的工具在模型侧的可达方式。
-///
-/// 取值与 Pi 的 `exposure` 一致：由宿主下发给 worker，决定工具是直接进入请求、
-/// 由 `tool_search` 按需加载，还是只能由 `codemode` 脚本调用。
+/// Pi 的 `exposure` 指定工具调用方式，也可将工具隐藏。
+/// 连接方式由 [AssistantMcpTransportKind] 决定。
 enum AssistantMcpExposure {
-  /// 直接声明给模型，工具多时每次请求都要带上全部声明。
-  direct('direct', '直接声明'),
+  /// 连接后直接在模型请求中声明工具。
+  direct('direct', '直接调用'),
 
-  /// 不预先声明，模型用 `tool_search` 检索命中后才进入下一次请求。
-  deferred('deferred', '按需检索'),
+  /// 模型用 `tool_search` 检索，命中的工具进入下一次请求。
+  deferred('deferred', '检索后调用'),
 
-  /// 不进模型工具表，只能由 `codemode` 脚本调用。
-  codemode('codemode', '仅脚本可调');
+  /// 模型在 `codemode` 脚本中查找和调用工具。
+  codemode('codemode', '脚本调用'),
+
+  /// Pi 全局配置可隐藏服务工具，设置页只展示此状态。
+  hidden('hidden', '已隐藏');
 
   const AssistantMcpExposure(this.wireName, this.label);
+
+  static const callModes = [direct, deferred, codemode];
 
   final String wireName;
   final String label;
@@ -100,8 +103,12 @@ class AssistantMcpServer {
   /// 服务级开关是唯一的授权口径：未授权的服务不下发，也不由宿主直连。
   final bool fullAccess;
 
-  /// 该服务的工具在模型侧的可达方式；默认直接声明。
+  /// 该服务的工具调用方式，默认为直接调用。
   final AssistantMcpExposure exposure;
+
+  /// 服务已启用且允许向模型提供工具。连接成功后工具才可调用。
+  bool get enabledForModel =>
+      fullAccess && exposure != AssistantMcpExposure.hidden;
 
   /// 这条配置来自哪里。
   ///

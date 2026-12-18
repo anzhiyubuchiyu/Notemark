@@ -778,8 +778,27 @@ class _SettingsBody extends ConsumerWidget {
   }
 
   Widget _editor(BuildContext context, WidgetRef ref) {
+    final bool onPageSwitch = settings.saveMode == SaveMode.onPageSwitch;
     return NotemarkPanel(
       children: <Widget>[
+        NotemarkSettingRow(
+          icon: const LucideIcon('save'),
+          tone: AppTone.green,
+          title: '切换页面时保存',
+          description: onPageSwitch
+              ? '切换标签、关闭标签或退出时自动保存笔记、知识库与本地文件的正文'
+              : '仅 Ctrl+S 或保存按钮落盘正文；切换标签保留草稿，关闭标签前会询问未保存修改',
+          trailing: Switch(
+            value: onPageSwitch,
+            onChanged: (bool value) {
+              ref
+                  .read(appSettingsProvider.notifier)
+                  .setSaveMode(
+                    value ? SaveMode.onPageSwitch : SaveMode.manual,
+                  );
+            },
+          ),
+        ),
         NotemarkSettingRow(
           icon: const LucideIcon('type'),
           tone: AppTone.blue,

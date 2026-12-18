@@ -37,6 +37,9 @@ class NotemarkDatabase {
         for (final String statement in schema) {
           database.execute(statement);
         }
+        if (schemaVersion == spaceSchemaVersion) {
+          _upgradeContentSpace(database, currentVersion);
+        }
         database.execute('COMMIT');
         database.execute('PRAGMA user_version = $schemaVersion');
       } catch (error) {
@@ -57,7 +60,32 @@ class NotemarkDatabase {
     schemaVersion: settingsSchemaVersion,
   );
 
-  static const int spaceSchemaVersion = 7;
+  static const int spaceSchemaVersion = 8;
+
+  /// 已存在库的增量结构升级：版本 7 → 8 重建待办活动触发器。
+  ///
+  /// `CREATE TRIGGER IF NOT EXISTS` 不会替换旧触发器，所以需要在建表后
+  /// 显式删旧建新，让旧库也跳过无实质变化的更新记录。
+  static void _upgradeSpace(Database database, int fromVersion) {
+    if (fromVersion < 8) {
+      database.execute('DROP TRIGGER IF EXISTS todo_updated_activity');
+      for (final String statement in spaceSchema) {
+        if (statement.contains('todo_updated_activity')) {
+          database.execute(statement);
+        }
+      }
+    }
+  }
+
+  /// 空间库（内容库与 AI 库）按同一版本号建库；只有内容库带待办表。
+  static void _upgradeContentSpace(Database database, int fromVersion) {
+    final bool hasTodoRows = database
+        .select(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_rows'",
+        )
+        .isNotEmpty;
+    if (hasTodoRows) _upgradeSpace(database, fromVersion);
+  }
 
   static NotemarkDatabase openSpace(String filePath) {
     return open(

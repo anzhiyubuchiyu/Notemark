@@ -57,6 +57,10 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
   TodosController? _todosNotifier;
   String? _lastPersistedTitle;
 
+  /// 关联文件的文件对象按 id 缓存；解绑后移除，避免重建时重复查库。
+  final Map<String, Future<FileObject?>> _fileFutures =
+      <String, Future<FileObject?>>{};
+
   int get _now => ref.read(appDependenciesProvider).clock.nowMs();
 
   @override
@@ -753,6 +757,7 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
     if (mounted) NotemarkToast.show(context, '已解除关联「$title」');
   }
 
+  /// 关联文件的文件对象；缺失或已删除时为 null，由界面显示占位。
   Widget _files(
     TodoItem item,
     TodoDetailsSnapshot? details,
@@ -774,44 +779,7 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
           ),
         ),
         for (final id in details?.fileIds ?? <String>[])
-          FutureBuilder<FileObject?>(
-            future: ref
-                .read(activeSpaceSessionProvider.future)
-                .then((session) => session?.files.findById(id)),
-            builder: (context, value) {
-              final file = value.data;
-              final bool exists =
-                  file?.localPath != null &&
-                  File(file!.localPath!).existsSync();
-              return NotemarkListRow(
-                icon: exists
-                    ? const LucideIcon('paperclip')
-                    : const LucideIcon('triangle-alert'),
-                tone: exists ? AppTone.blue : AppTone.red,
-                title: file?.localPath?.split(RegExp(r'[/\\]')).last ?? '附件已移除',
-                subtitle: exists ? '${file.byteSize ?? 0} 字节' : '文件缺失',
-                showChevron: exists,
-                onTap: exists
-                    ? () => _run(
-                        () => ExternalLinkLauncher().open(
-                          Uri.file(file.localPath!),
-                        ),
-                      )
-                    : null,
-                actions: <Widget>[
-                  IconButton(
-                    tooltip: '解除关联',
-                    onPressed: _busy
-                        ? null
-                        : () => _run(() async {
-                            (await _store()).detach(item.id, 'file', id, _now);
-                          }),
-                    icon: const LucideIcon('unlink', size: 15),
-                  ),
-                ],
-              );
-            },
-          ),
+          _fileRow(item, id),
         if (details?.fileIds.isEmpty ?? true)
           const NotemarkEmptyState(
             icon: LucideIcon('paperclip'),
@@ -822,6 +790,50 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
       ],
     ),
   );
+
+  /// 单行关联文件：文件对象异步读取，结果缓存在状态里避免重建时重复查库。
+  Widget _fileRow(TodoItem item, String id) {
+    return FutureBuilder<FileObject?>(
+      key: ValueKey<String>('todo-file-$id'),
+      future: _fileFutures.putIfAbsent(
+        id,
+        () => ref
+            .read(activeSpaceSessionProvider.future)
+            .then((session) => session?.files.findById(id)),
+      ),
+      builder: (context, value) {
+        final file = value.data;
+        final bool exists =
+            file?.localPath != null && File(file!.localPath!).existsSync();
+        return NotemarkListRow(
+          icon: exists
+              ? const LucideIcon('paperclip')
+              : const LucideIcon('triangle-alert'),
+          tone: exists ? AppTone.blue : AppTone.red,
+          title: file?.localPath?.split(RegExp(r'[/\\]')).last ?? '附件已移除',
+          subtitle: exists ? '${file.byteSize ?? 0} 字节' : '文件缺失',
+          showChevron: exists,
+          onTap: exists
+              ? () => _run(
+                  () => ExternalLinkLauncher().open(Uri.file(file.localPath!)),
+                )
+              : null,
+          actions: <Widget>[
+            IconButton(
+              tooltip: '解除关联',
+              onPressed: _busy
+                  ? null
+                  : () => _run(() async {
+                      (await _store()).detach(item.id, 'file', id, _now);
+                      _fileFutures.remove(id);
+                    }),
+              icon: const LucideIcon('unlink', size: 15),
+            ),
+          ],
+        );
+      },
+    );
+  }
 
   Widget _issues(
     TodoItem item,
@@ -1096,11 +1108,14 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
       selected: <String>{...?knowledge?.entityTags[item.id]},
       onCreateTag: _createTag,
       onChanged: (Set<String> ids) async {
-        await ref.read(todosProvider.notifier).setTags(item.id, ids);
-        (await _store()).log(item.id, '更新标签', _now, <String, Object?>{
-          'tags': ids.toList(),
+        await _run(() async {
+          await ref.read(todosProvider.notifier).setTags(item.id, ids);
+          (await _store()).log(item.id, '更新标签', _now, <String, Object?>{
+            'tags': ids.toList(),
+          });
+          ref.invalidate(knowledgeSnapshotProvider);
         });
-        ref.invalidate(knowledgeSnapshotProvider);
+        // 写入失败由 _run 写入 _error 横幅；这里不向外抛，避免选择器再报一次。
       },
     );
   }
@@ -1144,6 +1159,7 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
         entityType: 'todo',
       );
       (await _store()).attach(item.id, 'file', reference.fileId, _now);
+      _fileFutures.remove(reference.fileId);
     });
   }
 

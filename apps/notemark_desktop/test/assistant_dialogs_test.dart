@@ -70,6 +70,13 @@ class _FakeMcpService extends AssistantService {
         codebaseRuntime: CodebaseRuntime(bundleDirectory: p.absolute('assets')),
       );
 
+  List<AssistantMcpServer> globalServers = const [];
+
+  @override
+  Future<List<AssistantMcpServer>> loadPiGlobalMcpServers({
+    bool enabled = true,
+  }) async => enabled ? globalServers : const [];
+
   @override
   Future<List<AssistantMcpTool>> testMcpServer(
     AssistantMcpServer server,
@@ -179,14 +186,15 @@ void main() {
     expect(envField, findsOneWidget, reason: 'stdio 服务提供环境变量输入');
 
     // HTTP 服务不启动进程，不提供环境变量输入。
-    await tester.tap(find.text('stdio · 本地进程'));
+    expect(find.text('连接方式'), findsOneWidget);
+    await tester.tap(find.text('STDIO · 本地进程'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('HTTP · 远程服务').last);
+    await tester.tap(find.text('HTTP · 服务地址').last);
     await tester.pumpAndSettle();
     expect(envField, findsNothing);
-    await tester.tap(find.text('HTTP · 远程服务'));
+    await tester.tap(find.text('HTTP · 服务地址'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('stdio · 本地进程').last);
+    await tester.tap(find.text('STDIO · 本地进程').last);
     await tester.pumpAndSettle();
     expect(envField, findsOneWidget);
 
@@ -272,7 +280,7 @@ void main() {
       saved = await service.loadMcpServers();
     });
     expect(saved.single.fullAccess, isFalse, reason: '关掉服务级开关即整体停用该服务');
-    expect(find.textContaining('已停用；开启后'), findsOneWidget, reason: '状态行标出停用');
+    expect(find.textContaining('已停用 · 已保留调用方式'), findsOneWidget);
   });
 
   testWidgets('MCP 操作反馈走底部浮起的轻提示，不占列表位置', (WidgetTester tester) async {
@@ -294,16 +302,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 切换工具可达方式：反馈通过浮起的轻提示呈现。
+    // 切换工具调用方式时通过浮起的轻提示反馈。
     final Finder picker = find.byKey(
       const ValueKey<String>('mcp-exposure-mcp-toast'),
     );
     await tester.tap(picker);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('按需检索').last);
+    await tester.tap(find.text('检索后调用').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('duckduckgo：按需检索'), findsOneWidget, reason: '反馈文案不丢');
+    expect(find.text('duckduckgo：检索后调用'), findsOneWidget, reason: '反馈文案不丢');
     expect(
       find.byType(NotemarkBanner),
       findsNothing,
@@ -332,7 +340,7 @@ void main() {
 
     expect(find.text('tavily'), findsOneWidget);
     expect(find.text('HTTP'), findsOneWidget);
-    expect(find.textContaining('下一次会话自动连接'), findsOneWidget);
+    expect(find.textContaining('下一轮对话生效'), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('mcp-connect-mcp-http')),
       findsOneWidget,
@@ -390,7 +398,47 @@ void main() {
     }
   });
 
-  testWidgets('MCP 卡片可切换工具可达方式并落盘', (WidgetTester tester) async {
+  testWidgets('Pi 全局 MCP 服务只显示调用方式，不提供无法保存的下拉框', (tester) async {
+    final service = _service() as _FakeMcpService;
+    final config = await service.loadConfig();
+    await service.saveConfig(config.copyWith(piGlobalCompatEnabled: true));
+    service.globalServers = const [
+      AssistantMcpServer(
+        id: 'global',
+        name: '全局服务',
+        transport: AssistantMcpTransportKind.stdio,
+        command: 'node',
+        fullAccess: true,
+        exposure: AssistantMcpExposure.deferred,
+        origin: AssistantMcpServerOrigin.piGlobal,
+      ),
+      AssistantMcpServer(
+        id: 'private',
+        name: '隐藏服务',
+        transport: AssistantMcpTransportKind.stdio,
+        command: 'node',
+        fullAccess: true,
+        exposure: AssistantMcpExposure.hidden,
+        origin: AssistantMcpServerOrigin.piGlobal,
+      ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: AssistantMcpSettingsView(service: service)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('检索后调用'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mcp-exposure-global')), findsNothing);
+    expect(find.textContaining('已配置 2 个，向模型开放 1 个'), findsOneWidget);
+    expect(find.text('Pi 全局'), findsNWidgets(2));
+    expect(find.text('已隐藏'), findsOneWidget);
+    expect(find.text('模型无法查看或调用该服务的工具'), findsOneWidget);
+    expect(find.text('直接调用'), findsNothing);
+    expect(find.text('在 Pi 的 mcp.json 中修改'), findsNWidgets(2));
+  });
+
+  testWidgets('MCP 卡片可切换工具调用方式并落盘', (WidgetTester tester) async {
     final AssistantService service = _service();
     await service.saveMcpServers(<AssistantMcpServer>[
       const AssistantMcpServer(
@@ -409,8 +457,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 默认直接声明：状态行与下拉都会把它写出来。
-    expect(find.textContaining('直接声明'), findsWidgets);
+    expect(find.text('直接调用'), findsOneWidget);
+    expect(find.textContaining('模型可以看到该服务的全部工具'), findsOneWidget);
 
     final Finder picker = find.byKey(
       const ValueKey<String>('mcp-exposure-mcp-1'),
@@ -418,11 +466,12 @@ void main() {
     expect(picker, findsOneWidget);
     await tester.tap(picker);
     await tester.pumpAndSettle();
-    // 三个可达方式都可选，选项只展示用户语言，不暴露协议字段。
-    expect(find.text('直接声明'), findsWidgets);
-    expect(find.text('按需检索'), findsWidgets);
+    expect(find.text('直接调用'), findsWidgets);
+    expect(find.text('检索后调用'), findsWidgets);
+    expect(find.text('脚本调用'), findsWidgets);
+    expect(find.text('已隐藏'), findsNothing);
     expect(find.textContaining('deferred'), findsNothing);
-    await tester.tap(find.text('按需检索').last);
+    await tester.tap(find.text('检索后调用').last);
     await tester.pumpAndSettle();
 
     late List<AssistantMcpServer> saved;
@@ -430,7 +479,32 @@ void main() {
       saved = await service.loadMcpServers();
     });
     expect(saved.single.exposure, AssistantMcpExposure.deferred);
-    expect(find.textContaining('按需检索'), findsWidgets);
+    expect(find.textContaining('先搜索工具，再调用匹配项'), findsOneWidget);
+
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('脚本调用').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('在脚本中查找和调用工具'), findsOneWidget);
+    await tester.runAsync(() async {
+      saved = await service.loadMcpServers();
+    });
+    expect(saved.single.exposure, AssistantMcpExposure.codemode);
+    expect(saved.single.transport, AssistantMcpTransportKind.http);
+
+    await tester.tap(find.byKey(const ValueKey<String>('mcp-more-mcp-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('编辑连接'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '新名称');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      saved = await service.loadMcpServers();
+    });
+    expect(saved.single.name, '新名称');
+    expect(saved.single.exposure, AssistantMcpExposure.codemode);
+    expect(saved.single.fullAccess, isTrue);
   });
 
   testWidgets('内置函数显示权限限制、保留个人勾选并能按操作名定位', (tester) async {
@@ -797,7 +871,7 @@ void main() {
       },
     );
     expect(malformed.reasoningLevels, hasLength(1));
-    expect(malformed.reasoningLevels.first.level, 'low');
+    expect(malformed.reasoningLevels.first.level, 'unknown');
     expect(malformed.reasoningLevels.first.apiValue, isEmpty);
   });
 
@@ -852,7 +926,7 @@ void main() {
           .value,
       isTrue,
     );
-    expect(find.byType(DropdownButtonFormField<String>), findsNWidgets(6));
+    expect(find.byType(Autocomplete<String>), findsNWidgets(6));
     const List<String> expectedValues = <String>[
       '',
       'low',
@@ -882,10 +956,10 @@ void main() {
     );
 
     await _tapKey(tester, 'provider-reasoning-enabled');
-    expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+    expect(find.byType(Autocomplete<String>), findsNothing);
     expect(find.text('添加档位'), findsNothing);
     await _tapKey(tester, 'provider-reasoning-enabled');
-    expect(find.byType(DropdownButtonFormField<String>), findsNWidgets(6));
+    expect(find.byType(Autocomplete<String>), findsNWidgets(6));
 
     expect(tester.takeException(), isNull);
     expect(result.value, isNull);
@@ -946,11 +1020,11 @@ void main() {
     expect(_fieldText(tester, 'provider-context-budget'), '200000');
 
     await _tapKey(tester, 'provider-add-reasoning-level');
-    expect(find.byType(DropdownButtonFormField<String>), findsNWidgets(7));
+    expect(find.byType(Autocomplete<String>), findsNWidgets(7));
     expect(_fieldText(tester, 'provider-reasoning-value-6'), 'low');
 
     await _tapKey(tester, 'provider-delete-reasoning-6');
-    expect(find.byType(DropdownButtonFormField<String>), findsNWidgets(6));
+    expect(find.byType(Autocomplete<String>), findsNWidgets(6));
 
     await _typeKey(tester, 'provider-context-budget', 'abc');
     await tester.tap(find.widgetWithText(FilledButton, '保存'));
@@ -1067,8 +1141,7 @@ void main() {
       ),
     );
 
-    await _tapKey(tester, 'provider-reasoning-level-0-off');
-    await tester.tap(find.text('high').last);
+    await _typeKey(tester, 'provider-reasoning-level-field-0', 'high');
     await tester.pumpAndSettle();
     expect(
       tester
@@ -1100,6 +1173,35 @@ void main() {
       reason: '思考档位由输入区选择，设置保存不回退',
     );
     expect(result.value!.config.reasoningLevels.first.level, 'high');
+  });
+
+  testWidgets('模型设置：档位可手动填写自定义名称并保存', (WidgetTester tester) async {
+    final _ProviderDialogResult result = await _openProviderDialog(
+      tester,
+      service: _service(),
+      config: const AiProviderConfig(
+        providerId: 'custom',
+        protocol: AiProtocol.chatCompletions,
+        baseUrl: 'https://example.test/v1',
+        model: 'test-model',
+      ),
+    );
+
+    // 把首行 off 直接改写为自定义档位名，验证下拉可自由输入。
+    await _typeKey(tester, 'provider-reasoning-level-field-0', 'reasoning_x');
+    await tester.pumpAndSettle();
+    expect(
+      _fieldText(tester, 'provider-reasoning-level-field-0'),
+      'reasoning_x',
+    );
+
+    await _typeKey(tester, 'provider-reasoning-value-0', 'reasoning_x');
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    expect(result.value, isNotNull);
+    expect(result.value!.config.reasoningLevels.first.level, 'reasoning_x');
+    expect(result.value!.config.reasoningLevels.first.apiValue, 'reasoning_x');
   });
 
   testWidgets('模型设置：测试连接使用当前表单配置并显示结果', (WidgetTester tester) async {

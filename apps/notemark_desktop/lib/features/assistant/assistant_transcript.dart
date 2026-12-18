@@ -924,7 +924,8 @@ class AssistantAttachmentPreviewStripState
                       images: <AssistantImage>[image],
                       thumbWidth: assistantAttachmentThumbSize,
                       thumbHeight: assistantAttachmentThumbSize,
-                      borderRadius: 10,
+                      borderRadius: 14,
+                      fit: BoxFit.cover,
                       padding: EdgeInsets.zero,
                     ),
                   );

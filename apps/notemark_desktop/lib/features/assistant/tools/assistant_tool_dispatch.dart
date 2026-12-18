@@ -308,6 +308,11 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
         }
         final String projectId =
             _nullable(args['projectId'] as String?) ?? 'default';
+        final String? projectError = await _todoProjectError(
+          content,
+          projectId,
+        );
+        if (projectError != null) return projectError;
         final String? parentId = _nullable(args['parentId'] as String?);
         final String? parentError = await _todoParentError(
           todos,
@@ -316,12 +321,25 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
           selfId: null,
         );
         if (parentError != null) return parentError;
+        // 与界面新建一致：新待办排在同级末尾，而不是沿用默认的 0。
+        final List<TodoItem> siblings = await todos.list(
+          projectId: projectId,
+        );
+        final int nextOrder = siblings
+                .where((TodoItem item) => item.parentId == parentId)
+                .fold<int>(
+                  0,
+                  (int max, TodoItem item) =>
+                      item.orderIndex > max ? item.orderIndex : max,
+                ) +
+            1;
         final TodoItem todo = await todos.insert(
           TodoItem(
             id: _newId(now, prefix: 'todo'),
             projectId: projectId,
             parentId: parentId,
             title: title,
+            orderIndex: nextOrder,
             createdMs: now,
             updatedMs: now,
           ),
@@ -330,6 +348,7 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
           'id': todo.id,
           'title': todo.title,
           'parentId': ?parentId,
+          'orderIndex': todo.orderIndex,
         });
       case 'delete_todo':
         final String id = (args['id'] as String?) ?? '';
@@ -462,26 +481,44 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
           );
         }
         final int nowMs = _clock().millisecondsSinceEpoch;
-        // 提前校验移动目标：父项必须存在、未删除、同项目，且不能落到自己的子树里。
+        // 提前校验移动目标：项目存在，父项必须存在、未删除、同项目，且不能落到自己的子树里。
         String? moveProjectId;
         String? moveParentId;
         bool clearParent = false;
+        TodoItem? moveSelf;
         if (moves) {
           final TodoItem? self = await todos.findById(todoWriteIds.single);
+          moveSelf = self;
+          final String? requestedProject = _nullable(
+            args['projectId'] as String?,
+          );
+          final String? projectError = requestedProject == null
+              ? null
+              : await _todoProjectError(content, requestedProject);
+          if (projectError != null) return projectError;
           final String? requested = _nullable(args['parentId'] as String?);
           clearParent = args.containsKey('parentId') && requested == null;
-          moveProjectId =
-              _nullable(args['projectId'] as String?) ?? self?.projectId;
+          moveProjectId = requestedProject ?? self?.projectId;
           if (self != null) {
+            // 换项目时未显式指定父项：原父项不在新项目里就回到顶层，
+            // 避免把子项带进一个不存在于新项目的父级。
+            String? effectiveParent = requested ?? self.parentId;
+            if (requested == null && !clearParent && effectiveParent != null) {
+              final TodoItem? oldParent = await todos.findById(effectiveParent);
+              if (oldParent == null ||
+                  oldParent.isDeleted ||
+                  oldParent.projectId != (moveProjectId ?? self.projectId)) {
+                effectiveParent = null;
+              }
+            }
             final String? parentError = await _todoParentError(
               todos,
-              requested,
+              effectiveParent,
               projectId: moveProjectId ?? self.projectId,
               selfId: self.id,
             );
             if (parentError != null) return parentError;
-            // 子项跟着父级换项目：和界面一致，不留下跨项目的父子关系。
-            moveParentId = clearParent ? null : (requested ?? self.parentId);
+            moveParentId = clearParent ? null : effectiveParent;
           }
         }
         int updatedCount = 0;
@@ -495,6 +532,42 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
             continue;
           }
           final bool itemMoves = moves && itemId == todoWriteIds.single;
+          if (itemMoves && moveSelf != null) {
+            // 与界面移动一致：整棵子树跟着换项目，只改根节点的父级。
+            final List<TodoItem> projectItems = await todos.list(
+              projectId: item.projectId,
+            );
+            final Set<String> descendants = <String>{item.id};
+            bool changed = true;
+            while (changed) {
+              changed = false;
+              for (final TodoItem candidate in projectItems) {
+                if (descendants.contains(candidate.parentId) &&
+                    descendants.add(candidate.id)) {
+                  changed = true;
+                }
+              }
+            }
+            for (final TodoItem child in projectItems) {
+              if (child.id == item.id || !descendants.contains(child.id)) {
+                continue;
+              }
+              await todos.update(
+                TodoItem(
+                  id: child.id,
+                  projectId: moveProjectId ?? child.projectId,
+                  parentId: child.parentId,
+                  title: child.title,
+                  orderIndex: child.orderIndex,
+                  completed: child.completed,
+                  createdMs: child.createdMs,
+                  updatedMs: nowMs,
+                  metadata: child.metadata,
+                ),
+              );
+              updatedCount++;
+            }
+          }
           await todos.update(
             itemMoves
                 ? TodoItem(

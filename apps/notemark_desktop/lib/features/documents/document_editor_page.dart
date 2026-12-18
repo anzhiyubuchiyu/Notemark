@@ -226,18 +226,16 @@ class _DocumentEditorPageState extends ConsumerState<DocumentEditorPage> {
     // 避免每次输入都多重建一整棵编辑器树。
   }
 
-  /// 正文编辑区失去焦点时落盘。
+  /// 正文编辑区失去焦点时只写一份恢复草稿，不落正文。
   ///
-  /// 「即时保存」已改为「焦点消失后保存」：输入期间不写数据库，只在用户真正
-  /// 离开编辑区（或手动保存、离开页面）时写一次。这样连续输入不产生写入，
-  /// 也不会出现“写到一半被落盘”的中间态。
+  /// 正文何时落盘由保存方式决定：切换页面保存由外壳在切换标签时统一写入，
+  /// 手动保存等待 Ctrl+S。失焦时写草稿仅用于意外退出时恢复。
   void _onEditorFocusLost() {
     if (!_dirtySinceSave) return;
-    // 焦点已回到编辑区（例如撤销/重做重建后我们把光标重新聚焦）就不算离开：
-    // 不能因为一次瞬时失焦把正文落盘。
+    // 焦点已回到编辑区（例如撤销/重做重建后我们把光标重新聚焦）就不算离开。
     if (_editorHasFocus) return;
     _dirtySinceSave = false;
-    unawaited(_save(silent: true));
+    unawaited(_editor.preserveDraft());
   }
 
   /// 输入法组字尚未提交时不能落盘：否则候选阶段的半成品会被写进正文与草稿。

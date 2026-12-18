@@ -594,7 +594,7 @@ void main() {
     expect(find.text('剪贴板图片'), findsOneWidget);
     await tester.tap(find.byTooltip('预览 pasted.png'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('关闭预览'));
+    await tester.tap(find.byTooltip('关闭'));
     await tester.pumpAndSettle();
     tester.view.physicalSize = const ui.Size(360, 640);
     await tester.pumpAndSettle();

@@ -92,7 +92,7 @@ class TerminalSessionList extends StatelessWidget {
                   child: Text(
                     savedHosts.isEmpty
                         ? '还没有会话。点击右上角的「+」，选择一种终端类型开始。'
-                        : '还没有会话。从下方已保存的连接开始，或点击右上角的「+」。',
+                        : '还没有会话。展开下方「已保存的连接」开始，或点击右上角的「+」。',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                       height: 1.7,
@@ -161,10 +161,11 @@ class TerminalSessionList extends StatelessWidget {
   }
 }
 
-/// 已保存的 SSH 主机：常驻在会话列表下方，点击即用保存的连接建连。
+/// 已保存的 SSH 主机：位于会话列表下方，默认折叠，展开后点击即用保存的连接建连。
 ///
 /// 主机配置与口令都已落盘，这里不占会话，因此重启应用后依然可见。
-class _SavedHostSection extends StatelessWidget {
+/// 折叠只保留标题行与数量，展开后按内容定高、最多 240 像素。
+class _SavedHostSection extends StatefulWidget {
   const _SavedHostSection({
     required this.hosts,
     required this.onConnect,
@@ -176,37 +177,59 @@ class _SavedHostSection extends StatelessWidget {
   final ValueChanged<SshHost>? onDelete;
 
   @override
+  State<_SavedHostSection> createState() => _SavedHostSectionState();
+}
+
+class _SavedHostSectionState extends State<_SavedHostSection> {
+  bool _expanded = false;
+
+  @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 240),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.md,
-              AppSpacing.sm,
-              AppSpacing.md,
-              AppSpacing.xs,
-            ),
-            child: Row(
-              children: <Widget>[
-                Text(
-                  '已保存的连接',
-                  style: theme.textTheme.labelSmall?.copyWith(
+    final List<SshHost> hosts = widget.hosts;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: const ValueKey<String>('terminal-saved-hosts-toggle'),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                AppSpacing.sm,
+                AppSpacing.md,
+                AppSpacing.xs,
+              ),
+              child: Row(
+                children: <Widget>[
+                  NotemarkChevron(
+                    expanded: _expanded,
+                    size: 12,
                     color: scheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
                   ),
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                NotemarkPill(label: '${hosts.length}', toned: true),
-              ],
+                  const SizedBox(width: AppSpacing.xs),
+                  Text(
+                    '已保存的连接',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  NotemarkPill(label: '${hosts.length}', toned: true),
+                ],
+              ),
             ),
           ),
-          Flexible(
+        ),
+        NotemarkAnimatedRevealSlot(
+          visible: _expanded,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 240),
             child: ListView.builder(
               padding: const EdgeInsets.only(bottom: AppSpacing.sm),
               shrinkWrap: true,
@@ -215,18 +238,18 @@ class _SavedHostSection extends StatelessWidget {
                 final SshHost host = hosts[index];
                 return _SavedHostRow(
                   host: host,
-                  onConnect: onConnect == null
+                  onConnect: widget.onConnect == null
                       ? null
-                      : () => onConnect!.call(host),
-                  onDelete: onDelete == null
+                      : () => widget.onConnect!.call(host),
+                  onDelete: widget.onDelete == null
                       ? null
-                      : () => onDelete!.call(host),
+                      : () => widget.onDelete!.call(host),
                 );
               },
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

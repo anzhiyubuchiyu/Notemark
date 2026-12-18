@@ -34,7 +34,7 @@ function exactToolSearch(pi) {
   });
 }
 
-/** 工具在模型侧的可达方式；与 Pi 的 McpExposure 一致。 */
+/** 工具调用方式与 Pi 的 McpExposure 一致，另外支持 hidden 隐藏工具。 */
 export const MCP_EXPOSURES = new Set(['codemode', 'deferred', 'direct', 'hidden']);
 
 function exposureOf(value) {
@@ -45,7 +45,7 @@ function exposureOf(value) {
 /**
  * 宿主下发的 MCP 服务器 → Pi 的 `mcpServers` 条目。
  *
- * 宿主只负责保存连接信息与可达方式，传输与鉴权全部交给 Pi 的 MCP 扩展。
+ * 宿主只负责保存连接信息与工具调用方式，传输与鉴权全部交给 Pi 的 MCP 扩展。
  * 配置不合法的条目在这里丢弃：一条坏配置不应该让整个会话起不来。
  */
 export function mcpServersOf(value) {
@@ -74,9 +74,8 @@ export function mcpServersOf(value) {
 /**
  * 本次会话需要加载哪些发现型扩展。
  *
- * 来源取并集：宿主的全局开关，以及服务自身的可达方式。服务被标成 `codemode` /
- * `deferred` 时它的工具只能由对应扩展触达，此时即使全局开关关着也必须加载，
- * 否则会出现「服务已启用但工具调不到」的矛盾状态。
+ * 全局开关和服务的调用方式共同决定要加载的扩展。即使全局开关关闭，
+ * 选择脚本调用或检索后调用的服务仍需加载相应的扩展。
  */
 export function extensionNeedsOf(options = {}) {
   const mcp = options.mcp && typeof options.mcp === 'object' ? options.mcp : {};

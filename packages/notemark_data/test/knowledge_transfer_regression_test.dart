@@ -292,6 +292,109 @@ void main() {
     expect(database.select('SELECT * FROM entity_tags'), isEmpty);
   });
 
+  test('待办标签进入知识快照，已删待办不保留标签', () async {
+    database.execute(
+      "INSERT INTO todo_rows(id,project_id,title,created_ms,updated_ms) VALUES ('t1','default','写周报',1,1)",
+    );
+    database.execute(
+      "INSERT INTO todo_rows(id,project_id,title,created_ms,updated_ms,deleted_at) VALUES ('t2','default','已删',1,1,500)",
+    );
+    final store = KnowledgeStore(database);
+    store.saveTag(const Tag(id: 'tag', name: '工作', createdMs: 1));
+    store.setTags('t1', <String>{'tag'}, 2);
+    store.setTags('t2', <String>{'tag'}, 2);
+    final snapshot = await store.snapshot();
+    expect(snapshot.entityTags['t1'], contains('tag'));
+    expect(snapshot.todoTitles, <String, String>{'t1': '写周报'});
+    expect(snapshot.entityTags.containsKey('t2'), isFalse);
+  });
+
+  test('已删除的附属笔记仍保留类型，标题清空作为不可用标记', () {
+    database.execute(
+      "INSERT INTO todo_rows(id,project_id,title,created_ms,updated_ms) VALUES ('t1','default','待办',1,1)",
+    );
+    database.execute(
+      "INSERT INTO content_rows(id,kind,title,created_ms,updated_ms,deleted_at) VALUES ('n1','todoNote','过程记录',1,1,500)",
+    );
+    database.execute(
+      'INSERT INTO task_node_notes(task_node_id,note_id,created_ms) VALUES (?,?,?)',
+      <Object?>['t1', 'n1', 20],
+    );
+    final details = TodoDetailsStore(database).load('t1');
+    expect(details.noteIds, <String>['n1']);
+    expect(details.noteKinds['n1'], 'todoNote');
+    expect(details.noteTitles['n1'], '');
+  });
+
+  test('旧库升级后重建待办活动触发器并跳过无变化更新', () async {
+    final String path = p.join(root.path, 'legacy-v7.sqlite');
+    final NotemarkDatabase legacy = NotemarkDatabase.openSpace(path);
+    legacy.close();
+    // 模拟 v7 旧库：换回旧触发器并把版本降到 7。
+    final NotemarkDatabase raw = NotemarkDatabase.open(path);
+    raw.execute('DROP TRIGGER IF EXISTS todo_updated_activity');
+    raw.execute('''
+CREATE TRIGGER todo_updated_activity AFTER UPDATE ON todo_rows
+BEGIN
+  INSERT INTO todo_activity_rows(todo_id,created_ms,action,payload)
+  VALUES (NEW.id,NEW.updated_ms,'更新待办',json_object('title',NEW.title));
+END''');
+    raw.execute('PRAGMA user_version = 7');
+    raw.close();
+
+    final NotemarkDatabase upgraded = NotemarkDatabase.openSpace(path);
+    addTearDown(upgraded.close);
+    expect(upgraded.select('PRAGMA user_version').single.columnAt(0), 8);
+    upgraded.execute(
+      "INSERT INTO todo_rows(id,project_id,title,created_ms,updated_ms) VALUES ('t1','default','A',1,1)",
+    );
+    upgraded.execute(
+      "UPDATE todo_rows SET title='A',updated_ms=2 WHERE id='t1'",
+    );
+    expect(
+      upgraded.select(
+        "SELECT action FROM todo_activity_rows WHERE todo_id='t1' AND action <> '创建待办'",
+      ),
+      isEmpty,
+    );
+    upgraded.execute(
+      "UPDATE todo_rows SET title='B',updated_ms=3 WHERE id='t1'",
+    );
+    expect(
+      upgraded.select(
+        "SELECT action FROM todo_activity_rows WHERE todo_id='t1' ORDER BY id",
+      ).map((row) => row['action']),
+      <String>['创建待办', '更新标题'],
+    );
+  });
+
+  test('无实质变化的更新不写活动记录，重排不产生噪声', () async {
+    database.execute(
+      "INSERT INTO todo_rows(id,project_id,title,order_index,created_ms,updated_ms) VALUES ('t1','default','A',0,1,1),('t2','default','B',1,1,1)",
+    );
+    database.execute(
+      "UPDATE todo_rows SET order_index=0,updated_ms=2 WHERE id='t1'",
+    );
+    database.execute(
+      "UPDATE todo_rows SET order_index=1,updated_ms=2 WHERE id='t2'",
+    );
+    expect(
+      database.select(
+        "SELECT action FROM todo_activity_rows WHERE todo_id IN ('t1','t2') AND action <> '创建待办'",
+      ),
+      isEmpty,
+    );
+    database.execute(
+      "UPDATE todo_rows SET order_index=1,updated_ms=3 WHERE id='t1'",
+    );
+    expect(
+      database.select(
+        "SELECT action FROM todo_activity_rows WHERE todo_id='t1' ORDER BY id",
+      ).map((row) => row['action']),
+      <String>['创建待办', '更新待办'],
+    );
+  });
+
   test('notemark 内部链接参与自动双链索引', () async {
     content('a', '甲', body: '[乙](notemark://documents/b)');
     content('b', '乙');

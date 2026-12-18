@@ -412,4 +412,187 @@ void main() {
     expect(result['updated'], 2);
     expect(result['missing'], <String>['nope']);
   });
+
+  test('已删除的附属笔记仍保留类型，notes 标明不可用且不泄漏正文', () async {
+    final DesktopToolExecutor executor = executorFor();
+    seedTodo('todo-1');
+    seedAttachedNote('todo-1', 'note-owned', title: '过程记录', body: '细节');
+    seedAttachedNote(
+      'todo-1',
+      'note-linked',
+      kind: 'note',
+      title: '外部笔记',
+      body: '外部正文',
+    );
+    // 单独把附属笔记移入回收站：待办本身仍在。
+    final NotemarkDatabase database = NotemarkDatabase.openSpace(
+      paths.databaseFile('s1'),
+    );
+    try {
+      database.execute(
+        'UPDATE content_rows SET deleted_at=500 WHERE id=?',
+        <Object?>['note-owned'],
+      );
+    } finally {
+      database.close();
+    }
+
+    final Map<String, dynamic> notes = await call(
+      executor,
+      'read_todos',
+      <String, dynamic>{'action': 'notes', 'id': 'todo-1'},
+    );
+    expect(notes['ok'], isTrue);
+    final List<dynamic> items = notes['items'] as List<dynamic>;
+    final Map<String, dynamic> owned = items
+        .cast<Map<String, dynamic>>()
+        .firstWhere((Map<String, dynamic> row) => row['id'] == 'note-owned');
+    expect(owned['kind'], 'todoNote');
+    expect(owned['available'], isFalse);
+    expect(notes.containsKey('omitted'), isFalse);
+    final Map<String, dynamic> linked = items
+        .cast<Map<String, dynamic>>()
+        .firstWhere((Map<String, dynamic> row) => row['id'] == 'note-linked');
+    expect(linked['available'], isTrue);
+
+    final Map<String, dynamic> body = await call(
+      executor,
+      'read_todos',
+      <String, dynamic>{
+        'action': 'note',
+        'id': 'todo-1',
+        'noteId': 'note-owned',
+      },
+    );
+    expect(body['kind'], 'todoNote');
+    expect(body['title'], '');
+  });
+
+  test('新建待办校验项目存在且按同级最大顺序递增', () async {
+    final DesktopToolExecutor executor = executorFor();
+    final Map<String, dynamic> first = await call(
+      executor,
+      'todo_update',
+      <String, dynamic>{'action': 'create', 'title': '第一条'},
+    );
+    final Map<String, dynamic> second = await call(
+      executor,
+      'todo_update',
+      <String, dynamic>{'action': 'create', 'title': '第二条'},
+    );
+    expect(first['orderIndex'], 1);
+    expect(second['orderIndex'], 2);
+
+    final String missingProject = await raw(
+      executor,
+      'todo_update',
+      <String, dynamic>{
+        'action': 'create',
+        'title': '孤儿',
+        'projectId': 'no-such-project',
+      },
+    );
+    expect(missingProject, contains('待办项目不存在'));
+
+    // 存在的但非待办项目的内容不能当项目。
+    final NotemarkDatabase database = NotemarkDatabase.openSpace(
+      paths.databaseFile('s1'),
+    );
+    try {
+      database.execute(
+        'INSERT INTO content_rows(id,kind,title,created_ms,updated_ms) '
+        'VALUES (?,?,?,?,?)',
+        <Object?>['doc-1', 'document', '普通文档', 1, 1],
+      );
+    } finally {
+      database.close();
+    }
+    final String wrongKind = await raw(
+      executor,
+      'todo_update',
+      <String, dynamic>{
+        'action': 'create',
+        'title': '错类型',
+        'projectId': 'doc-1',
+      },
+    );
+    expect(wrongKind, contains('待办项目不存在'));
+  });
+
+  test('换项目时子树跟随，原父项不在新项目时回到顶层', () async {
+    final DesktopToolExecutor executor = executorFor();
+    seedTodo('todo-root', title: '根', projectId: 'other');
+    seedTodo('todo-child', title: '子', projectId: 'other', parentId: 'todo-root');
+    seedTodo('todo-grand', title: '孙', projectId: 'other', parentId: 'todo-child');
+    seedTodo('todo-keep', title: '同项目父', projectId: 'other');
+
+    // 1. 子项挂到同项目父项下换项目：原父项不在新项目，子项随根回顶层。
+    final Map<String, dynamic> moved = await call(
+      executor,
+      'todo_update',
+      <String, dynamic>{'id': 'todo-child', 'projectId': 'default'},
+    );
+    expect(moved['ok'], isTrue);
+    for (final String id in <String>['todo-child', 'todo-grand']) {
+      final Map<String, dynamic> read = await call(
+        executor,
+        'read_todos',
+        <String, dynamic>{'action': 'get', 'id': id},
+      );
+      expect(read['projectId'], 'default', reason: id);
+    }
+    final Map<String, dynamic> child = await call(
+      executor,
+      'read_todos',
+      <String, dynamic>{'action': 'get', 'id': 'todo-child'},
+    );
+    expect(child['parentId'], isNull);
+    final Map<String, dynamic> root = await call(
+      executor,
+      'read_todos',
+      <String, dynamic>{'action': 'get', 'id': 'todo-root'},
+    );
+    expect(root['projectId'], 'other');
+
+    // 2. 显式指定同项目父项时保持父子关系。
+    final Map<String, dynamic> underParent = await call(
+      executor,
+      'todo_update',
+      <String, dynamic>{
+        'id': 'todo-root',
+        'projectId': 'default',
+        'parentId': 'todo-keep',
+      },
+    );
+    expect(underParent['ok'], isFalse);
+    // 子项已是 default 项目，不能再指定 other 项目的父项。
+    final Map<String, dynamic> movedWithParent = await call(
+      executor,
+      'todo_update',
+      <String, dynamic>{
+        'id': 'todo-root',
+        'projectId': 'default',
+        'parentId': 'todo-child',
+      },
+    );
+    expect(movedWithParent['ok'], isTrue);
+    final Map<String, dynamic> kept = await call(
+      executor,
+      'read_todos',
+      <String, dynamic>{'action': 'get', 'id': 'todo-root'},
+    );
+    expect(kept['parentId'], 'todo-child');
+    expect(kept['projectId'], 'default');
+  });
+
+  test('换到不存在的项目被拒绝', () async {
+    final DesktopToolExecutor executor = executorFor();
+    seedTodo('todo-1', title: '待办');
+    final String denied = await raw(
+      executor,
+      'todo_update',
+      <String, dynamic>{'id': 'todo-1', 'projectId': 'no-such-project'},
+    );
+    expect(denied, contains('待办项目不存在'));
+  });
 }

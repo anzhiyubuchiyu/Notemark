@@ -940,22 +940,6 @@ class _AssistantNavigationPaneState
           clipBehavior: Clip.antiAlias,
           child: Stack(
             children: <Widget>[
-              // 选中项左侧墨条：会话行密集，只靠底色仍会与悬停混淆。
-              if (selected)
-                Positioned(
-                  left: 0,
-                  top: 4,
-                  bottom: 4,
-                  width: 3,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: AppSelectionStyle.indicator(context),
-                      borderRadius: const BorderRadius.horizontal(
-                        right: Radius.circular(2),
-                      ),
-                    ),
-                  ),
-                ),
               DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(AppRadius.md),

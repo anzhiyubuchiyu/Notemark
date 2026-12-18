@@ -8330,7 +8330,7 @@ class AssistantService {
     List<AssistantMcpServer> servers,
   ) => <AssistantMcpServerConfig>[
     for (final AssistantMcpServer server in servers)
-      if (server.fullAccess)
+      if (server.enabledForModel)
         if (server.transport == AssistantMcpTransportKind.stdio
             ? server.command.trim().isNotEmpty
             : server.baseUrl.trim().isNotEmpty)

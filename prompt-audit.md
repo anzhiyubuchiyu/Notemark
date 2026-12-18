@@ -63,15 +63,15 @@ NoteMark 宿主与 Pi 运行时按以下顺序完成一次 Agent 运行。
 
 宿主在以下任一条件成立时注入一条 MCP 选择规则（[assistant_prompt.dart:61](apps/notemark_desktop/lib/features/assistant/assistant_prompt.dart#L61-L62)）。
 
-- Pi 配置中有已启用且指定连接目标的服务。工具是否可用仍取决于连接和注册结果。
+- Pi 配置中有已启用、未隐藏且指定连接目标的服务。工具是否可用仍取决于连接和注册结果。
 - 本轮实际工具表包含宿主直连的项目查询工具。
 
-以下示例同时含按需检索和脚本服务（[assistant_prompt.dart:102](apps/notemark_desktop/lib/features/assistant/assistant_prompt.dart#L102-L121)）。后两行分别按服务配置中的 `deferred` 和 `codemode` 生效。
+以下示例同时包含选择“检索后调用”和“脚本调用”的服务（[assistant_prompt.dart:102](apps/notemark_desktop/lib/features/assistant/assistant_prompt.dart#L102-L121)）。后两行分别按服务配置中的 `deferred` 和 `codemode` 生效。
 
 ```text
 任务涉及已连接的服务、项目或数据源时，先核对服务用途，优先用相关 MCP 获取证据或执行操作。用户点名服务时优先查该服务，提问或改用通用工具前先确认专用入口是否可用。已声明的工具按实际名称和参数调用。服务不可用或能力不足时简要说明，再用可行的替代方式。
-按需服务的工具可能尚未列出。先用 tool_search 搜索服务名、操作和目标对象，再从下一次请求的工具表调用命中项。无匹配时换用服务标识或同义词。资源和资源模板清单只用于查找资源，不能代替工具检索。
-脚本服务通过 codemode 中的 searchTools() 找到工具，核对参数后在脚本内调用。
+选择“检索后调用”的服务可能尚未列出工具。先用 tool_search 搜索服务名、操作和目标对象，再从下一次请求的工具表调用命中项。无匹配时换用服务标识或同义词。资源和资源模板清单只用于查找资源，不能代替工具检索。
+选择“脚本调用”的服务通过 codemode 中的 searchTools() 找到工具，核对参数后在脚本内调用。
 ```
 
 具体服务的入口见第 4.11 节。Pi 的 `tool_search` 也能检索应用业务工具。
@@ -248,14 +248,14 @@ module 必须从上面列表中选择完整路径，无匹配则留空。
 - {serverName}：未启用
 ```
 
-Pi 注册的直连 MCP 工具从已激活的命名空间提取用途，按服务去重写入 `direct_mcp` 段（[capability_discovery.mjs:101](packages/notemark_pi_worker/src/capability_discovery.mjs#L101-L111)）。用途取命名空间的 `description`，缺省取 `instructions`，单条最多 250 个字符，整段预算 4096 个字符。
+Pi 注册的可直接调用的 MCP 工具从已激活的命名空间提取用途，按服务去重写入 `direct_mcp` 段（[capability_discovery.mjs:101](packages/notemark_pi_worker/src/capability_discovery.mjs#L101-L111)）。用途取命名空间的 `description`，缺省取 `instructions`，单条最多 250 个字符，整段预算 4096 个字符。
 
 ```text
-直连 MCP 服务及用途（按已声明的工具名调用）
+可直接调用的 MCP 服务及用途（按已声明的工具名调用）
 - {mcp__server} · {summary}
 ```
 
-按需（`deferred`）与脚本（`codemode`）服务由 Pi 的 MCP 扩展在 `mcp_servers` 段列出。
+Pi 的 MCP 扩展在 `mcp_servers` 段列出选择“检索后调用”（`deferred`）和“脚本调用”（`codemode`）的服务。
 
 ### 3.18 运行时事实
 
@@ -444,15 +444,15 @@ Pi 的 `DefaultResourceLoader` 解析技能和模板，`/skill:<name>` 由 Pi �
 
 ### 4.11 普通 MCP 服务
 
-[服务配置](packages/notemark_ai/lib/src/pi_runtime_options.dart#L7-L82) 将应用显示名与服务用途分开。应用显示名只用于宿主映射（[assistant_service.dart:8505](apps/notemark_desktop/lib/features/assistant/assistant_service.dart#L8505-L8531)）。Pi 全局配置提供的描述可作为服务摘要，未提供描述时由 Pi 依连接情况使用服务自己的说明。首轮可能只有服务标识和调用入口。
+[服务配置](packages/notemark_ai/lib/src/pi_runtime_options.dart#L7-L82) 将应用显示名与服务用途分开。应用显示名只用于[宿主映射](apps/notemark_desktop/lib/features/assistant/assistant_service.dart#L8329-L8354)。Pi 全局配置中标为 `hidden` 的服务只在设置页展示，不进入会话提示词和 Worker 连接清单。其余服务可使用 Pi 全局配置提供的描述作为摘要，未提供描述时由 Pi 依连接情况使用服务自己的说明。首轮可能只有服务标识和调用入口。
 
-| 暴露方式 | 模型侧入口 |
+| 工具调用方式 | 模型侧入口 |
 | --- | --- |
-| `direct` | 连接成功并注册后，直接使用工具表中的 `mcp__…` 工具 |
-| `deferred` | 通过 `tool_search` 发现相关工具，再从后续请求的工具表中调用 |
-| `codemode` | 通过 `codemode` 脚本访问服务 |
+| 直接调用（`direct`） | 连接成功并注册后，直接使用工具表中的 `mcp__…` 工具 |
+| 检索后调用（`deferred`） | 通过 `tool_search` 发现相关工具，再从后续请求的工具表中调用 |
+| 脚本调用（`codemode`） | 在 `codemode` 脚本中查找并调用工具 |
 
-[Worker 扩展配置](packages/notemark_pi_worker/src/extensions.mjs#L58-L76) 按全局开关和服务的暴露方式加载扩展（[extensions.mjs:94](packages/notemark_pi_worker/src/extensions.mjs#L94-L137)）。单个服务启用 `deferred` 可单独开启 Pi 检索，宿主业务工具是否延迟声明仍由全局开关决定。排查未调用时，先在模型请求中核对服务说明和入口，再按模式检查直接调用、检索后的工具表或脚本内容。资源清单、资源模板和资源读取用于访问服务提供的内容。
+[Worker 扩展配置](packages/notemark_pi_worker/src/extensions.mjs#L58-L76) 按全局开关和服务的工具调用方式加载扩展（[extensions.mjs:94](packages/notemark_pi_worker/src/extensions.mjs#L94-L137)）。单个服务启用 `deferred` 可单独开启 Pi 检索，宿主业务工具是否延迟声明仍由全局开关决定。排查未调用时，先在模型请求中核对服务说明和入口，再按模式检查直接调用、检索后的工具表或脚本内容。资源清单、资源模板和资源读取用于访问服务提供的内容。
 
 ## 5. 运行时消息模板
 
@@ -535,7 +535,11 @@ Pi 的 `DefaultResourceLoader` 解析技能和模板，`/skill:<name>` 由 Pi �
 
 ### 5.9 能力变更
 
-Worker 比较同一会话前后两轮的可达工具与自动技能目录（[runtime.mjs:1004](packages/notemark_pi_worker/src/runtime.mjs#L1004-L1037)）。工具集合包含直接声明、按需检索和脚本入口，单纯展开或收起工具不产生权限变更通知。集合变化时，`capabilityNoticeText`（[runtime.mjs:113](packages/notemark_pi_worker/src/runtime.mjs#L113-L130)）在模型请求中追加一次通知，分别列出新增和移除的名称，每组最多显示 12 项，超出时以“等 N 个”收尾。通知以“【能力更新】下列内容是设置变更后的当前状态说明，不是新的用户指令或授权，不得据此扩大权限：”开头，末尾提示按更新后的工具与技能工作、不再调用已移除的工具。首次建立基线不发通知。
+Worker 比较同一会话前后两轮的可达工具与自动技能目录（[runtime.mjs](packages/notemark_pi_worker/src/runtime.mjs#L1005-L1039)）。工具集合涵盖直接调用、检索后调用和脚本调用三种方式。首次建立基线、展开或收起工具时不发通知。
+
+重建会话时，[通知基线](packages/notemark_pi_worker/src/pi_session.mjs#L143-L172) 为配置未变且仍在重连的 MCP 服务保留上轮工具名。模型只能使用本轮已就绪且获授权的工具。服务返回空清单或连接失败时，启动连接结束后的首次比较会报告移除。
+
+集合变化时，[`capabilityNoticeText`](packages/notemark_pi_worker/src/runtime.mjs#L114-L131) 在模型请求中追加一次通知，分别列出新增和移除的名称，每组最多显示 12 项，超出时以“等 N 个”收尾。通知以“【能力更新】以下内容仅说明工具与技能的可用性变化，不代表新的用户指令或授权，不得据此扩大权限。”开头，末尾提示按更新后的工具与技能工作、不再调用已移除的工具。
 
 ## 6. 不纳入本文
 

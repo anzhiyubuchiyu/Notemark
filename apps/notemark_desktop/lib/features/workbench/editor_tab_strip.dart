@@ -807,9 +807,8 @@ class _TabChip extends ConsumerWidget {
 
   void _activate(BuildContext context, WidgetRef ref) {
     ref.read(workbenchTabsProvider.notifier).activateTab(tab.id);
-    // 切换标签时让左侧活动栏立刻跟随到该标签所属入口，避免高亮晚一帧才移动。
-    // 文档详情需按内容类型（笔记/知识库）区分，交给外壳解析，不在此处误判。
-    if (tab.kind != WorkbenchTabKind.document) {
+    // 仅 AGENT 会话标签让左侧栏跟随到会话列表；其它内容标签不驱动左侧导航域。
+    if (tab.kind == WorkbenchTabKind.assistant) {
       ref
           .read(desktopNavigationSectionProvider.notifier)
           .select(DesktopDestinations.sectionFor(tab.path));
@@ -1531,7 +1530,6 @@ class _NewTabButton extends ConsumerWidget {
       tooltip: '新建标签',
       padding: EdgeInsets.zero,
       onSelected: (String route) {
-        ref.read(desktopNavigationSectionProvider.notifier).select(route);
         _openPath(context, ref, route);
       },
       itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[

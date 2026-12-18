@@ -111,11 +111,11 @@ String mcpUsageInstruction(List<AssistantMcpServerConfig> servers) {
         '用户点名服务时优先查该服务，提问或改用通用工具前先确认专用入口是否可用。'
         '已声明的工具按实际名称和参数调用。服务不可用或能力不足时简要说明，再用可行的替代方式。',
     if (exposure.contains(AssistantMcpExposure.deferred))
-      '按需服务的工具可能尚未列出。先用 tool_search 搜索服务名、操作和目标对象，'
+      '选择“检索后调用”的服务可能尚未列出工具。先用 tool_search 搜索服务名、操作和目标对象，'
           '再从下一次请求的工具表调用命中项。无匹配时换用服务标识或同义词。'
           '资源和资源模板清单只用于查找资源，不能代替工具检索。',
     if (exposure.contains(AssistantMcpExposure.codemode))
-      '脚本服务通过 codemode 中的 searchTools() 找到工具，核对参数后在脚本内调用。',
+      '选择“脚本调用”的服务通过 codemode 中的 searchTools() 找到工具，核对参数后在脚本内调用。',
     if (aliases.isNotEmpty) aliases.join('、'),
   ].join('\n');
 }

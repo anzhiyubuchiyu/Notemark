@@ -22,6 +22,15 @@ Future<bool> confirmClosingDocuments(
   bool closeLocalFiles = true,
 }) async {
   final List<WorkbenchTab> closing = tabs.toList();
+  SaveMode saveMode = SaveMode.manual;
+  try {
+    saveMode =
+        ref.read(appSettingsProvider).value?.saveMode ?? SaveMode.manual;
+  } catch (_) {
+    saveMode = SaveMode.manual;
+  }
+  // 切换页面保存：关闭时直接落盘，不弹框；手动保存：保留确认框。
+  final bool autoSave = saveMode == SaveMode.onPageSwitch && !requireSaved;
   final Set<String> checked = <String>{};
   final List<({String id, String title, DocumentEditorController editor})>
   dirty = <({String id, String title, DocumentEditorController editor})>[];
@@ -47,7 +56,31 @@ Future<bool> confirmClosingDocuments(
     ));
   }
 
+  if (dirty.isNotEmpty && autoSave) {
+    String? failure;
+    for (final item in dirty) {
+      try {
+        final bool ok = await item.editor.save();
+        if (!ok) {
+          failure ??= ref.read(documentEditorProvider(item.id)).value?.error;
+        }
+      } catch (error) {
+        failure ??= error.toString();
+      }
+    }
+    if (failure != null) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(failure)));
+      }
+      return false;
+    }
+    dirty.clear();
+  }
+
   if (dirty.isNotEmpty) {
+    if (!context.mounted) return false;
     bool working = false;
     bool failed = false;
     String? failure;
@@ -172,6 +205,7 @@ Future<bool> confirmClosingDocuments(
         ref,
         requireSaved: requireSaved,
         closeAfter: closeLocalFiles && !requireSaved,
+        autoSave: autoSave,
       );
     }
   }

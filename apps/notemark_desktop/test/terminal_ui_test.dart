@@ -568,6 +568,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.text('已保存的连接'), findsOneWidget);
+    // 默认折叠：标题与数量可见，主机行不在树中，点击标题才展开。
+    expect(find.text('生产机'), findsNothing);
+    expect(find.text('测试机'), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('terminal-saved-hosts-toggle')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('生产机'), findsOneWidget);
     expect(find.text('测试机'), findsOneWidget);
     expect(find.text('root@10.0.0.1:22'), findsOneWidget);
@@ -664,6 +672,12 @@ void main() {
         ),
       ),
     );
+    expect(find.text('待删除主机'), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('terminal-saved-hosts-toggle')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('待删除主机'), findsOneWidget);
     // 删除入口始终在树中（隐藏时淡出并让出指针）。直接调用其 onPressed
     // 验证回调绑定，避免依赖 hover 指针模拟（测试环境不稳）。

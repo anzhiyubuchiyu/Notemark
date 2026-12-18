@@ -563,7 +563,17 @@ class _TodosPageState extends ConsumerState<TodosPage> {
   }
 
   void _toggle(TodoItem item) {
-    ref.read(todosProvider.notifier).toggle(item.id);
+    _toggleTodo(item.id);
+  }
+
+  Future<void> _toggleTodo(String id) async {
+    try {
+      await ref.read(todosProvider.notifier).toggle(id);
+    } catch (error) {
+      if (mounted) {
+        NotemarkToast.show(context, '更新失败：$error');
+      }
+    }
   }
 
   /// 新项按 order_index 排在末尾；列表出现后滚动到底部让它可见。

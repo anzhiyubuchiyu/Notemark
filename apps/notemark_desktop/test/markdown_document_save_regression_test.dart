@@ -82,7 +82,8 @@ void main() {
       isNot(contains('正文更新')),
       reason: '焦点未离开编辑区时不应落盘',
     );
-    // 失焦落盘：enterText 之后原 finder 已失效，按块输入框直接取。
+    // 失焦只写草稿，不落正文：正文由“切换页面保存”或手动保存在切换/手动时
+    // 显式写入。
     final FocusNode paragraphNode = tester
         .widgetList<TextField>(find.byType(TextField))
         .firstWhere((TextField f) => f.controller?.text == '正文更新')
@@ -90,6 +91,14 @@ void main() {
     paragraphNode.unfocus();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      repository.body.body,
+      isNot(contains('正文更新')),
+      reason: '失焦仅保留草稿，正文等待切换页面或手动保存',
+    );
+    // 显式保存（切换页面保存/手动保存的落盘动作）。
+    await container.read(documentEditorProvider('doc').notifier).save();
+    await tester.pump();
     expect(repository.body.body, contains('正文更新'));
     final saved = const MarkdownCodec().decode(repository.body.body);
     expect(

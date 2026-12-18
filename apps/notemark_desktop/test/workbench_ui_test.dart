@@ -625,9 +625,9 @@ void main() {
       AppRoutes.remoteFiles,
     );
     expect(container.read(workbenchTabsProvider).tabCount, 2);
-    // 左侧导航面板承载连接清单与表单，编辑区标签承载远端目录浏览。
+    // 左侧导航面板承载当前连接与已保存连接，编辑区标签承载远端目录浏览。
     expect(find.byType(RemoteFilesNavigationPane), findsOneWidget);
-    expect(find.text('新建连接'), findsOneWidget);
+    expect(find.byTooltip('新建连接'), findsOneWidget);
     expect(find.byType(RemoteFilesPage), findsOneWidget);
     expect(find.text('还没有连接远程主机'), findsOneWidget);
     // 导航面板与编辑区同高：面板里的动作条要贴在窗口下沿。

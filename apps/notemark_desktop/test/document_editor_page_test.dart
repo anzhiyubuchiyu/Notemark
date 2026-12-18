@@ -203,12 +203,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 800));
     await tester.pump();
     expect(repository.bodies['a'], isNull, reason: '焦点未离开编辑区时不应落盘');
-    // 焦点离开后落盘：先点进正文拿到焦点，再失焦触发跳变。
+    // 失焦只保留草稿；正文由切换页面保存 / 手动保存的落盘动作写入。
     await tester.tap(find.byType(TextField).first);
     await tester.pump();
     tester.widget<TextField>(find.byType(TextField).first).focusNode!.unfocus();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
+    expect(repository.bodies['a'], isNull, reason: '失焦不落正文');
+    await tester.runAsync(
+      () => container.read(documentEditorProvider('a').notifier).save(),
+    );
+    await tester.pump();
     expect(repository.bodies['a']?.body, contains('恢复正文'));
     expect(await drafts.read('s1', 'a'), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -216,7 +221,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('输入法上屏文本与组合串一致后，失焦会落盘', (WidgetTester tester) async {
+  testWidgets('输入法上屏文本与组合串一致后，保存会落盘', (WidgetTester tester) async {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await pumpEditor(tester, 'a');
@@ -249,14 +254,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
     expect(repository.bodies['a'], isNull, reason: '输入期间不应落盘');
-    // 失焦落盘：上屏后组字标志已复位，不需要再删一个字才触发。
+    // 失焦只保留草稿；保存动作才落正文。上屏后组字标志已复位，不需额外删字才触发。
     tester.widget<TextField>(field).focusNode!.unfocus();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(repository.bodies['a']?.body, contains('你好世界'), reason: '失焦后必须正常落盘');
+    expect(repository.bodies['a'], isNull, reason: '失焦只保留草稿');
+    await tester.runAsync(
+      () => container.read(documentEditorProvider('a').notifier).save(),
+    );
+    await tester.pump();
+    expect(repository.bodies['a']?.body, contains('你好世界'), reason: '保存后必须正常落盘');
   });
 
-  testWidgets('失焦落盘后重新聚焦仍能继续输入', (WidgetTester tester) async {
+  testWidgets('保存后重新聚焦仍能继续输入', (WidgetTester tester) async {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     repository.bodies['a'] = ContentBody(
@@ -291,10 +301,19 @@ void main() {
       reason: '输入期间焦点必须保持',
     );
 
-    // 失焦落盘，保存状态写回 provider 并触发页面重建。
+    // 失焦只保留草稿；显式保存落盘，保存状态写回 provider 并触发页面重建。
     tester.widget<TextField>(field).focusNode!.unfocus();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      repository.bodies['a']?.body,
+      isNot(contains('提示内容修改')),
+      reason: '失焦只保留草稿',
+    );
+    await tester.runAsync(
+      () => container.read(documentEditorProvider('a').notifier).save(),
+    );
+    await tester.pump();
     expect(repository.bodies['a']?.body, contains('提示内容修改'));
 
     // 重新聚焦后仍能继续输入。

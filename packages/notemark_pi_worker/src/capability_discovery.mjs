@@ -97,7 +97,7 @@ export function configureHostGroups(options, tools, active) {
   ].join('\n');
 }
 
-/** Pi 已在 mcp_servers 列出按需服务。直连服务的说明取自已经注册并可调用的工具。 */
+/** Pi 在 mcp_servers 中列出需要检索或脚本的服务。这里列出已注册且可直接调用的服务。 */
 export function directMcpSection(tools, active) {
   const services = new Map();
   for (const { name, namespace, exposure } of tools) {
@@ -107,7 +107,7 @@ export function directMcpSection(tools, active) {
   }
   if (!services.size) return '';
   const entries = [...services.keys()].sort().map(name => ({ name, summary: services.get(name) }));
-  return '直连 MCP 服务及用途（按已声明的工具名调用）\n' + catalogLines(entries, 4096);
+  return '可直接调用的 MCP 服务及用途（按已声明的工具名调用）\n' + catalogLines(entries, 4096);
 }
 
 const environmentNames = new Set([

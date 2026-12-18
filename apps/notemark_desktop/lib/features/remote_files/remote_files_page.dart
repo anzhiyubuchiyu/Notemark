@@ -12,7 +12,7 @@ import 'remote_files_workspace.dart';
 
 /// 远程文件管理页：远端目录浏览。
 ///
-/// 连接清单与连接表单由外壳的左侧导航面板承载，这里只负责浏览、上传、
+/// 连接清单与新建入口由外壳的左侧导航面板承载，这里只负责浏览、上传、
 /// 下载与删除。连接状态在工作区 provider 里，面板与页面共享同一份；
 /// 连接不随标签创建销毁，由面板的「断开」或删除连接结束。
 class RemoteFilesPage extends ConsumerStatefulWidget {
@@ -74,7 +74,7 @@ class _RemoteFilesPageState extends ConsumerState<RemoteFilesPage> {
       icon: const LucideIcon('network'),
       title: '还没有连接远程主机',
       message:
-          '在左侧选择一条已保存的连接，或填写地址新建连接。'
+          '点击左侧「+」新建连接，或展开「已保存的连接」选一条已保存的连接。'
           '连接成功后即可浏览、上传、下载与删除远端文件。',
       action: state.connecting
           ? const SizedBox(

@@ -17,13 +17,20 @@ void main() {
     expect(settings.uiFontSize, AppSettings.defaultUiFontSize);
   });
 
-  test('未知的保存模式字段被忽略，不写出设置项', () {
+  test('保存方式随 JSON 往返保留，未知旧字段被忽略', () {
     final AppSettings restored = AppSettings.fromJson(<String, dynamic>{
       'saveMode': 'manual',
       'autoSaveIntervalMs': 900,
     });
-    expect(restored.toJson().containsKey('saveMode'), isFalse);
+    expect(restored.saveMode, SaveMode.manual);
+    expect(restored.toJson()['saveMode'], 'manual');
     expect(restored.toJson().containsKey('autoSaveIntervalMs'), isFalse);
+  });
+
+  test('保存方式默认切换页面时保存', () {
+    expect(const AppSettings().saveMode, SaveMode.onPageSwitch);
+    final AppSettings restored = AppSettings.fromJson(<String, dynamic>{});
+    expect(restored.saveMode, SaveMode.onPageSwitch);
   });
 
   test('窗口与通知开关随 JSON 往返保留', () {

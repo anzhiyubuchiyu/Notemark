@@ -1404,6 +1404,23 @@ class DesktopToolExecutor implements AssistantToolExecutor {
     ),
   );
 
+  /// 校验待办项目：非 default 时必须存在、未删除且为待办项目。
+  ///
+  /// 返回可直接交给模型的失败结果，通过则返回 null。
+  Future<String?> _todoProjectError(
+    SqliteContentRepository content,
+    String projectId,
+  ) async {
+    if (projectId == 'default') return null;
+    final ContentEntity? project = await content.findById(projectId);
+    if (project == null ||
+        project.isDeleted ||
+        project.kind != ContentKind.todoProject) {
+      return toolFailure('not_found', '待办项目不存在或已删除：$projectId');
+    }
+    return null;
+  }
+
   /// 校验待办父项：存在、未删除、同项目，且不在自身子树内。
   ///
   /// 返回可直接交给模型的失败结果，通过则返回 null。

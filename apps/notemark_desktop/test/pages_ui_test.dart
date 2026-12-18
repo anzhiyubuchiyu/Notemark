@@ -409,7 +409,7 @@ void main() {
     expect(find.text('删除'), findsOneWidget);
   });
 
-  testWidgets('笔记与知识库标签激活时左侧导航跟随内容类型', (WidgetTester tester) async {
+  testWidgets('笔记与知识库标签激活不再切换左侧导航域', (WidgetTester tester) async {
     final ProviderContainer container = await pumpApp(tester);
     await tester.runAsync(
       () => container
@@ -451,8 +451,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(
       container.read(desktopNavigationSectionProvider),
-      AppRoutes.notes,
-      reason: '笔记详情标签应把左侧导航切到笔记',
+      AppRoutes.conversations,
+      reason: '笔记详情标签激活不驱动左侧导航域，保持原有入口',
     );
 
     router.go(AppRoutes.document(document.id));
@@ -464,8 +464,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(
       container.read(desktopNavigationSectionProvider),
-      AppRoutes.documents,
-      reason: '知识库文档标签应把左侧导航切回知识库',
+      AppRoutes.conversations,
+      reason: '知识库文档标签激活不驱动左侧导航域，保持原有入口',
     );
     expect(tester.takeException(), isNull);
   });

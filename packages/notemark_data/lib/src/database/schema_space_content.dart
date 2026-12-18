@@ -100,12 +100,24 @@ BEGIN
 END''',
   '''
 CREATE TRIGGER IF NOT EXISTS todo_updated_activity AFTER UPDATE ON todo_rows
+-- 跳过无实质变化的更新：重排时逐个回写 order_index、批量补写相同字段
+-- 不应在活动记录里留下噪声；标题、完成态、项目、父级、排序或删除态变化仍会记录。
+WHEN NOT (
+  OLD.title IS NEW.title AND
+  OLD.completed IS NEW.completed AND
+  OLD.project_id IS NEW.project_id AND
+  OLD.parent_id IS NEW.parent_id AND
+  OLD.order_index IS NEW.order_index AND
+  OLD.deleted_at IS NEW.deleted_at
+)
 BEGIN
   INSERT INTO todo_activity_rows(todo_id,created_ms,action,payload)
   VALUES (NEW.id,NEW.updated_ms,
     CASE WHEN OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL THEN '删除待办'
          WHEN OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS NULL THEN '恢复待办'
          WHEN OLD.completed != NEW.completed THEN CASE WHEN NEW.completed=1 THEN '完成待办' ELSE '重新打开待办' END
+         WHEN OLD.title != NEW.title THEN '更新标题'
+         WHEN OLD.project_id != NEW.project_id OR OLD.parent_id != NEW.parent_id THEN '移动待办'
          ELSE '更新待办' END,
     json_object('title',NEW.title,'previousTitle',OLD.title,'projectId',NEW.project_id,'parentId',NEW.parent_id,'orderIndex',NEW.order_index));
 END''',

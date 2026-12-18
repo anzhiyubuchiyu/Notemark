@@ -77,8 +77,8 @@ NoteMark 的 65 个内置函数由 `desktopToolSpecs` 定义。每个入口只�
 - `edit_note` 和 `edit_library_item` 用 `append` / `replace` / `patch` 局部修改；`replace` 默认只替换第一处，`all: true` 替换全部。块操作用 `insert` / `delete` / `move`，整篇替换用写入入口。
 - 内容管理用 `rename` / `attach` / `trash`，知识库还支持 `move`。标签用 `create` / `assign` / `remove`，双链用 `create` / `delete`；`search_links` 可选 `backlinks`。以内容 id 操作时还要检查实际目标的数据域。
 - 待办读取用 `list` / `get` / `notes` / `note`，写入用 `create` / `update` / `delete` / `restore`。`list` 返回 `id`、`title`、`completed`、`projectId`、`parentId`、`orderIndex`、`updatedMs`，用 `limit` / `offset` 分页并回 `hasMore`、`nextOffset`；`get` 额外带 `noteCount`、`fileCount`、`issueCount`、`activityCount`。
-- `notes` 列出待办关联的笔记与文档（含 `todoNote` 附属笔记），`note` 用 `noteId` 读其中一条的正文。两者都归待办任务域：附属笔记始终可见，普通笔记与知识库条目各自按其数据域裁剪，被略去的条目计入 `omitted`。只传该待办关联的 `noteId`，否则返回 `note_not_attached`。
-- `update` 支持批量改 `completed`；改 `title`、`parentId`、`projectId` 一次只能一条，移动时校验父项存在、同项目且不落在自身子树内。`delete` 连同子任务与附属笔记一起进回收站，`restore` 一并带回；已删除的待办按 `missing_todo` 返回。
+- `notes` 列出待办关联的笔记与文档（含 `todoNote` 附属笔记），`note` 用 `noteId` 读其中一条的正文。两者都归待办任务域：附属笔记始终可见，普通笔记与知识库条目各自按其数据域裁剪，被略去的条目计入 `omitted`。已移入回收站的关联笔记仍保留原类型并标记 `available: false`。只传该待办关联的 `noteId`，否则返回 `note_not_attached`。
+- `create` 校验 `projectId` 存在且为待办项目，并按同级最大 `orderIndex + 1` 排在末尾。`update` 支持批量改 `completed`；改 `title`、`parentId`、`projectId` 一次只能一条，移动时校验项目存在、父项存在、同项目且不落在自身子树内；换项目时整棵子树跟随，原父项不在新项目时根节点回到顶层。`delete` 连同子任务与附属笔记一起进回收站，`restore` 一并带回；已删除的待办按 `missing_todo` 返回。
 
 ### 会话与调用历史
 
@@ -99,7 +99,17 @@ NoteMark 的 65 个内置函数由 `desktopToolSpecs` 定义。每个入口只�
 
 命中的工具从下一次模型请求开始提供参数定义。新用户轮收起已发现的宿主业务工具，同一轮的工具往返可继续使用。搜索和按组加载只改变声明范围。子代理与团队成员先按角色和白名单裁剪，再参与发现。
 
-普通 MCP 服务独立配置。直连服务按注册名调用，`deferred` 服务使用同一个 Pi 检索入口，`codemode` 服务可在脚本中用 `searchTools()` 发现。单个服务启用按需检索不会切换宿主业务工具的声明策略。MCP 资源和资源模板按资源接口访问。
+每个 MCP 服务独立设置**连接方式**和**工具调用方式**。STDIO 启动本地进程，HTTP 连接服务地址。工具调用方式决定模型如何找到和使用工具。
+
+| 工具调用方式 | `exposure` | 模型如何使用 |
+| --- | --- | --- |
+| 直接调用 | `direct` | 服务连接后，模型直接从工具表中选择工具 |
+| 检索后调用 | `deferred` | 模型先用 `tool_search` 搜索，再从下一次请求的工具表中调用匹配项 |
+| 脚本调用 | `codemode` | 模型在脚本中用 `searchTools()` 查找工具，并在脚本中调用 |
+
+服务需要的扩展会自动加载。单个服务选择“检索后调用”不影响宿主的“工具按需检索”开关。检索和脚本同时可用时，两者都能找到尚未列入工具表的 MCP 工具。MCP 资源和资源模板按资源接口访问。
+
+应用自建服务可以在设置页更改调用方式。Pi 全局服务的调用方式由 `mcp.json` 指定，在应用内只读。服务级 `hidden` 显示为“已隐藏”，该服务不进入模型提示词和 Worker 连接清单。
 
 ### 权限与会话
 
@@ -108,6 +118,8 @@ NoteMark 的 65 个内置函数由 `desktopToolSpecs` 定义。每个入口只�
 工作区只读档启用 Pi 的 `read`、`grep`、`find`、`ls`；编辑档增加 `write`、`edit`；全部权限再增加 `bash`、`powershell`。编辑档下启动或停止后台命令、打开或控制终端需要确认。远程许可关闭时本地终端仍可使用，SSH 参数、输出和会话列表受限。
 
 运行中收回工具权限时，Worker 用同名 `hidden` 定义替换已撤销的入口，Pi 同步更新模型声明、检索候选和脚本可调用集合。参数收窄时重新注册对应定义，在宿主回调前按当前参数再次校验。后续请求使用更新后的提示词，已经发出的请求无法改写。新增授权从新轮次生效。工具签名变化时从会话文件恢复历史。
+
+每轮首次请求前，Worker 比较工具与技能清单。配置未变的 MCP 服务重连时，上轮工具名仅用于比较，工具实际注册后才能使用。停用服务、隐藏工具或撤回授权时正常报告移除。启动连接失败或清单为空时，Worker 在启动结束后的首次比较中报告缺失的工具。
 
 关闭记忆库读取同时关闭历史记忆、补充检索与模块路径注入。运行时记忆写入还要求记忆库写入授权。
 

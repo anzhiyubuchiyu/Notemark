@@ -2,7 +2,7 @@ import 'mcp_models.dart';
 
 /// 一个 MCP 服务器的连接配置。
 ///
-/// 传输与鉴权由 Pi 的 MCP 扩展承担，这里只保存连接目标与工具可达方式：
+/// 传输与鉴权由 Pi 的 MCP 扩展承担。配置包含连接目标与工具调用方式。
 /// stdio 服务器给 `command`，HTTP 服务器给 `url`。
 class AssistantMcpServerConfig {
   const AssistantMcpServerConfig({
@@ -36,9 +36,13 @@ class AssistantMcpServerConfig {
   /// 是否具备连接目标：两者都没有的条目不应下发给 Pi。
   bool get hasTarget => isStdio || url.trim().isNotEmpty;
 
-  /// 下发给 worker 的服务器条目；不可连接的条目返回 null。
+  /// 会话提示词和 Worker 使用同一份可用服务清单。
+  bool get isActive =>
+      enabled && hasTarget && exposure != AssistantMcpExposure.hidden;
+
+  /// 下发给 worker 的服务器条目。
   Map<String, dynamic>? toPayload() {
-    if (!enabled || !hasTarget) return null;
+    if (!isActive) return null;
     final Map<String, dynamic> config = <String, dynamic>{
       'exposure': exposure.wireName,
       if (description.trim().isNotEmpty) 'description': description.trim(),
@@ -128,11 +132,11 @@ class AssistantPiRuntimeOptions {
   /// 空清单表示不加载任何全局扩展。
   final List<String> extensionFiles;
 
-  /// 只有可连接的服务器才下发。
+  /// 模型可使用的 MCP 服务。
   List<AssistantMcpServerConfig> get activeMcpServers =>
       <AssistantMcpServerConfig>[
-        for (final AssistantMcpServerConfig server in mcpServers)
-          if (server.enabled && server.hasTarget) server,
+        for (final server in mcpServers)
+          if (server.isActive) server,
       ];
 
   /// 下发给 `start` / `compact` 帧的载荷片段。

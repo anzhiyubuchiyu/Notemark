@@ -92,6 +92,8 @@ void main() {
     expect(scriptOnly, isNot(contains('tool_search')));
     final mixed = assemble(directMcp: true, servers: [scripts, docs]);
     expect('优先用相关 MCP'.allMatches(mixed), hasLength(1));
+    expect(mixed, contains('检索后调用'));
+    expect(mixed, contains('脚本调用'));
     expect(mixed, contains('tool_search'));
     expect(mixed, contains('codemode'));
     final directOnly = assemble(directMcp: true);

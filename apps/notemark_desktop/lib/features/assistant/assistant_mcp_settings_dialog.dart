@@ -49,7 +49,7 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
   String? _error;
 
   int get _enabledCount =>
-      _servers.where((AssistantMcpServer server) => server.fullAccess).length;
+      _servers.where((server) => server.enabledForModel).length;
 
   @override
   void initState() {
@@ -302,7 +302,7 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
             title: 'MCP 服务',
             subtitle: _loading
                 ? '正在读取配置'
-                : '已配置 ${_servers.length} 个，启用 $_enabledCount 个；改动即时保存',
+                : '已配置 ${_servers.length} 个，向模型开放 $_enabledCount 个。更改自动保存，下一轮对话生效。',
             trailing: FilledButton.tonalIcon(
               key: const ValueKey<String>('mcp-add-server'),
               onPressed: _loading ? null : _add,
@@ -386,8 +386,7 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
                             icon: const LucideIcon('workflow'),
                             tone: AppTone.teal,
                             title: '尚未配置 MCP 服务',
-                            message:
-                                '添加本地 stdio 或 HTTP 服务后，Agent 可在下一次会话中使用它的工具。',
+                            message: '添加 STDIO 或 HTTP 服务，选择模型调用工具的方式。',
                           ),
                         ],
                       ],
@@ -498,12 +497,14 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
                       ),
                     ),
                     NotemarkPill(label: transport),
+                    if (server.origin == AssistantMcpServerOrigin.piGlobal)
+                      NotemarkPill(label: server.origin.label),
                     NotemarkStatusDot(
                       color: connected
                           ? (theme.brightness == Brightness.dark
                                 ? AppPalette.darkSuccess
                                 : AppPalette.lightSuccess)
-                          : server.fullAccess
+                          : server.enabledForModel
                           ? scheme.primary
                           : scheme.onSurfaceVariant,
                       size: 7,
@@ -527,7 +528,13 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
                   runSpacing: AppSpacing.xs,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
-                    _exposurePicker(theme, scheme, server),
+                    if (server.editable)
+                      Tooltip(
+                        message: '工具调用方式',
+                        child: _exposurePicker(theme, scheme, server),
+                      )
+                    else
+                      NotemarkPill(label: server.exposure.label),
                     IconButton(
                       key: ValueKey<String>('mcp-connect-${server.id}'),
                       tooltip: connected ? '刷新工具' : '连接并读取工具',
@@ -622,13 +629,16 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
       child: DropdownButtonHideUnderline(
         child: DropdownButton<AssistantMcpExposure>(
           key: ValueKey<String>('mcp-exposure-${server.id}'),
-          value: server.exposure,
+          value: server.exposure == AssistantMcpExposure.hidden
+              ? null
+              : server.exposure,
+          hint: Text(AssistantMcpExposure.hidden.label),
           isDense: true,
           borderRadius: BorderRadius.circular(AppRadius.md),
           style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurface),
           items: <DropdownMenuItem<AssistantMcpExposure>>[
             for (final AssistantMcpExposure exposure
-                in AssistantMcpExposure.values)
+                in AssistantMcpExposure.callModes)
               DropdownMenuItem<AssistantMcpExposure>(
                 value: exposure,
                 child: Text(exposure.label),
@@ -648,13 +658,18 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
     bool connected,
     List<AssistantMcpTool>? tools,
   ) {
-    if (!server.fullAccess) {
-      return '已停用；开启后在下一次会话接入，当前可达方式保留为「${server.exposure.label}」';
+    if (!server.fullAccess) return '已停用 · 已保留调用方式';
+    final status = connected ? '连接正常 · ${tools?.length ?? 0} 个工具' : '已启用';
+    final hint = switch (server.exposure) {
+      AssistantMcpExposure.direct => '连接后，模型可以看到该服务的全部工具',
+      AssistantMcpExposure.deferred => '模型先搜索工具，再调用匹配项',
+      AssistantMcpExposure.codemode => '模型在脚本中查找和调用工具',
+      AssistantMcpExposure.hidden => '模型无法查看或调用该服务的工具',
+    };
+    if (!connected && server.exposure == AssistantMcpExposure.hidden) {
+      return hint;
     }
-    if (connected) {
-      return '连接正常 · ${tools?.length ?? 0} 个工具 · 下一次会话按「${server.exposure.label}」提供';
-    }
-    return '已启用 · 下一次会话自动连接，按「${server.exposure.label}」提供工具';
+    return '$status · $hint';
   }
 }
 

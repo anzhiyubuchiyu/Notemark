@@ -8,9 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:path/path.dart' as p;
 
-import '../../infrastructure/uuid_id_generator.dart';
 import 'remote_connection.dart';
-import 'remote_connection_repository.dart';
 import 'remote_file_client.dart';
 import 'remote_files_providers.dart';
 import 'remote_trust_store.dart';
@@ -19,22 +17,14 @@ import 'remote_trust_store.dart';
 @immutable
 class RemoteFilesWorkspaceState {
   const RemoteFilesWorkspaceState({
-    this.editing,
     this.connecting = false,
-    this.hasSavedPassword = false,
     this.error,
     this.session,
     this.loadingEntries = false,
   });
 
-  /// 连接表单当前对应的已保存连接；为空表示正在新建。
-  final RemoteConnection? editing;
-
   /// 是否正在建连。
   final bool connecting;
-
-  /// 当前连接是否已保存过口令；影响表单里的密码提示。
-  final bool hasSavedPassword;
 
   /// 最近一次连接失败的可读原因。
   final String? error;
@@ -46,10 +36,7 @@ class RemoteFilesWorkspaceState {
   final bool loadingEntries;
 
   RemoteFilesWorkspaceState copyWith({
-    RemoteConnection? editing,
-    bool clearEditing = false,
     bool? connecting,
-    bool? hasSavedPassword,
     String? error,
     bool clearError = false,
     RemoteSession? session,
@@ -57,9 +44,7 @@ class RemoteFilesWorkspaceState {
     bool? loadingEntries,
   }) {
     return RemoteFilesWorkspaceState(
-      editing: clearEditing ? null : (editing ?? this.editing),
       connecting: connecting ?? this.connecting,
-      hasSavedPassword: hasSavedPassword ?? this.hasSavedPassword,
       error: clearError ? null : (error ?? this.error),
       session: clearSession ? null : (session ?? this.session),
       loadingEntries: loadingEntries ?? this.loadingEntries,
@@ -67,9 +52,9 @@ class RemoteFilesWorkspaceState {
   }
 }
 
-/// 远程文件工作区：连接表单、当前连接与远端浏览操作。
+/// 远程文件工作区：当前连接与远端浏览操作。
 ///
-/// 左侧导航面板负责连接清单与连接表单，工作台标签只负责目录浏览，两侧
+/// 左侧导航面板负责连接清单与新建入口，工作台标签只负责目录浏览，两侧
 /// 共享这份状态。连接不随标签创建或销毁：面板常驻，连接由「断开」按钮、
 /// 删除连接或退出应用结束。
 class RemoteFilesWorkspace extends Notifier<RemoteFilesWorkspaceState> {
@@ -94,84 +79,40 @@ class RemoteFilesWorkspace extends Notifier<RemoteFilesWorkspaceState> {
     super.state = next;
   }
 
-  /// 切回新建连接表单。
-  void startNewConnection() {
-    state = state.copyWith(
-      clearEditing: true,
-      clearError: true,
-      hasSavedPassword: false,
-    );
-  }
-
   void clearError() => state = state.copyWith(clearError: true);
 
-  /// 选中一条已保存连接：填进表单并直接建连。
+  /// 选中一条已保存连接：直接用保存的配置与口令建连。
   ///
   /// 「选择已保存的连接可一键重连」是这一页的主路径：点一下就把口令、
-  /// 主机信任与目录都带过来，不需要再按一次「连接」。
+  /// 主机信任与目录都带过来，不需要再填一遍表单。
   Future<void> selectConnection(
     BuildContext context,
-    RemoteConnection? connection,
+    RemoteConnection connection,
   ) async {
     if (state.session != null) {
       await disconnect();
     }
-    state = state.copyWith(
-      editing: connection,
-      clearEditing: connection == null,
-      clearError: true,
-      hasSavedPassword: false,
-    );
-    if (connection == null) {
-      return;
-    }
-    final String? password = await ref
-        .read(remoteConnectionRepositoryProvider)
-        .readPassword(connection.id);
-    if (state.editing?.id != connection.id) {
-      return;
-    }
-    state = state.copyWith(
-      hasSavedPassword: password != null && password.isNotEmpty,
-    );
+    state = state.copyWith(clearError: true);
     if (!context.mounted) {
       return;
     }
     // 已保存口令的连接由服务端直接认证；没有口令时连接过程会就地询问。
-    await connect(context, connection, null);
+    await connect(context, connection);
   }
 
-  /// 建连：先落一条连接配置，再打开远端会话并读出家目录。
+  /// 建连：打开远端会话并读出家目录；口令已存时自动使用，未存时就地询问。
   Future<void> connect(
     BuildContext context,
-    RemoteConnection draft,
-    String? typedPassword,
+    RemoteConnection connection,
   ) async {
     if (state.connecting) {
       return;
     }
     state = state.copyWith(connecting: true, clearError: true);
     try {
-      // 表单没给 id 说明是新建连接：先落一条配置，后面的信任与口令都挂在它下面。
-      RemoteConnection connection = draft;
-      if (connection.id.isEmpty) {
-        connection = connection.copyWith(id: const UuidIdGenerator().newId());
-      }
-      final RemoteConnectionRepository repository = ref.read(
-        remoteConnectionRepositoryProvider,
-      );
-      final String? stored = await repository.readPassword(connection.id);
-      final String? password = typedPassword ?? stored;
-      if (typedPassword != null && typedPassword.isNotEmpty) {
-        await repository.saveConnection(connection, password: typedPassword);
-      } else {
-        await repository.saveConnection(connection);
-      }
-      await ref.read(remoteConnectionsProvider.notifier).reload();
-      state = state.copyWith(
-        editing: connection,
-        hasSavedPassword: password != null && password.isNotEmpty,
-      );
+      final String? password = await ref
+          .read(remoteConnectionRepositoryProvider)
+          .readPassword(connection.id);
 
       final RemoteSession session = await openRemoteSession(
         ref.read(remoteFileClientFactoryProvider),
@@ -637,120 +578,6 @@ class RemoteFilesWorkspace extends Notifier<RemoteFilesWorkspaceState> {
     await Clipboard.setData(ClipboardData(text: remotePath));
     if (context.mounted) {
       _toast(context, '已复制远端路径', failed: false);
-    }
-  }
-
-  /// 删除一条已保存连接：配置、口令与主机信任一并清除。
-  Future<void> removeConnection(
-    BuildContext context,
-    RemoteConnection connection,
-  ) async {
-    final bool? confirmed = await showNotemarkDialog<bool>(
-      context: context,
-      builder: (BuildContext context) => AlertDialog(
-        icon: const LucideIcon('triangle-alert'),
-        title: const Text('删除连接'),
-        content: Text('将删除「${connection.displayName}」的配置、已保存口令与主机信任记录。'),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) {
-      return;
-    }
-    if (state.session?.connection.id == connection.id) {
-      await disconnect();
-    }
-    await ref.read(remoteTrustStoreProvider).clear(connection.id);
-    await ref
-        .read(remoteConnectionRepositoryProvider)
-        .deleteConnection(connection.id);
-    if (state.editing?.id == connection.id) {
-      startNewConnection();
-    }
-    await ref.read(remoteConnectionsProvider.notifier).reload();
-  }
-
-  Future<void> clearPassword(
-    BuildContext context,
-    RemoteConnection connection,
-  ) async {
-    await ref
-        .read(remoteConnectionRepositoryProvider)
-        .clearPassword(connection.id);
-    if (state.editing?.id == connection.id) {
-      state = state.copyWith(hasSavedPassword: false);
-    }
-    if (context.mounted) {
-      _toast(context, '已清除本机保存的口令', failed: false);
-    }
-  }
-
-  Future<void> clearTrust(
-    BuildContext context,
-    RemoteConnection connection,
-  ) async {
-    await ref.read(remoteTrustStoreProvider).clear(connection.id);
-    if (context.mounted) {
-      _toast(context, '已清除主机信任，下次连接会重新核验指纹', failed: false);
-    }
-  }
-
-  /// 导入连接配置（不含口令）。
-  Future<void> importConnections(BuildContext context) async {
-    final XFile? file = await openFile(
-      acceptedTypeGroups: <XTypeGroup>[
-        const XTypeGroup(label: '远程连接配置', extensions: <String>['json']),
-      ],
-    );
-    if (file == null || !context.mounted) {
-      return;
-    }
-    try {
-      final int merged = await ref
-          .read(remoteConnectionsProvider.notifier)
-          .import(await file.readAsString());
-      if (context.mounted) {
-        _toast(context, '已导入 $merged 条连接配置', failed: false);
-      }
-    } catch (error) {
-      if (context.mounted) {
-        _toast(context, '导入失败：$error', failed: true);
-      }
-    }
-  }
-
-  /// 导出连接配置；口令与主机信任记录不导出。
-  Future<void> exportConnections(BuildContext context) async {
-    final FileSaveLocation? location = await getSaveLocation(
-      suggestedName: 'remote-connections.json',
-      acceptedTypeGroups: <XTypeGroup>[
-        const XTypeGroup(label: '远程连接配置', extensions: <String>['json']),
-      ],
-    );
-    if (location == null || !context.mounted) {
-      return;
-    }
-    try {
-      final String payload = await ref
-          .read(remoteConnectionRepositoryProvider)
-          .exportConnections();
-      await File(location.path).writeAsString(payload, flush: true);
-      if (context.mounted) {
-        _toast(context, '已导出到 ${location.path}（不含口令）', failed: false);
-      }
-    } catch (error) {
-      if (context.mounted) {
-        _toast(context, '导出失败：$error', failed: true);
-      }
     }
   }
 

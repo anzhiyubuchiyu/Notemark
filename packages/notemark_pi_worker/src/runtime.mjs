@@ -109,7 +109,7 @@ const CAPABILITY_LIST_LIMIT = 12;
 /**
  * 能力变更说明：工具与技能集合相对上一次用户请求的差异。
  *
- * 给模型的正文带一句边界声明：这段内容是设置变更后的现状说明，不是新的用户指令。
+ * 这段内容只说明当前可用的能力，不代表新的用户指令或授权。
  */
 export function capabilityNoticeText({ added = [], removed = [], skillsAdded = [], skillsRemoved = [] }) {
   const list = names => names.length > CAPABILITY_LIST_LIMIT
@@ -127,7 +127,7 @@ export function capabilityNoticeText({ added = [], removed = [], skillsAdded = [
     if (skillsRemoved.length > 0) { parts.push(`移除：${list(skillsRemoved)}`); }
   }
   if (parts.length === 0) { return ''; }
-  return `【能力更新】下列内容是设置变更后的当前状态说明，不是新的用户指令或授权，不得据此扩大权限：\n${parts.join('\n')}\n请按更新后的工具与技能工作，不要调用已移除的工具。`;
+  return `【能力更新】以下内容仅说明工具与技能的可用性变化，不代表新的用户指令或授权，不得据此扩大权限。\n${parts.join('\n')}\n请按更新后的工具与技能工作，不要调用已移除的工具。`;
 }
 
 const TURN_LIMIT_ERROR = '达到运行轮次上限，已停止。';
@@ -321,7 +321,7 @@ class ConversationRuntime {
     // 宿主授权的 Pi 全局扩展文件：逐个文件显式交给 Pi 加载，不扫描目录。
     this.extensionFiles = [];
     // 上一轮实际生效的工具与技能名单：下一次用户请求装配后据此产生变更通知。
-    this.lastToolNames = undefined;
+    this.lastTools = undefined;
     this.lastSkillNames = undefined;
     // 本轮能力比较是否已完成；每轮 start 帧重置。
     this.capabilityChecked = false;
@@ -585,7 +585,8 @@ export class SessionHost {
       (callId, args, signal) => this.invokeTool(runtime, tool.name, callId, args, signal),
       runtime.extensionOptions.toolSearch,
     ));
-    const piTools = sessionTools(runtime, this, definitions);
+    const mcpServers = mcpServersOf(runtime.extensionOptions.mcp.servers);
+    const piTools = sessionTools(runtime, this, definitions, mcpServers);
     const inline = pi => {
       pi.on('tool_call', event => this.checkToolCall(runtime, event));
       // 一次性业务注入：仅对本次请求可见，不进入 canonical history。
@@ -601,7 +602,7 @@ export class SessionHost {
         event.systemPromptOptions.customPrompt = runtime.wireSystemPrompt(runtime.systemPrompt);
       });
     };
-    // 在 MCP 扩展等待直连服务就绪之后，按这一轮的工具表生成清单。
+    // 在 MCP 扩展等待可直接调用的服务就绪后，按本轮工具表生成清单。
     const discovery = pi => {
       pi.on('before_agent_start', event => {
         const options = event.systemPromptOptions;
@@ -642,7 +643,7 @@ export class SessionHost {
       pi.on('context_with_system', event => restrictedContext(runtime, event.messages, pi));
     };
     const loader = new DefaultResourceLoader({
-      ...resourceOptions(dirs, skillMetadata, runtime.promptPaths, mcpServersOf(runtime.extensionOptions.mcp.servers)),
+      ...resourceOptions(dirs, skillMetadata, runtime.promptPaths, mcpServers),
       settingsManager: settings,
       // 宿主自己的内联扩展在前，Pi 的 MCP/codemode/tool_search 在后：
       // 后者的工厂在 session_start 时才连接服务器。
@@ -697,6 +698,7 @@ export class SessionHost {
           runtime.runError ??= String(error?.message || error);
         },
       });
+      piTools.observeMcpStartup(session);
     } catch (error) {
       await closePiSession({ session });
       throw error;
@@ -1021,15 +1023,14 @@ export class SessionHost {
         .filter(skill => !skill.disableModelInvocation)
         .map(skill => skill.name);
     } catch (_) { /* 技能清单不可读：只比较工具。 */ }
-    const previousTools = runtime.lastToolNames;
+    const previousTools = runtime.lastTools?.names;
     const previousSkills = runtime.lastSkillNames;
-    runtime.lastToolNames = new Set(toolNames);
-    runtime.piTools.trackMcpTools(runtime.lastToolNames);
+    runtime.lastTools = runtime.piTools.toolBaseline(toolNames);
     runtime.lastSkillNames = new Set(skillNames);
     // 首次建立基线不通知：没有上一次用户请求可比较。
     if (!previousTools || !previousSkills) { return; }
     const added = toolNames.filter(name => !previousTools.has(name));
-    const removed = [...previousTools].filter(name => !runtime.lastToolNames.has(name));
+    const removed = [...previousTools].filter(name => !runtime.lastTools.names.has(name));
     const skillsAdded = skillNames.filter(name => !previousSkills.has(name));
     const skillsRemoved = [...previousSkills].filter(name => !runtime.lastSkillNames.has(name));
     if (added.length + removed.length + skillsAdded.length + skillsRemoved.length === 0) { return; }

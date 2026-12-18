@@ -19,7 +19,8 @@ class TodoDetailsSnapshot {
   final Map<String, String> noteTitles;
 
   /// 关联笔记的类型；`todoNote` 是随待办创建、由待办拥有的笔记，
-  /// 其余是关联到知识库既有笔记或文档的引用。
+  /// 其余是关联到知识库既有笔记或文档的引用。已删除的笔记仍保留原类型，
+  /// 以便界面与工具按归属区分“删除笔记”与“解除关联”。
   final Map<String, String> noteKinds;
   final List<String> fileIds;
   final List<String> links;
@@ -42,16 +43,17 @@ class TodoDetailsStore {
     final Map<String, String> noteTitles = <String, String>{};
     final Map<String, String> noteKinds = <String, String>{};
     for (final String noteId in noteIds) {
+      // 类型不按删除状态过滤：已删除的附属笔记仍要靠 kind 识别归属。
       final rows = database.select(
-        'SELECT title,kind FROM content_rows WHERE id=? AND deleted_at IS NULL',
+        'SELECT title,kind,deleted_at FROM content_rows WHERE id=?',
         <Object?>[noteId],
       );
-      noteTitles[noteId] = rows.isEmpty
-          ? ''
-          : (rows.first['title'] as String? ?? '');
       noteKinds[noteId] = rows.isEmpty
           ? ''
           : (rows.first['kind'] as String? ?? '');
+      noteTitles[noteId] = rows.isEmpty || rows.first['deleted_at'] != null
+          ? ''
+          : (rows.first['title'] as String? ?? '');
     }
     return TodoDetailsSnapshot(
       noteIds: noteIds,

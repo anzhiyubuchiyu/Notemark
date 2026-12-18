@@ -237,12 +237,18 @@ class _KnowledgePageState extends ConsumerState<KnowledgePage> {
       .where((Set<String> ids) => ids.contains(tagId))
       .length;
 
-  /// 选中标签后展示其关联的内容。
+  /// 选中标签后展示其关联的内容（含待办）。
   Widget _tagContentSection(KnowledgeSnapshot snapshot, String tagId) {
     final List<ContentEntity> tagged = <ContentEntity>[
       for (final ContentEntity item in snapshot.contents)
         if ((snapshot.entityTags[item.id] ?? <String>{}).contains(tagId)) item,
     ];
+    final List<MapEntry<String, String>> taggedTodos = <MapEntry<String, String>>[
+      for (final MapEntry<String, String> entry in snapshot.todoTitles.entries)
+        if ((snapshot.entityTags[entry.key] ?? <String>{}).contains(tagId))
+          entry,
+    ];
+    final int total = tagged.length + taggedTodos.length;
     final Tag? tag = snapshot.tags
         .where((Tag item) => item.id == tagId)
         .firstOrNull;
@@ -251,14 +257,14 @@ class _KnowledgePageState extends ConsumerState<KnowledgePage> {
       children: <Widget>[
         NotemarkSectionHeader(
           title: tag?.name ?? '标签',
-          subtitle: '共 ${tagged.length} 个关联内容',
+          subtitle: '共 $total 个关联内容',
           compact: true,
           trailing: TextButton(
             onPressed: () => setState(() => _tagId = null),
             child: const Text('显示全部'),
           ),
         ),
-        if (tagged.isEmpty)
+        if (total == 0)
           const NotemarkEmptyState(
             icon: LucideIcon('tag'),
             title: '此标签尚未关联内容。',
@@ -275,6 +281,14 @@ class _KnowledgePageState extends ConsumerState<KnowledgePage> {
                   icon: _iconFor(item.kind),
                   showChevron: true,
                   onTap: () => _open(item),
+                ),
+              for (final MapEntry<String, String> entry in taggedTodos)
+                NotemarkListRow(
+                  title: entry.value.isEmpty ? '未命名待办' : entry.value,
+                  subtitle: '待办',
+                  icon: const LucideIcon('list-checks'),
+                  showChevron: true,
+                  onTap: () => context.go(AppRoutes.todo(entry.key)),
                 ),
             ],
           ),

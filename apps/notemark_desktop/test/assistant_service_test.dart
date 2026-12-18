@@ -882,9 +882,15 @@ void main() {
       jsonEncode({
         'mcpServers': {
           'docs': {'command': 'docs', 'description': '按标题检索'},
+          'private': {'command': 'local', 'exposure': 'hidden'},
         },
       }),
     );
+    final imported = await service.loadPiGlobalMcpServers();
+    final hidden = imported.singleWhere((server) => server.id == 'private');
+    expect(hidden.exposure, AssistantMcpExposure.hidden);
+    expect(hidden.editable, isFalse);
+    expect(hidden.enabledForModel, isFalse);
     await service.saveInstructions('我的规则');
     await service.saveMcpServers(const [
       AssistantMcpServer(
@@ -927,6 +933,7 @@ void main() {
       gateway.servers.singleWhere((s) => s.name == 'docs').description,
       '按标题检索',
     );
+    expect(gateway.servers.map((s) => s.name), isNot(contains('private')));
     expect(gateway.body, contains('核对引用。'));
   });
 

@@ -243,9 +243,10 @@ void main() {
     await tester.pump();
 
     for (final MapEntry<String, double> entry in <String, double>{
-      '小': 192,
-      '中': 320,
-      '大': 512,
+      // 原图 320 像素：小=25%=80，低于 120 最小宽，夹到下限；中=75%=240；大=125%=400。
+      '小': 120,
+      '中': 240,
+      '大': 400,
     }.entries) {
       await tester.tap(
         find.byKey(const ValueKey<String>('image-block-image')),
@@ -257,7 +258,7 @@ void main() {
       expect(
         (controller.document.blockById('image')! as ImageBlockNode).width,
         closeTo(entry.value, 1),
-        reason: '${entry.key} 按原始 320 像素换算',
+        reason: '${entry.key} 按原始尺寸换算',
       );
       expect(
         tester.getSize(stack).width,
@@ -344,7 +345,7 @@ void main() {
 
     expect(
       (controller.document.blockById('image')! as ImageBlockNode).width,
-      closeTo(1280, 1),
+      closeTo(1000, 1),
     );
     expect(
       tester.getSize(stack).width,
@@ -517,6 +518,157 @@ void main() {
     await tester.pump();
     expect(tester.getSize(image).width, greaterThan(0));
     expect(tester.getRect(block).width, greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('选中图片时渲染边框，取消选择后恢复透明', (tester) async {
+    final NotemarkRichTextController controller = NotemarkRichTextController(
+      document: RichTextDocument.of(<BlockNode>[
+        const ImageBlockNode(id: 'image', source: '', width: 200),
+      ]),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 600,
+              child: NotemarkRichTextEditor(
+                controller: controller,
+                showToolbar: false,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // 图片块的行首竖条直接拉满整张图片的高度。
+    final Finder handle = find.byKey(
+      const ValueKey<String>('rich-editor-block-handle-image'),
+    );
+    final Finder imageBar = find.descendant(
+      of: handle,
+      matching: find.byWidgetPredicate(
+        (Widget widget) =>
+            widget is Container &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration! as BoxDecoration).borderRadius ==
+                BorderRadius.circular(1),
+      ),
+    );
+    expect(imageBar, findsOneWidget);
+    final double barHeight = tester.getSize(imageBar).height;
+    expect(
+      barHeight,
+      closeTo(tester.getSize(handle).height, 0.5),
+      reason: '竖条长度等于图片高度',
+    );
+    expect(barHeight, greaterThan(30));
+
+    Border selectedBorder() {
+      final Finder bordered = find.descendant(
+        of: find.byKey(const ValueKey<String>('image-block-image')),
+        matching: find.byWidgetPredicate(
+          (Widget widget) =>
+              widget is Container &&
+              widget.foregroundDecoration is BoxDecoration &&
+              ((widget.foregroundDecoration! as BoxDecoration).border
+                      as Border?)
+                  ?.top
+                  .color !=
+                  null,
+        ),
+      );
+      expect(bordered, findsOneWidget);
+      final BoxDecoration decoration =
+          tester.widget<Container>(bordered).foregroundDecoration!
+              as BoxDecoration;
+      return decoration.border! as Border;
+    }
+
+    expect(selectedBorder().top.color.a, 0, reason: '未选中时描边透明');
+    await tester.tap(find.byKey(const ValueKey<String>('image-block-image')));
+    await tester.pump();
+    expect(
+      selectedBorder().top.color.a,
+      greaterThan(0),
+      reason: '选中后描边可见',
+    );
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pump();
+    expect(selectedBorder().top.color.a, 0, reason: '取消选择后描边恢复透明');
+  });
+
+  testWidgets('选中图片后右键菜单提供复制', (tester) async {
+    final Directory root = Directory.systemTemp.createTempSync(
+      'notemark_copy_',
+    );
+    addTearDown(() {
+      try {
+        if (root.existsSync()) root.deleteSync(recursive: true);
+      } on FileSystemException {
+        // 临时目录由系统清理。
+      }
+    });
+    final File file = File('${root.path}${Platform.pathSeparator}pic.png');
+    await tester.runAsync(() async {
+      final ui.PictureRecorder recorder = ui.PictureRecorder();
+      final Canvas canvas = Canvas(recorder);
+      canvas.drawRect(
+        const Rect.fromLTWH(0, 0, 40, 20),
+        Paint()..color = const Color(0xFF3366FF),
+      );
+      final ui.Picture picture = recorder.endRecording();
+      final ui.Image image = await picture.toImage(40, 20);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      file.writeAsBytesSync(data!.buffer.asUint8List());
+      image.dispose();
+      picture.dispose();
+    });
+
+    final NotemarkRichTextController controller = NotemarkRichTextController(
+      document: RichTextDocument.of(<BlockNode>[
+        ImageBlockNode(id: 'image', source: file.path, width: 200),
+      ]),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 600,
+              child: NotemarkRichTextEditor(
+                controller: controller,
+                showToolbar: false,
+                onWriteRichClipboard: (String html, String text) async {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pump();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('image-block-image')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('复制'), findsOneWidget);
+    await tester.tap(find.text('复制'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    });
+    await tester.pump();
     expect(tester.takeException(), isNull);
   });
 

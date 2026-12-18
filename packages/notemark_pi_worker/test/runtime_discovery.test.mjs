@@ -110,7 +110,7 @@ test('只有标题的技能可点名，资源链接只选择当前清单内的�
   assert.match(messages(requests[1]), /核对入口和出口/);
 });
 
-test('直接声明的 MCP 带上服务用途，按需入口真正完成检索和调用', async t => {
+test('直接调用展示 MCP 服务用途，检索后调用在命中后提供工具', async t => {
   const { run, payload, requests, skill } = await scenario(t, (_, index) => [
     { toolCall: { id: 'search', name: 'tool_search', arguments: { query: 'lookup echo' } } },
     { toolCall: { id: 'echo', name: 'mcp__lookup__echo', arguments: { text: '已加载' } } },
@@ -135,6 +135,7 @@ test('直接声明的 MCP 带上服务用途，按需入口真正完成检索和
   assert.ok(tools(requests[0]).includes('read_notes'));
   assert.doesNotMatch(messages(requests[0]), /NoteMark 按需工具组/);
   assert.ok(!tools(requests[0]).includes('mcp__lookup__echo'));
+  assert.match(messages(requests[0]), /可直接调用的 MCP 服务及用途/);
   assert.match(messages(requests[0]), /mcp__docs[^\n]*测试服务：只提供 echo 工具/);
   assert.match(messages(requests[0]), /mcp__lookup[^\n]*回显检索服务/);
   assert.match(messages(requests[0]), /check · \[MCP lookup\]/);

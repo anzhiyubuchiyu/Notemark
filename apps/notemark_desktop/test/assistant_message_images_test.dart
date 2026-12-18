@@ -65,7 +65,6 @@ void main() {
     expect(find.byType(Image), findsNWidgets(2));
     await tester.tap(find.byTooltip('shot2.png'));
     await tester.pumpAndSettle();
-    expect(find.text('shot2.png'), findsOneWidget);
     expect(find.byTooltip('另存为'), findsOneWidget);
     expect(find.byType(InteractiveViewer), findsOneWidget);
     await tester.tap(find.byTooltip('关闭'));

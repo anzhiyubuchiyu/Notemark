@@ -729,10 +729,7 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
 
   /// Pi 扩展工具：codemode 与 tool_search。
   ///
-  /// 两者都只在工具较多时才划算：codemode 让模型写脚本一次调用多个工具，脚本运行在
-  /// 隔离沙箱里且只有脚本输出回到上下文；tool_search 则在工具被标为按需检索时才把
-  /// 声明推迟到模型主动检索之后。服务可在下方列表里单独选择可达方式，任一服务用到
-  /// 对应方式时，扩展会自行加载，开关只决定其余工具是否也能用这种方式。
+  /// MCP 服务独立选择工具调用方式。Pi 按全局开关和各服务的需要加载扩展。
   Widget _extensionToolsPanel(BuildContext context, AiProviderConfig config) {
     return NotemarkPanel(
       children: <Widget>[
@@ -740,7 +737,7 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
           icon: const LucideIcon('braces'),
           tone: AppTone.blue,
           title: '脚本调用（codemode）',
-          description: '模型写一段脚本批量调用工具；脚本在隔离沙箱里运行，中间结果不回上下文',
+          description: '模型可在隔离的脚本中批量调用工具，只将脚本输出带回对话。选择“脚本调用”的 MCP 服务会自动启用此功能',
           trailing: Switch.adaptive(
             key: const ValueKey<String>('ai-codemode-switch'),
             value: config.codemodeEnabled,
@@ -752,7 +749,7 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
           icon: const LucideIcon('search'),
           tone: AppTone.teal,
           title: '工具按需检索（tool_search）',
-          description: '开启后，笔记、知识库、待办等工具可按操作检索或按组加载。MCP 服务仍按各自设置生效',
+          description: '笔记、知识库、待办等工具可按操作检索或按组加载。MCP 服务的“检索后调用”独立生效',
           trailing: Switch.adaptive(
             key: const ValueKey<String>('ai-tool-search-switch'),
             value: config.toolSearchEnabled,

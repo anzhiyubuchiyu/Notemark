@@ -64,6 +64,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   bool _initialized = false;
 
+  /// 监听活动标签变化，用于在切换页面时保存或保留正文。
+  ProviderSubscription<WorkbenchSession>? _tabsSub;
+
   static const List<LogicalKeyboardKey> _tabIndexKeys = <LogicalKeyboardKey>[
     LogicalKeyboardKey.digit1,
     LogicalKeyboardKey.digit2,
@@ -82,10 +85,18 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     WorkbenchShutdownCoordinator.instance.registerCloseGuard(
       _confirmWindowClose,
     );
+    // 标签切换/关闭都通过会话变更表现；集中监听一次，统一处理离开的编辑目标。
+    _tabsSub = ref.listenManual<WorkbenchSession>(workbenchTabsProvider, (
+      WorkbenchSession? previous,
+      WorkbenchSession next,
+    ) {
+      _onTabsChanged(previous, next);
+    });
   }
 
   @override
   void dispose() {
+    _tabsSub?.close();
     WorkbenchShutdownCoordinator.instance.unregisterCloseGuard(
       _confirmWindowClose,
     );
@@ -98,6 +109,55 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     return confirmClosingDocuments(context, ref, <WorkbenchTab>[
       for (final WorkbenchColumn column in session.columns) ...column.tabs,
     ], closeLocalFiles: false);
+  }
+
+  /// 活动标签变化：把“离开的标签”交给保存/草稿流程。
+  ///
+  /// 关闭标签已在 confirmClosingDocuments 中处理，因此只处理仍在会话中的
+  /// 旧活动标签（即标签切换）。
+  void _onTabsChanged(WorkbenchSession? previous, WorkbenchSession next) {
+    final WorkbenchTab? prevTab = previous?.activeColumn?.activeTab;
+    final WorkbenchTab? nextTab = next.activeColumn?.activeTab;
+    if (prevTab == null || prevTab.id == nextTab?.id) return;
+    if (next.findTab(prevTab.id) == null) return;
+    unawaited(_handleLeaveTab(prevTab));
+  }
+
+  /// 根据保存方式处理离开的标签：切换页面保存时落盘正文，手动保存时静默保留草稿。
+  ///
+  /// 手动保存模式下切换标签不弹确认（页面常驻内存且保留草稿，不会丢内容）；
+  /// 关闭标签/退出仍由 confirmClosingDocuments 按模式处理。
+  Future<void> _handleLeaveTab(WorkbenchTab leaving) async {
+    if (!mounted) return;
+    final SaveMode mode =
+        ref.read(appSettingsProvider).value?.saveMode ?? SaveMode.onPageSwitch;
+    final String? docId = documentIdForTab(leaving);
+    if (docId != null) {
+      final DocumentEditorState? state =
+          ref.read(documentEditorProvider(docId)).value;
+      if (state == null || (!state.dirty && !state.saving)) return;
+      final DocumentEditorController editor = ref.read(
+        documentEditorProvider(docId).notifier,
+      );
+      if (mode == SaveMode.onPageSwitch) {
+        await editor.save();
+      } else {
+        await editor.preserveDraft();
+      }
+      return;
+    }
+    if (leaving.kind == WorkbenchTabKind.files) {
+      final LocalFileBuffer? active =
+          ref.read(localFilesControllerProvider).active;
+      if (active == null || (!active.dirty && !active.saving)) return;
+      if (mode == SaveMode.onPageSwitch) {
+        await saveLocalFile(context, ref, active.path);
+      } else {
+        await ref
+            .read(localFilesControllerProvider.notifier)
+            .preserve(active.path);
+      }
+    }
   }
 
   /// 快捷键关闭当前活动标签；未保存内容先走统一确认流程。
@@ -138,9 +198,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   void _activateTab(WorkbenchTab tab) {
     ref.read(workbenchTabsProvider.notifier).activateTab(tab.id);
-    // 与标签条一致：键盘/快捷键切换标签时立即同步左侧活动栏入口。
-    // 文档详情按内容类型区分，交给外壳统一解析。
-    if (tab.kind != WorkbenchTabKind.document) {
+    // 仅 AGENT 会话标签让左侧栏跟随到会话列表；其它内容标签不驱动左侧导航域。
+    if (tab.kind == WorkbenchTabKind.assistant) {
       ref
           .read(desktopNavigationSectionProvider.notifier)
           .select(DesktopDestinations.sectionFor(tab.path));
@@ -201,7 +260,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       _lastRoutedPath = location;
     }
     _syncActiveTabIntoRouter(session, location);
-    _resolveDocumentTabSection(session, location);
     _syncTabTitles(session, <String, String>{
       for (final destination in DesktopDestinations.all)
         destination.route: destination.label,
@@ -404,9 +462,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// 当前停留在左侧枢纽路由（编辑区仍显示原标签），用于避免反向导航把地址拉回。
   String? _hubRoutePath;
 
-  /// 已经按内容类型纠正过导航域的「标签类型:文档 id」；同一标签只纠正一次。
-  String? _resolvedDocumentSection;
-
   void _syncRouteIntoSession(String path) {
     if (path.isEmpty || _lastRoutedPath == path) {
       return;
@@ -433,11 +488,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           return;
         }
         _hubRoutePath = null;
-        // 内容标签（笔记、知识库文档、待办、会话、终端、远程文件）激活时，
-        // 左侧列表跟随到它所属的入口；二级视图与普通页面保持当前导航域。
-        final String? section = _navigationSectionForPath(uri.path);
-        if (section != null) {
-          ref.read(desktopNavigationSectionProvider.notifier).select(section);
+        // 仅 AGENT 会话标签让左侧栏跟随到会话列表；其它内容标签不驱动左侧导航域，
+        // 左侧入口保持用户从活动栏或枢纽路由选定的值。
+        final List<String> segments = uri.pathSegments;
+        if (segments.isNotEmpty &&
+            (segments.first == 'conversations' ||
+                segments.first == 'ai-remote')) {
+          ref
+              .read(desktopNavigationSectionProvider.notifier)
+              .select(AppRoutes.conversations);
         }
         ref.read(workbenchTabsProvider.notifier).openPath(path);
       } finally {
@@ -445,79 +504,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           _pendingRoutePath = null;
         }
       }
-    });
-  }
-
-  /// 内容标签所属的左侧导航入口。
-  ///
-  /// 笔记与知识库文档共用 `/documents/:id`，只能按内容类型区分；其它二级视图
-  /// 返回 null，由调用方保持当前导航域不变。
-  String? _navigationSectionForPath(String path) {
-    final List<String> segments = Uri.parse(path).pathSegments;
-    if (segments.isEmpty) return null;
-    if (segments.length < 2) {
-      return switch (segments.first) {
-        'terminal' => AppRoutes.terminal,
-        'remote-files' => AppRoutes.remoteFiles,
-        _ => null,
-      };
-    }
-    return switch (segments.first) {
-      'documents' =>
-        _contentKindOf(segments[1]) == ContentKind.note
-            ? AppRoutes.notes
-            : AppRoutes.documents,
-      'conversations' || 'ai-remote' => AppRoutes.conversations,
-      _ => null,
-    };
-  }
-
-  /// 按 id 读取内容类型：笔记与知识库文档的详情路由相同，靠类型区分左侧入口。
-  ContentKind? _contentKindOf(String id) {
-    for (final ContentEntity item
-        in ref.read(knowledgeSnapshotProvider).value?.contents ??
-            const <ContentEntity>[]) {
-      if (item.id == id) return item.kind;
-    }
-    for (final ContentEntity item
-        in ref.read(documentIndexProvider).value ?? const <ContentEntity>[]) {
-      if (item.id == id) return item.kind;
-    }
-    return null;
-  }
-
-  /// 文档详情标签的内容类型可能晩于路由到达：先按知识库落位，类型确认是笔记
-  /// 后再把左侧导航域纠正到笔记。仅在当前导航域停在两个内容入口之间时纠正，
-  /// 不覆盖用户手动选择的其它入口。
-  ///
-  /// 只在「当前内容标签换了」时纠正一次：本方法每帧都会跑，若每次都按标签类型
-  /// 重设导航域，用户刚点过的笔记/知识库枢纽入口会被立刻改回去，活动栏选中项跳走。
-  void _resolveDocumentTabSection(WorkbenchSession session, String location) {
-    final WorkbenchTab? tab = session.activeColumn?.activeTab;
-    if (tab == null || tab.kind != WorkbenchTabKind.document) return;
-    if (location != tab.path) return;
-    final String? id = documentIdForTab(tab);
-    if (id == null) return;
-    final ContentKind? kind = _contentKindOf(id);
-    if (kind == null) return;
-    final String desired = kind == ContentKind.note
-        ? AppRoutes.notes
-        : AppRoutes.documents;
-    // 同一标签已纠正过就不再重复：用户之后的入口选择优先。
-    final String resolved = '$desired:$id';
-    if (_resolvedDocumentSection == resolved) return;
-    final String current = ref.read(desktopNavigationSectionProvider);
-    if (current == desired) {
-      _resolvedDocumentSection = resolved;
-      return;
-    }
-    if (current != AppRoutes.documents && current != AppRoutes.notes) return;
-    _resolvedDocumentSection = resolved;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final String now = ref.read(desktopNavigationSectionProvider);
-      if (now != AppRoutes.documents && now != AppRoutes.notes) return;
-      ref.read(desktopNavigationSectionProvider.notifier).select(desired);
     });
   }
 
