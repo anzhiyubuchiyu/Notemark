@@ -38,7 +38,7 @@ test('无参数工具连续调用不受重复保护限制', async () => {
     requests += 1;
     // 每批维护都要重新调用同一个无参工具：重复出现是正常流程。
     return index < 8
-      ? { toolCall: { id: `call-${index}`, name: 'aoci_maintain', arguments: {} }, usage: usageFixture }
+      ? { toolCall: { id: `call-${index}`, name: 'claim_batch', arguments: {} }, usage: usageFixture }
       : { text: '维护完成', usage: usageFixture };
   });
   try {
@@ -53,7 +53,7 @@ test('无参数工具连续调用不受重复保护限制', async () => {
         systemPrompt: '',
         maxTokens: 128,
         messages: [],
-        tools: [toolOf('aoci_maintain')],
+        tools: [toolOf('claim_batch')],
       },
       input: { text: '开始维护', images: [] },
       maxTurns: 20,
@@ -72,54 +72,24 @@ test('无参数工具连续调用不受重复保护限制', async () => {
   }
 });
 
-test('逐批维护只要求附带说明时，与无参领取一样不累计重复次数', async () => {
-  const workspace = await makeWorkspace();
+test('带相同参数的项目查询遵守普通工具的重复上限', async t => {
   const host = new SessionHost();
-  const provider = await startFixtureProvider((_body, index) => {
-    if (index >= 16) return { text: '完成', usage: usageFixture };
-    const claim = index % 2 === 0;
-    return {
-      toolCall: {
-        id: `batch-${index}`,
-        name: claim ? 'aoci_maintain' : 'aoci_update_entry',
-        arguments: claim ? { include_instructions: true } : { code_batch_id: String(index) },
-      },
-      usage: usageFixture,
-    };
-  });
-  try {
-    const recorder = createHostRecorder();
-    const { events, error } = await runOnce(host, {
-      conversationId: 'repeat-maintain',
-      agentDir: workspace.dir,
-      config: configFor(provider.baseUrl),
-      request: {
-        model: 'fixture',
-        tools: [toolOf('aoci_maintain'), toolOf('aoci_update_entry')],
-        messages: [],
-      },
-      input: { text: '逐批维护', images: [] },
-      maxTurns: 20,
-    }, recorder);
-    assert.equal(error, undefined);
-    assert.equal(recorder.calls.filter(c => c.method === 'tool' && c.payload.name === 'aoci_maintain').length, 8);
-    assert.ok(!events.some(e => e.value?.stop === 'repeat-guard'));
-  } finally {
-    await host.dispose();
-    await provider.close();
-    await workspace.cleanup();
-  }
+  t.after(() => host.dispose());
+  const runtime = { maxRepeats: 1, toolCallCounts: new Map() };
+  const call = { toolName: 'codebase_search_graph', input: { name_pattern: 'Editor' } };
+  assert.equal(host.checkToolCall(runtime, call), undefined);
+  assert.equal(host.checkToolCall(runtime, call).block, true);
 });
 
 test('指定同一批次的重复领取仍受保护', async t => {
   const host = new SessionHost();
   t.after(() => host.dispose());
   const runtime = { maxRepeats: 1, toolCallCounts: new Map() };
-  const call = { toolName: 'aoci_maintain', input: { batch_id: 'a'.repeat(64), include_instructions: true } };
+  const call = { toolName: 'claim_batch', input: { batch_id: 'a'.repeat(64), include_instructions: true } };
   assert.equal(host.checkToolCall(runtime, call), undefined);
   const blocked = host.checkToolCall(runtime, call);
   assert.equal(blocked.block, true);
-  assert.match(blocked.reason, /aoci_maintain.*本轮.*等待/);
+  assert.match(blocked.reason, /claim_batch.*本轮.*等待/);
   assert.ok(!blocked.reason.includes(call.input.batch_id));
 });
 
@@ -182,7 +152,7 @@ test('同参数工具调用越界先拦一次，继续越界才以提前收尾�
       ? {
         toolCall: {
           id: `call-${index}`,
-          name: 'aoci_update_entry',
+          name: 'submit_batch',
           arguments: { batch_identity: 'same-batch' },
         },
         usage: usageFixture,
@@ -201,7 +171,7 @@ test('同参数工具调用越界先拦一次，继续越界才以提前收尾�
         systemPrompt: '',
         maxTokens: 128,
         messages: [],
-        tools: [toolOf('aoci_update_entry')],
+        tools: [toolOf('submit_batch')],
       },
       input: { text: '反复提交', images: [] },
       maxTurns: 20,
@@ -217,7 +187,7 @@ test('同参数工具调用越界先拦一次，继续越界才以提前收尾�
     for (const stop of stops) {
       assert.equal(stop.value.stop, 'repeat-guard');
       assert.match(stop.value.stopReason, /重复调用保护/);
-      assert.match(stop.value.stopReason, /aoci_update_entry.*8.*5/);
+      assert.match(stop.value.stopReason, /submit_batch.*8.*5/);
     }
     await host.dispose();
   } finally {

@@ -83,7 +83,7 @@ void main() {
         'move_block',
         'write_notes',
         'apply_patch',
-        'replace_all',
+        'replace_text',
         'insert_attachment',
         'move_file',
         'delete_file',
@@ -158,17 +158,19 @@ void main() {
       allowWrites: true,
     );
     expect(
-      await call(executor, 'replace_all', <String, dynamic>{
+      await call(executor, 'replace_text', <String, dynamic>{
         'id': 'd1',
         'oldText': 'blocks',
         'newText': '坏字段',
+        'all': true,
       }),
       contains('未找到匹配'),
     );
-    await jsonCall(executor, 'replace_all', <String, dynamic>{
+    await jsonCall(executor, 'replace_text', <String, dynamic>{
       'id': 'd1',
       'oldText': '旧代码',
       'newText': '新代码',
+      'all': true,
     });
     final ContentBody stored = (await space.content.readBody('d1'))!;
     expect(stored.format, ContentFormats.richTextJson);

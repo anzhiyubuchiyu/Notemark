@@ -60,13 +60,11 @@ class NotemarkDatabase {
   static const int spaceSchemaVersion = 7;
 
   static NotemarkDatabase openSpace(String filePath) {
-    final NotemarkDatabase database = open(
+    return open(
       filePath,
       schema: spaceSchema,
       schemaVersion: spaceSchemaVersion,
     );
-    database._ensureColumns();
-    return database;
   }
 
   /// AI 设置库：助手偏好与供应商档案。
@@ -78,32 +76,11 @@ class NotemarkDatabase {
 
   /// 空间 AI 库：会话、消息、记忆、项目、团队与目标。
   static NotemarkDatabase openAiSpace(String filePath) {
-    final NotemarkDatabase database = open(
+    return open(
       filePath,
       schema: aiSpaceSchema,
       schemaVersion: spaceSchemaVersion,
     );
-    database._ensureColumns();
-    return database;
-  }
-
-  /// 把团队表新增列补到已存在的库上；表不存在时跳过。
-  void _ensureColumns() {
-    _ensureColumn(
-      'team_messages',
-      'attachment_ids',
-      "TEXT NOT NULL DEFAULT '[]'",
-    );
-    _ensureColumn('team_tasks', 'write_scopes', "TEXT NOT NULL DEFAULT '[]'");
-  }
-
-  /// 补齐新增列：老库升级时不重建已有表，需要显式 ALTER。
-  void _ensureColumn(String table, String column, String definition) {
-    final ResultSet columns = _database.select('PRAGMA table_info($table)');
-    if (columns.isEmpty) return;
-    final bool exists = columns.any((Row row) => row['name'] == column);
-    if (exists) return;
-    _database.execute('ALTER TABLE $table ADD COLUMN $column $definition');
   }
 
   static int _readUserVersion(Database database) {

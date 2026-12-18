@@ -3,13 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
-import 'aoci_graph_source.dart';
+import 'codebase_graph.dart';
 import 'assistant_memory_graph_projection.dart';
 
 /// 图谱节点的中文种类名。
 ///
-/// `aoci` 是还没有接入项目索引时合成的认知对象占位节点（只有对象 id）；
-/// 接入索引后同名节点由 `aoci-code` / `aoci-database` 覆盖。
+/// 未加载的对象保留原始引用。
 String memoryGraphKind(String kind) => switch (kind) {
   'project' => '项目',
   'fact' => '事实',
@@ -17,9 +16,9 @@ String memoryGraphKind(String kind) => switch (kind) {
   'decision' => '决定',
   'module' => '模块',
   'entity' => '实体',
-  'aoci-code' => '代码资产',
-  'aoci-database' => '数据表',
-  'aoci' => '认知对象',
+  'code-file' => '代码资产',
+  'code-symbol' => '符号',
+  'object' => '认知对象',
   _ => '对象',
 };
 
@@ -30,9 +29,9 @@ String memoryGraphIcon(String kind) => switch (kind) {
   'decision' => 'git-branch',
   'module' => 'folder',
   'entity' => 'tag',
-  'aoci-code' => 'code',
-  'aoci-database' => 'database',
-  'aoci' => 'package',
+  'code-file' => 'code',
+  'code-symbol' => 'function-square',
+  'object' => 'package',
   _ => 'circle',
 };
 
@@ -70,11 +69,10 @@ class AssistantMemoryGraphInspector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final AociGraphEntry? entry = projection.entriesByNodeId[node.id];
+    final CodeEntry? entry = projection.entriesByNodeId[node.id];
     final List<AssistantMemoryGraphEdge> relations = projection.relationsOf(
       node.id,
     );
-    final List<String> unresolved = projection.unresolvedOf(node.id);
     final AssistantMemoryRecord? record = node.record;
     final int outgoing = relations.where((edge) => edge.from == node.id).length;
     return Material(
@@ -159,25 +157,15 @@ class AssistantMemoryGraphInspector extends StatelessWidget {
                           mono: true,
                           copy: true,
                         ),
-                        _EvidenceField('职责', entry.purpose),
-                        if (entry.access.isNotEmpty && entry.access != '-')
-                          _EvidenceField('公开契约', entry.access),
-                        if (entry.constraint.isNotEmpty &&
-                            entry.constraint != '-')
-                          _EvidenceField('关键约束', entry.constraint),
+                        _EvidenceField('类型', entry.type),
                         _EvidenceField(
-                          '索引出处',
-                          '${entry.volumePath}:${entry.lineNumber}',
+                          '源码位置',
+                          entry.line > 0
+                              ? '${entry.path}:${entry.line}'
+                              : entry.path,
                           mono: true,
+                          copy: true,
                         ),
-                        if (entry.tag.isNotEmpty)
-                          _EvidenceField('AOCI 标签', entry.tag, mono: true),
-                        if (unresolved.isNotEmpty)
-                          _EvidenceField(
-                            '索引中未解析的关系',
-                            unresolved.join('\n'),
-                            mono: true,
-                          ),
                       ] else ...<Widget>[
                         if (node.module.isNotEmpty)
                           _EvidenceField('记忆模块', node.module),
@@ -190,12 +178,6 @@ class AssistantMemoryGraphInspector extends StatelessWidget {
                             '项目认知对象引用',
                             record.objectRefs.join('、'),
                             mono: true,
-                          ),
-                        if (record?.kind == AssistantMemoryKind.decision &&
-                            record!.objectRefs.isNotEmpty)
-                          const _EvidenceField(
-                            'AOCI 异议',
-                            '这是针对项目认知对象的用户决定或异议。',
                           ),
                         if (record != null && record.createdMs > 0)
                           _EvidenceField(
@@ -328,9 +310,8 @@ class _EvidenceField extends StatelessWidget {
                   onPressed: () async {
                     await Clipboard.setData(ClipboardData(text: value));
                     if (!context.mounted) return;
-                    ScaffoldMessenger.of(
-                      context,
-                    ).showSnackBar(const SnackBar(content: Text('已复制对象标识')));
+                    ScaffoldMessenger.of(context)
+                        .showSnackBar(const SnackBar(content: Text('已复制对象标识')));
                   },
                   icon: const LucideIcon('copy', size: 14),
                 ),

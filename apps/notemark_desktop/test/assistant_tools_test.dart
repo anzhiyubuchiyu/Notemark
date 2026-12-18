@@ -202,7 +202,7 @@ void main() {
     await executor.execute(
       AssistantToolCall(
         id: 't2',
-        name: 'set_todo_completed',
+        name: 'todo_update',
         argumentsJson: jsonEncode(<String, dynamic>{
           'id': todoId,
           'completed': true,
@@ -322,10 +322,7 @@ void main() {
     expect(desktopToolSpecs, hasLength(desktopAssistantTools.length));
     expect(desktopToolSpecsByName, hasLength(names.length));
     expect(desktopToolSpecsByName['write_note']?.mutating, isTrue);
-    expect(
-      desktopToolSpecsByName['read_library_item']?.readOnlyForSubAgent,
-      isTrue,
-    );
+    expect(desktopToolSpecsByName['read_library_item']?.mutating, isFalse);
     expect(desktopToolSpecsByName['web_fetch']?.mutating, isFalse);
   });
 }

@@ -281,32 +281,51 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
     return byName ?? byAddress;
   }
 
+  Map<String, dynamic> _terminalSummary(TerminalSession session) => {
+    'session_id': session.id,
+    'title': session.title,
+    'kind': session.kind.wireName,
+    'user_controlled': session.userControlled,
+    'can_send': session.acceptsAgentInput,
+    'status': session.statusLabel,
+    'columns': session.columns,
+    'rows': session.lines,
+    'alternate_screen': session.screen.isAlternateScreen,
+    if (session.sshHost != null) ...{
+      'host': session.sshHost!.displayName,
+      'reconnect_state': session.reconnectState.phase.name,
+      'reconnect_attempt': session.reconnectState.attempt,
+    },
+    if (session.hasEnded && session.exitCode != null)
+      'exit_code': session.exitCode,
+    'idle_ms': session.idleMs,
+    'idle': session.isIdle,
+    'polling_tier': session.pollingTier.name,
+  };
+
   Map<String, dynamic> _terminalState(
     TerminalSession session, {
     int lines = 40,
     int offset = 0,
-  }) => <String, dynamic>{
-    'ok': true,
-    'session_id': session.id,
-    'title': session.title,
-    'kind': session.kind.wireName,
-    'origin': session.origin.label,
-    'user_controlled': session.userControlled,
-    'status': session.status.label,
-    if (session.sshHost != null) 'host': session.sshHost!.displayName,
-    if (session.ownerConversationId.isNotEmpty)
-      'owner_conversation_id': session.ownerConversationId,
-    if (session.errorMessage != null) 'error': session.errorMessage,
-    if (session.exitCode != null) 'exit_code': session.exitCode,
-    'idle_ms': session.idleMs,
-    'idle': session.isIdle,
-    'polling_tier': session.pollingTier.name,
-    'screen': session.screenTail(
-      maxLines: lines,
-      maxChars: 8000,
+    int? since,
+  }) {
+    final frame = session.readScreen(
+      count: lines,
       offset: offset,
-    ),
-  };
+      since: since,
+    );
+    return {
+      'ok': true,
+      ..._terminalSummary(session),
+      'origin': session.origin.label,
+      if (session.ownerConversationId.isNotEmpty)
+        'owner_conversation_id': session.ownerConversationId,
+      if (session.errorMessage != null) 'error': session.errorMessage,
+      if (frame.cursor != null) 'screen_cursor': frame.cursor,
+      'screen_mode': frame.mode,
+      'screen': frame.text,
+    };
+  }
 
   /// 只允许读写本次会话自己打开的后台终端，避免访问用户手工打开的会话。
   TerminalSession? _ownedTerminal(String sessionId, String conversationId) {
@@ -324,14 +343,32 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
     return null;
   }
 
+  /// 异步启动或写入后只在控制权仍属于原对话时附带画面。
+  Map<String, dynamic>? _controlChangeAfterWait(
+    TerminalSession session,
+    String conversationId,
+  ) {
+    final linked = identical(
+      _ownedTerminal(session.id, conversationId),
+      session,
+    );
+    if (linked && session.agentControlled) return null;
+    return <String, dynamic>{
+      'session_id': session.id,
+      'user_controlled': session.userControlled,
+      'can_send': false,
+      if (!linked && session.userControlled) 'released_to_user': true,
+      'notice': linked ? '用户已接管。暂停该终端相关操作，等用户指示。' : '终端已关闭或断开关联。不要重复发送或另开终端重试。',
+    };
+  }
+
   Future<void> _awaitRemoteReady(
     TerminalSession session, {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     final DateTime deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
-      if (session.status == TerminalSessionStatus.failed ||
-          session.status == TerminalSessionStatus.running) {
+      if (session.hasEnded || session.userControlled || session.isRunning) {
         break;
       }
       await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -402,6 +439,8 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
             title: name.isEmpty ? null : name,
           );
       await _awaitRemoteReady(session);
+      final change = _controlChangeAfterWait(session, conversationId);
+      if (change != null) return {'ok': true, ...change};
       if (session.status == TerminalSessionStatus.failed) {
         return <String, dynamic>{
           ..._terminalState(session),
@@ -437,8 +476,19 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
           title: name.isEmpty ? null : name,
           workingDirectory: workingDirectory.isEmpty ? null : workingDirectory,
         );
-    // 本机 shell 启动很快：给提示符一点渲染时间，返回的屏幕才有内容。
-    await Future<void>.delayed(const Duration(milliseconds: 700));
+    // 首帧可能只有控制序列。最多等两秒，首屏文字不代表 shell 已就绪。
+    for (
+      int i = 0;
+      i < 20 && !session.hasEnded && session.agentControlled;
+      i++
+    ) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (session.agentControlled && session.screenTail(maxLines: 1).isNotEmpty) {
+        break;
+      }
+    }
+    final change = _controlChangeAfterWait(session, conversationId);
+    if (change != null) return {'ok': true, ...change};
     if (session.status == TerminalSessionStatus.failed) {
       return <String, dynamic>{
         ..._terminalState(session),
@@ -476,12 +526,14 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
       return _terminalError('没有找到本次对话打开的后台终端。');
     }
     // 读取即「有人还在看」：安静但被持续查看的终端不该按空闲回收。
-    session.touchActivity();
-    return _terminalState(
+    final result = _terminalState(
       session,
       lines: _terminalLines(args),
       offset: _terminalOffset(args),
+      since: (args['since'] as num?)?.toInt(),
     );
+    if (session.agentControlled) session.touchActivity();
+    return result;
   }
 
   @override
@@ -494,35 +546,51 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
       conversationId,
     );
     if (session == null) {
-      return _terminalError('没有找到本次对话打开的后台终端。');
+      return {
+        ..._terminalError('没有找到本次对话打开的后台终端。'),
+        'input_sent': false,
+      };
     }
     final String input = '${args['text'] ?? args['input'] ?? ''}';
     if (input.isEmpty) {
-      return _terminalError('text 不能为空。');
-    }
-    if (session.status != TerminalSessionStatus.running) {
-      return <String, dynamic>{
-        ..._terminalState(session),
-        'ok': false,
-        'error': '终端当前不可输入（${session.status.label}）。',
-      };
+      return {..._terminalError('text 不能为空。'), 'input_sent': false};
     }
     if (session.userControlled) {
-      return <String, dynamic>{
-        ..._terminalState(session),
-        'ok': false,
-        'error': '该后台终端已由用户接管，只能读取；需要输入请另开一个终端。',
+      return {
+        ..._terminalError('该终端已由用户接管，原对话仅可查看。暂停相关操作，等用户指示。'),
+        'session_id': session.id,
+        'user_controlled': true,
+        'can_send': false,
+        'input_sent': false,
       };
     }
     // DSH 的 `submit` 对应旧的 `press_enter`：默认提交 Enter。
     final bool submit = args.containsKey('submit')
         ? args['submit'] != false
         : args['press_enter'] != false;
-    if (!session.sendAgentInput(submit ? '$input\r' : input)) {
-      return _terminalError('终端暂不可输入，请先读取最新状态。');
+    final result = session.sendAgentInput(submit ? '$input\r' : input);
+    if (result != TerminalInputResult.sent) {
+      final partial = result == TerminalInputResult.partial;
+      return {
+        ..._terminalSummary(session),
+        ..._terminalError(
+          partial
+              ? '终端只收到部分输入，请先检查屏幕和输入行，不要直接重发。'
+              : '终端未接收输入（${session.statusLabel}），请先读取最新状态。',
+        ),
+        'input_sent': false,
+        if (partial) 'input_partial': true,
+        'command_status': 'unknown',
+      };
     }
     await Future<void>.delayed(const Duration(milliseconds: 500));
-    return _terminalState(session, lines: _terminalLines(args));
+    final change = _controlChangeAfterWait(session, conversationId);
+    return {
+      'ok': true,
+      'input_sent': true,
+      'command_status': 'unknown',
+      ...change ?? _terminalState(session, lines: _terminalLines(args)),
+    };
   }
 
   @override
@@ -573,21 +641,9 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
     ];
     return <String, dynamic>{
       'ok': true,
-      'terminals': <Map<String, dynamic>>[
-        for (final TerminalSession session in sessions)
-          <String, dynamic>{
-            'session_id': session.id,
-            'title': session.title,
-            'kind': session.kind.wireName,
-            'status': session.status.label,
-            'user_controlled': session.userControlled,
-            if (session.sshHost != null) 'host': session.sshHost!.displayName,
-            'started_at': session.startedAtMs,
-            'idle_ms': session.idleMs,
-            'idle': session.isIdle,
-            'polling_tier': session.pollingTier.name,
-            if (session.exitCode != null) 'exit_code': session.exitCode,
-          },
+      'terminals': [
+        for (final session in sessions)
+          {..._terminalSummary(session), 'started_at': session.startedAtMs},
       ],
     };
   }

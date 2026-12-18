@@ -450,7 +450,7 @@ void main() {
   });
 
   test('旋转与缩放后标签仍在对应节点下方，不左右跳变', () {
-    final AssistantMemoryGraphSnapshot graph = _aociSnapshot();
+    final AssistantMemoryGraphSnapshot graph = _codeSnapshot();
     const List<double> yaws = <double>[-2.4, -.8, .6, 2, 3];
     const List<double> pitches = <double>[-1.2, 0, .3, 1.2];
     const List<double> zooms = <double>[.6, 1];
@@ -546,7 +546,7 @@ void main() {
   });
 
   test('典型图谱的连线长度不超过画布短边', () {
-    final AssistantMemoryGraphSnapshot graph = _aociSnapshot();
+    final AssistantMemoryGraphSnapshot graph = _codeSnapshot();
     final Map<String, int> indexOf = <String, int>{
       for (int index = 0; index < graph.nodes.length; index++)
         graph.nodes[index].id: index,
@@ -568,7 +568,7 @@ void main() {
   });
 
   test('聚焦布局把焦点与一跳邻居收进画布', () {
-    final AssistantMemoryGraphSnapshot graph = _aociSnapshot();
+    final AssistantMemoryGraphSnapshot graph = _codeSnapshot();
     for (final Size size in _canvases) {
       final Rect rect = memoryGraphViewportRect(size);
       for (final AssistantMemoryGraphNode focus in graph.nodes) {
@@ -643,7 +643,7 @@ void main() {
   });
 
   test('任意俯仰角下节点投影与标签仍然有效', () {
-    final AssistantMemoryGraphSnapshot graph = _aociSnapshot();
+    final AssistantMemoryGraphSnapshot graph = _codeSnapshot();
     const List<double> pitches = <double>[-6, -3, -1.6, 1.6, 3, 6];
     const List<double> yaws = <double>[-2.4, .6, 3];
     for (final Size size in _canvases) {
@@ -792,7 +792,7 @@ void main() {
   });
 
   testWidgets('默认视图按适配坐标布点，画布尺寸变化后重新适配', (WidgetTester tester) async {
-    final AssistantMemoryGraphSnapshot graph = _aociSnapshot();
+    final AssistantMemoryGraphSnapshot graph = _codeSnapshot();
     final List<String> selected = <String>[];
     Size size = const Size(420, 320);
 
@@ -839,7 +839,7 @@ void main() {
   });
 
   testWidgets('拖拽与滚轮缩放后的视图不会被重建拉回初始适配', (WidgetTester tester) async {
-    final AssistantMemoryGraphSnapshot graph = _aociSnapshot();
+    final AssistantMemoryGraphSnapshot graph = _codeSnapshot();
     final ValueNotifier<int> revision = ValueNotifier<int>(0);
     addTearDown(revision.dispose);
 
@@ -903,7 +903,7 @@ List<AssistantMemoryGraphNode> _nodes(int count) => <AssistantMemoryGraphNode>[
     AssistantMemoryGraphNode(
       id: 'node-$index',
       title: '节点 $index',
-      kind: index.isEven ? 'module' : 'aoci-code',
+      kind: index.isEven ? 'module' : 'code-file',
     ),
 ];
 
@@ -954,24 +954,24 @@ List<Offset> _labelOrigins() {
   return origins;
 }
 
-/// 与截图同构的四个 AOCI 对象：两个轮询对象在极点两端，连线最长。
-AssistantMemoryGraphSnapshot _aociSnapshot() =>
+/// 与截图同构的四个 项目认知 对象：两个轮询对象在极点两端，连线最长。
+AssistantMemoryGraphSnapshot _codeSnapshot() =>
     const AssistantMemoryGraphSnapshot(
       nodes: <AssistantMemoryGraphNode>[
         AssistantMemoryGraphNode(
-          id: 'aoci:code:index.html',
+          id: 'object:code:index.html',
           title: 'index.html',
-          kind: 'aoci-code',
+          kind: 'code-file',
         ),
         AssistantMemoryGraphNode(
-          id: 'aoci:code:AGENTS.md',
+          id: 'object:code:AGENTS.md',
           title: 'AGENTS.md',
-          kind: 'aoci-code',
+          kind: 'code-file',
         ),
         AssistantMemoryGraphNode(
-          id: 'aoci:database:catalog',
+          id: 'object:database:catalog',
           title: 'catalog.db',
-          kind: 'aoci-database',
+          kind: 'code-symbol',
         ),
         AssistantMemoryGraphNode(
           id: 'memory:convention',
@@ -981,17 +981,17 @@ AssistantMemoryGraphSnapshot _aociSnapshot() =>
       ],
       edges: <AssistantMemoryGraphEdge>[
         AssistantMemoryGraphEdge(
-          'aoci:code:index.html',
-          'aoci:code:AGENTS.md',
+          'object:code:index.html',
+          'object:code:AGENTS.md',
           '对象引用',
         ),
         AssistantMemoryGraphEdge(
-          'aoci:code:AGENTS.md',
-          'aoci:database:catalog',
-          'AOCI 强关系',
+          'object:code:AGENTS.md',
+          'object:database:catalog',
+          '定义',
         ),
         AssistantMemoryGraphEdge(
-          'aoci:database:catalog',
+          'object:database:catalog',
           'memory:convention',
           '提及',
         ),

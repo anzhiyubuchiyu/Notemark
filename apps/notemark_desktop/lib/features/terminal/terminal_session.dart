@@ -21,6 +21,9 @@ enum TerminalSessionStatus {
   final String label;
 }
 
+/// 仅描述后端接收本次输入的情况，命令结果由程序输出或退出码确认。
+enum TerminalInputResult { rejected, partial, sent }
+
 enum TerminalImeMode {
   automatic('自动定位'),
   inline('跟随输入位置'),
@@ -198,6 +201,17 @@ class TerminalSession extends ChangeNotifier {
   bool _takenOver = false;
   bool get userControlled => !isAgentOwned || _takenOver;
   bool get agentControlled => !userControlled;
+  bool get acceptsAgentInput =>
+      agentControlled &&
+      !_disposed &&
+      _closing == null &&
+      isRunning &&
+      !_reconnectState.isActive &&
+      _backend?.isRunning == true;
+
+  String get statusLabel => _reconnectState.phase == TerminalReconnectPhase.idle
+      ? status.label
+      : _reconnectState.phase.label;
   bool get acceptsUserInput =>
       userControlled &&
       !_disposed &&
@@ -327,20 +341,33 @@ class TerminalSession extends ChangeNotifier {
   ///
   /// [offset] 从尾部往前跳过若干行（0 表示不跳过），用于翻看更早的输出；
   /// 与 [maxLines] 配合可分段读取整块屏幕。
-  String screenTail({int maxLines = 40, int maxChars = 4000, int offset = 0}) {
-    if (maxChars <= 0) return '';
+  String screenTail({int maxLines = 40, int maxChars = 4000, int offset = 0}) =>
+      _screenSnapshot(
+        maxLines: maxLines,
+        maxChars: maxChars,
+        offset: offset,
+      ).text;
+
+  /// 末行对象用于识别滚动后的同一行，包括内容相同的相邻行。
+  ({String text, TerminalLine? last}) _screenSnapshot({
+    required int maxLines,
+    required int maxChars,
+    int offset = 0,
+  }) {
+    if (maxChars <= 0) return (text: '', last: null);
     final limit = maxLines.clamp(1, 200);
     final tail = <String>[];
-    bool found = false;
+    TerminalLine? last;
     int skip = offset < 0 ? 0 : offset;
     for (
       int row = screen.scrollbackLength + screen.lines - 1;
       row >= 0 && tail.length < limit;
       row--
     ) {
-      final line = screen.lineAt(row).text;
-      if (!found && line.trim().isEmpty) continue;
-      found = true;
+      final current = screen.lineAt(row);
+      final line = current.text;
+      if (last == null && line.trim().isEmpty) continue;
+      last ??= current;
       if (skip > 0) {
         skip--;
       } else {
@@ -348,10 +375,75 @@ class TerminalSession extends ChangeNotifier {
       }
     }
     final joined = tail.reversed.join('\n');
-    if (joined.length <= maxChars) return joined;
+    if (joined.length <= maxChars) return (text: joined, last: last);
     int start = joined.length - maxChars;
     if (joined.codeUnitAt(start) & 0xfc00 == 0xdc00) start++;
-    return joined.substring(start);
+    return (text: joined.substring(start), last: last);
+  }
+
+  ({
+    int cursor,
+    int count,
+    int columns,
+    int rows,
+    String text,
+    TerminalLine? last,
+  })?
+  _lastRead;
+
+  /// 按上一次尾屏的末行定位新增行。重绘、换屏、分页或缺少锚点时返回完整窗口。
+  ({String text, String mode, int? cursor}) readScreen({
+    required int count,
+    int offset = 0,
+    int? since,
+  }) {
+    final frame = _screenSnapshot(
+      maxLines: count,
+      maxChars: 8000,
+      offset: offset,
+    );
+    if (offset != 0) return (text: frame.text, mode: 'full', cursor: null);
+    final previous = _lastRead;
+    final cursor = screen.revision;
+    _lastRead = screen.isAlternateScreen
+        ? null
+        : (
+            cursor: cursor,
+            count: count,
+            columns: columns,
+            rows: lines,
+            text: frame.text,
+            last: frame.last,
+          );
+    if (previous != null &&
+        _lastRead != null &&
+        previous.cursor == since &&
+        previous.count == count &&
+        previous.columns == columns &&
+        previous.rows == lines) {
+      if (previous.cursor == cursor) {
+        return (text: '', mode: 'unchanged', cursor: cursor);
+      }
+      final anchor = previous.last == null
+          ? null
+          : screen.locate(previous.last!);
+      if (anchor != null && frame.last != null) {
+        final added = frame.last!.index - anchor;
+        final rows = frame.text.split('\n');
+        if (added >= 0 && added < rows.length) {
+          final overlap = rows.length - added;
+          final prefix = rows.take(overlap).join('\n');
+          if (previous.text == prefix || previous.text.endsWith('\n$prefix')) {
+            return (
+              text: rows.skip(overlap).join('\n'),
+              mode: added == 0 ? 'unchanged' : 'append',
+              cursor: cursor,
+            );
+          }
+        }
+      }
+    }
+    return (text: frame.text, mode: 'full', cursor: cursor);
   }
 
   /// 启动终端进程。
@@ -405,6 +497,7 @@ class TerminalSession extends ChangeNotifier {
   void _attachBackend(TerminalBackend started) {
     screen.conPtyPadding = started is ConPtyTerminalBackend;
     _backend = started;
+    exitCode = null;
     status = TerminalSessionStatus.running;
     _lastActivityAtMs = _clockMs();
     _subscription = started.output.listen(
@@ -548,6 +641,7 @@ class TerminalSession extends ChangeNotifier {
         unawaited(started.stop());
         return;
       }
+      _lastRead = null;
       screen.resetConnection();
       allowClipboardWrite = false;
       _attachBackend(started);
@@ -797,26 +891,24 @@ class TerminalSession extends ChangeNotifier {
     if (acceptsUserInput) _write(data);
   }
 
-  bool sendAgentInput(String text) {
-    if (!agentControlled ||
-        !isRunning ||
-        _backend == null ||
-        _disposed ||
-        _closing != null ||
-        text.isEmpty) {
-      return false;
-    }
-    _write(utf8.encode(text));
-    return true;
+  TerminalInputResult sendAgentInput(String text) {
+    if (!acceptsAgentInput || text.isEmpty) return TerminalInputResult.rejected;
+    final bytes = utf8.encode(text);
+    final written = _write(bytes);
+    if (written == 0) return TerminalInputResult.rejected;
+    return written == bytes.length
+        ? TerminalInputResult.sent
+        : TerminalInputResult.partial;
   }
 
-  void _write(List<int> data) {
-    if (data.isEmpty || _disposed || _closing != null) {
-      return;
+  int _write(List<int> data) {
+    if (data.isEmpty || _disposed || _closing != null) return 0;
+    final written = _backend?.writeBytes(data) ?? 0;
+    if (written > 0) {
+      _lastActivityAtMs = _clockMs();
+      _applyPolling();
     }
-    _lastActivityAtMs = _clockMs();
-    _applyPolling();
-    _backend?.writeBytes(data);
+    return written;
   }
 
   /// 外部观察（AGENT 读取屏幕）视为「仍在使用」：把空闲截止时间往后推。
@@ -835,6 +927,7 @@ class TerminalSession extends ChangeNotifier {
   void markUserControl() {
     if (_disposed || _closing != null || userControlled) return;
     _takenOver = true;
+    _lastRead = null;
     _scheduleIdleClose();
     notifyListeners();
   }
@@ -848,6 +941,7 @@ class TerminalSession extends ChangeNotifier {
       return;
     }
     _releasedToUser = true;
+    _lastRead = null;
     _scheduleIdleClose();
     if (!_disposed) {
       notifyListeners();

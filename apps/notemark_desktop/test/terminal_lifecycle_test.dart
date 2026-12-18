@@ -38,7 +38,10 @@ class _FakeBackend implements TerminalBackend {
   bool get isRunning => !_disposed && _exitCode == null;
 
   @override
-  void writeBytes(List<int> data) => input.addAll(data);
+  int writeBytes(List<int> data) {
+    input.addAll(data);
+    return data.length;
+  }
 
   @override
   void resize(int columns, int lines) {}
@@ -125,7 +128,7 @@ void main() {
     session.setInputOptions(clipboard: true);
     expect(session.allowClipboardWrite, isFalse);
     expect(backend.input, isEmpty);
-    expect(session.sendAgentInput('命令'), isTrue);
+    expect(session.sendAgentInput('命令'), TerminalInputResult.sent);
     backend.emit('输出\x1b[?2004h');
     await tester.pump();
     session.clearScreen();
@@ -133,7 +136,7 @@ void main() {
     session.setVisible(false);
     session.markUserControl();
     session.markUserControl();
-    expect(session.sendAgentInput('禁止'), isFalse);
+    expect(session.sendAgentInput('禁止'), TerminalInputResult.rejected);
     await session.close(reason: TerminalEndReason.closedByAgent);
     await session.close(reason: TerminalEndReason.closedForIdle);
     now = 800;

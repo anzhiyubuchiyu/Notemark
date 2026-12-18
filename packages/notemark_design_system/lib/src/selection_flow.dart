@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 
+import 'windows_text_selection_bridge.dart';
+
 /// 块级选区单元：把一块只读内容包成一个选择单元，复制时在末尾补一个换行。
 ///
 /// 框架把各段可选文本的可复制内容直接首尾相接：[SelectionArea] 复制多段正文
@@ -230,8 +232,21 @@ class _NotemarkSelectionTrimState extends State<NotemarkSelectionTrim> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      SelectionContainer(delegate: _delegate, child: widget.child);
+  Widget build(BuildContext context) {
+    final content = SelectionContainer(
+      delegate: _delegate,
+      child: widget.child,
+    );
+    if (!WindowsTextSelectionBridge.supported) return content;
+    final focus = Focus.maybeOf(context);
+    return WindowsTextSelectionBridge.wrap(
+      changes: _delegate,
+      selectedText: () => focus?.hasPrimaryFocus == true
+          ? _delegate.getSelectedContent()?.plainText
+          : null,
+      child: content,
+    );
+  }
 }
 
 class _TrimSelectionDelegate extends StaticSelectionContainerDelegate

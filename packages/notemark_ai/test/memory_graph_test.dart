@@ -510,7 +510,8 @@ void main() {
               projectId: 'p1',
               objectRefs: <String>[
                 'code:lib/editor.go',
-                'database://primary/public/store',
+                'code:lib/store.go',
+                'invalid-ref',
                 ' ',
               ],
             ),
@@ -529,34 +530,35 @@ void main() {
           for (final AssistantMemoryGraphNode node in graph.nodes)
             node.id: node,
         };
-    expect(byId['aoci:code:lib/editor.go']?.kind, 'aoci');
-    expect(byId['aoci:database://primary/public/store']?.kind, 'aoci');
+    expect(byId['object:code:lib/editor.go']?.kind, 'object');
+    expect(byId['object:code:lib/store.go']?.kind, 'object');
+    expect(byId.containsKey('object:invalid-ref'), isFalse);
     expect(
-      byId.containsKey('aoci:code:lib/legacy.go'),
+      byId.containsKey('object:code:lib/legacy.go'),
       isFalse,
       reason: '没有项目归属的模块不生成模块归类对象',
     );
     expect(
       _edgeKeys(graph),
       containsAll(<(String, String, String)>[
-        ('module:p1/研发/编辑器', 'aoci:code:lib/editor.go', '模块归类'),
-        ('module:p1/研发/编辑器', 'aoci:database://primary/public/store', '模块归类'),
+        ('module:p1/研发/编辑器', 'object:code:lib/editor.go', '模块归类'),
+        ('module:p1/研发/编辑器', 'object:code:lib/store.go', '模块归类'),
       ]),
     );
-    expect(byId.containsKey('aoci:'), isFalse, reason: '空白对象 id 不产出节点与边');
+    expect(byId.containsKey('object:'), isFalse, reason: '空白对象 id 不产出节点与边');
     expect(
       _edgeKeys(graph),
-      isNot(contains(('module:p1/不存在的模块', 'aoci:code:lib/other.go', '模块归类'))),
+      isNot(contains(('module:p1/不存在的模块', 'object:code:lib/other.go', '模块归类'))),
       reason: '模块节点不存在时不产出模块归类边',
     );
     expect(
-      byId.containsKey('aoci:code:lib/other.go'),
+      byId.containsKey('object:code:lib/other.go'),
       isFalse,
       reason: '缺失模块的对象不产出节点',
     );
   });
 
-  test('记忆 objectRefs 产出对象引用边，entities 不会隐式指向 AOCI', () {
+  test('记忆 objectRefs 产出对象引用边，entities 不会隐式指向项目文件', () {
     final AssistantMemoryGraphSnapshot graph =
         AssistantMemoryGraphSnapshot.fromRecords(
           modules: const <AssistantMemoryModule>[],
@@ -566,7 +568,7 @@ void main() {
               project: 'p1',
               objectRefs: <String>[
                 'code:lib/editor.go',
-                'database://primary/public/store',
+                'code:lib/store.go',
                 ' ',
               ],
               entities: <String>['code:lib/implicit.go'],
@@ -582,18 +584,22 @@ void main() {
     expect(
       edges,
       containsAll(<(String, String, String)>[
-        ('memory:linked', 'aoci:code:lib/editor.go', '对象引用'),
-        ('memory:linked', 'aoci:database://primary/public/store', '对象引用'),
+        ('memory:linked', 'object:code:lib/editor.go', '对象引用'),
+        ('memory:linked', 'object:code:lib/store.go', '对象引用'),
       ]),
     );
     expect(
       edges,
-      isNot(contains(('memory:linked', 'aoci:code:lib/implicit.go', '对象引用'))),
+      isNot(contains(('memory:linked', 'object:code:lib/implicit.go', '对象引用'))),
     );
     expect(
       edges,
       isNot(
-        contains(('memory:unassigned', 'aoci:code:lib/unassigned.go', '对象引用')),
+        contains((
+          'memory:unassigned',
+          'object:code:lib/unassigned.go',
+          '对象引用',
+        )),
       ),
       reason: '没有项目归属的记忆不能生成对象引用边',
     );
@@ -622,8 +628,8 @@ void main() {
     expect(
       _edgeKeys(graph),
       containsAll(<(String, String, String)>[
-        ('module:p1/研发', 'aoci:code:lib/dev.go', '模块归类'),
-        ('module:p1/运营', 'aoci:code:lib/ops.go', '模块归类'),
+        ('module:p1/研发', 'object:code:lib/dev.go', '模块归类'),
+        ('module:p1/运营', 'object:code:lib/ops.go', '模块归类'),
       ]),
     );
   });

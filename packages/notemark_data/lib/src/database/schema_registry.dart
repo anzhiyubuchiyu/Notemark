@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS registry_meta (
 /// 全局设置与凭据库 Schema（user-settings.db）。
 ///
 /// `assistant_preferences` 存助手的非密钥键值配置（供应商参数、系统提示词）；
-/// 版本 2 起创建，旧库打开时按 [settingsSchemaVersion] 补齐。
+/// 按 [settingsSchemaVersion] 创建并校验版本。
 const List<String> settingsSchema = <String>[
   '''
 CREATE TABLE IF NOT EXISTS user_settings_records (

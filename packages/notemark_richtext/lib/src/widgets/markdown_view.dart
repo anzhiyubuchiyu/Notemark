@@ -1537,7 +1537,8 @@ class _WholeTableSelectionContainerState
     }
     final HardwareKeyboard keyboard = HardwareKeyboard.instance;
     final LogicalKeyboardKey key = event.logicalKey;
-    if (keyboard.isControlPressed && key == LogicalKeyboardKey.keyC) {
+    if (keyboard.isControlPressed &&
+        (key == LogicalKeyboardKey.keyC || key == LogicalKeyboardKey.insert)) {
       final String? text = _delegate.getSelectedContent()?.plainText;
       if (text != null && text.isNotEmpty) {
         unawaited(Clipboard.setData(ClipboardData(text: text)));
@@ -1663,14 +1664,21 @@ class _WholeTableSelectionContainerState
           _tapDownPosition = null;
           _tapMoved = false;
         },
-        child: SelectionContainer(
-          delegate: _delegate,
-          child: widget.builder(
-            context,
-            _selected,
-            _selectedCells,
-            _delegate.cells,
-            _cellHighlight,
+        // 只有格内键盘选字由表格持焦；鼠标拖选由外层共享选区提供。
+        child: WindowsTextSelectionBridge.wrap(
+          changes: Listenable.merge([_caretFocusNode, _cellHighlight]),
+          selectedText: () => _caretFocusNode.hasPrimaryFocus
+              ? _delegate.getSelectedContent()?.plainText
+              : null,
+          child: SelectionContainer(
+            delegate: _delegate,
+            child: widget.builder(
+              context,
+              _selected,
+              _selectedCells,
+              _delegate.cells,
+              _cellHighlight,
+            ),
           ),
         ),
       ),

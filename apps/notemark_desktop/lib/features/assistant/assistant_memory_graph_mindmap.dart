@@ -82,9 +82,9 @@ const Set<String> _memoryKinds = <String>{
 
 /// 认知对象节点类型。
 const Set<String> _cognitionKinds = <String>{
-  'aoci',
-  'aoci-code',
-  'aoci-database',
+  'object',
+  'code-file',
+  'code-symbol',
 };
 
 /// 归属类关系：边的两端就是父子。
@@ -1450,8 +1450,8 @@ String _iconOf(MemoryGraphMindMapNode node) {
   if (node.kind == 'entity') return 'tag';
   if (_cognitionKinds.contains(node.kind)) {
     return switch (node.kind) {
-      'aoci-code' => 'code',
-      'aoci-database' => 'database',
+      'code-file' => 'code',
+      'code-symbol' => 'function-square',
       _ => 'package',
     };
   }

@@ -725,7 +725,6 @@ class AssistantSubAgentRegistry {
       );
     }
     run.eventSequence = run.events.isEmpty ? -1 : run.events.last.sequence;
-    // 旧快照没有该字段：整段历史都算上一轮，运行中不把尾巴并回流式时间线。
     run.historyStart =
         (data['historyStart'] as num?)?.toInt() ?? run.history.length;
     run.result = AssistantSubAgentResult(

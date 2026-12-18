@@ -510,7 +510,7 @@ class _AssistantPermissionPanelState extends State<AssistantPermissionPanel> {
       const SizedBox(width: AppSpacing.xs + 2),
       Expanded(
         child: Text(
-          '记忆库包含记忆与记忆模块；项目认知（AOCI）不在此范围。',
+          '记忆库包含记忆与记忆模块；项目认知不在此范围。',
           style: _metaStyle(theme, colors).copyWith(
             fontWeight: FontWeight.w400,
             color: colors.onSurfaceVariant.withValues(alpha: 0.85),

@@ -113,6 +113,7 @@ String assistantAnalysisActionLabel(String toolName) =>
       'find' => '查找文件',
       'ls' => '浏览目录',
       'bash' || 'powershell' => '执行命令',
+      'terminal_send' => '终端',
       'write' => '写入文件',
       'edit' => '编辑文件',
       _ => toolName,
@@ -222,7 +223,7 @@ String _stepIcon(String toolName) => switch (toolName.toLowerCase()) {
   'grep' || 'find' => 'search',
   'ls' => 'folder',
   'write' || 'edit' => 'pencil',
-  'bash' || 'powershell' => 'terminal',
+  'bash' || 'powershell' || 'terminal_send' => 'terminal',
   _ => 'wrench',
 };
 
@@ -785,7 +786,7 @@ class _AssistantAnalysisStepState extends State<_AssistantAnalysisStep> {
     final _AnalysisStepDerived derived = _derivedFor(_expanded);
     final String summary = derived.summary;
     final bool canExpand = derived.canExpand;
-    final bool failed = !thinking && (activity?.status.contains('失败') ?? false);
+    final bool failed = !thinking && isFailedToolStatus(activity?.status ?? '');
     // 参数与结果：工具行展开后显示的具体内容（折叠态为空串，不构造大字符串）。
     final String arguments = derived.arguments;
     final String result = derived.result;
@@ -1152,6 +1153,9 @@ class _AnalysisStepDerived {
 
 /// 工具步骤的一行摘要：按工具取参数里的第一个有意义值，缺失时退回结果首行。
 String _toolStepSummary(AssistantActivity activity) {
+  if (activity.toolName == 'terminal_send' && activity.status.isNotEmpty) {
+    return activity.status;
+  }
   final Map<String, Object?> args = _arguments(activity.argumentsJson);
   for (final String key in _summaryKeys(activity.toolName)) {
     final String value = _scalarText(args[key]);

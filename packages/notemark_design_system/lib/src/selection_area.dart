@@ -105,8 +105,14 @@ class _NotemarkSelectionAreaState extends State<NotemarkSelectionArea> {
   /// 没有选区时什么都不做，避免每次点击都白算一遍几何。落点在选中文字上
   /// （含跨段的选区框）不清：那是用户点选或重新拖选的起点，清了会打断操作。
   /// 只在按下这一刻判断一次，拖动过程中不再介入。
+  ///
+  /// 右键（次级按键）一律不清：它只用于弹出「复制 / 全选」菜单，菜单要作用在
+  /// 当前选区上。可见高亮按整行绘制，而命中的是紧贴字形框，右键落在行距、行尾
+  /// 这些视觉上已选中、却不在字形框内的位置时，若仍按「点在外面」处理，会把用户
+  /// 刚拖好的选区清掉，随后的复制只能拿到空内容。
   void _handleGlobalPointerDown(PointerDownEvent event) {
     if (!mounted || !_hasSelection) return;
+    if (event.buttons & kSecondaryButton != 0) return;
     final SelectionAreaState? area = _areaKey.currentState;
     if (area == null) return;
     if (_isPointInSelection(event.position)) return;

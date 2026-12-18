@@ -6,6 +6,8 @@
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 
+#include <windows.h>
+
 #include <memory>
 #include <string>
 
@@ -21,7 +23,7 @@
 // 立刻拿得到，不依赖本进程再被调度。
 class ClipboardWriter {
  public:
-  explicit ClipboardWriter(flutter::BinaryMessenger* messenger);
+  ClipboardWriter(flutter::BinaryMessenger* messenger, HWND owner);
   ~ClipboardWriter();
 
   ClipboardWriter(const ClipboardWriter&) = delete;
@@ -33,8 +35,9 @@ class ClipboardWriter {
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 
   // 写入纯文本与 HTML；返回是否成功。
-  static bool Write(const std::string& text, const std::string& html);
+  bool Write(const std::string& text, const std::string& html);
 
+  const HWND owner_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
 };
 

@@ -646,7 +646,7 @@ int _labelPriority(
   return switch (kind) {
     'project' => 3,
     'module' => 2,
-    'entity' || 'aoci' || 'aoci-code' || 'aoci-database' => 0,
+    'entity' || 'object' || 'code-file' || 'code-symbol' => 0,
     _ => 1,
   };
 }
@@ -1066,7 +1066,7 @@ class _MemoryGraphPainter extends CustomPainter {
             to.node.id == effectiveSelected;
         final Color color = switch (edge.relation) {
           '对象引用' => colors.tertiary,
-          'AOCI 强关系' => colors.primary,
+          '调用' => colors.primary,
           _ when focused => colors.primary,
           _ => colors.onSurfaceVariant,
         };
@@ -1114,8 +1114,8 @@ class _MemoryGraphPainter extends CustomPainter {
       final Color color = executing
           ? colors.tertiary
           : switch (node.kind) {
-              'module' || 'project' || 'fact' || 'aoci-code' => colors.primary,
-              'preference' || 'entity' || 'aoci-database' => colors.tertiary,
+              'module' || 'project' || 'fact' || 'code-file' => colors.primary,
+              'preference' || 'entity' || 'code-symbol' => colors.tertiary,
               _ => colors.onSurfaceVariant,
             };
       final double r = radius(item);
@@ -1184,7 +1184,7 @@ class _MemoryGraphPainter extends CustomPainter {
   ) {
     final Paint fill = Paint()..color = color;
     switch (kind) {
-      case 'aoci-code':
+      case 'code-file':
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromCircle(center: position, radius: radius),
@@ -1192,7 +1192,7 @@ class _MemoryGraphPainter extends CustomPainter {
           ),
           fill,
         );
-      case 'aoci-database' || 'entity':
+      case 'code-symbol' || 'entity':
         canvas.drawPath(
           Path()
             ..moveTo(position.dx, position.dy - radius)

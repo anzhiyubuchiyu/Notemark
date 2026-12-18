@@ -150,7 +150,7 @@ void main() {
 
     final Map<String, dynamic> replaced = await call(
       executor,
-      'replace_all',
+      'replace_text',
       <String, dynamic>{'id': 'n1', 'oldText': '第三段', 'newText': '结尾'},
     );
     expect(replaced['changed'], isTrue);

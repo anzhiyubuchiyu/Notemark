@@ -15,6 +15,7 @@ import '../assistant/assistant_service.dart';
 import '../library/theme_library.dart';
 import '../shell/desktop_destination_menu.dart';
 import 'ai_settings_page.dart';
+import 'codebase_index_panel.dart';
 
 /// 设置分区。
 enum SettingsSection { appearance, editor, ai, window, data }
@@ -916,6 +917,8 @@ class _SettingsBody extends ConsumerWidget {
               '每个空间拥有独立的数据库与附件目录；切换空间即切换整套数据，'
               '磁盘上的文件不会被应用删除。',
         ),
+        const SizedBox(height: AppSpacing.xl),
+        const CodebaseIndexPanel(),
       ],
     );
   }

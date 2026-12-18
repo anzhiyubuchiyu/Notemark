@@ -35,7 +35,7 @@ void main() {
       capabilities = params['capabilities'] as Map<String, dynamic>;
     }
     if (request['method'] == 'tools/call' &&
-        params['name'] == 'aoci_maintain') {
+        params['name'] == 'request_approval') {
       final Map<String, dynamic> arguments =
           params['arguments'] as Map<String, dynamic>;
       final String scenario = arguments['scenario'] as String;
@@ -51,7 +51,7 @@ void main() {
         return;
       }
       // 服务端和客户端可以同时使用相同的数字 ID。
-      final Object serverId = scenario == 'approve' ? 'aoci-form' : id;
+      final Object serverId = scenario == 'approve' ? 'review-form' : id;
       approvals[serverId] = id as int;
       send(<String, dynamic>{
         'id': serverId,

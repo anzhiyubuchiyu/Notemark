@@ -132,6 +132,7 @@ String resolveWindowsExecutable(
 class AssistantMcpStdioTransport implements AssistantMcpTransport {
   AssistantMcpStdioTransport({
     required this.command,
+    this.workingDirectory,
     this.arguments = const <String>[],
     this.environment,
     this.timeout = const Duration(seconds: 30),
@@ -139,6 +140,7 @@ class AssistantMcpStdioTransport implements AssistantMcpTransport {
   });
 
   final String command;
+  final String? workingDirectory;
   final List<String> arguments;
   final Map<String, String>? environment;
   final Duration timeout;
@@ -174,6 +176,7 @@ class AssistantMcpStdioTransport implements AssistantMcpTransport {
       process = await Process.start(
         executable,
         arguments,
+        workingDirectory: workingDirectory,
         environment: environment,
         runInShell:
             Platform.isWindows &&
@@ -298,8 +301,8 @@ class AssistantMcpStdioTransport implements AssistantMcpTransport {
       'error': <String, dynamic>{'code': code, 'message': message},
     });
 
-    // 在同一会话中，服务器使用独立的 JSON-RPC 请求 ID。旧版表单
-    // 无父请求 ID，只有唯一待完成的工具调用可作为关联上下文。
+    // 在同一会话中，服务器使用独立的 JSON-RPC 请求 ID。表单没有父请求 ID，
+    // 只有唯一待完成的工具调用可作为关联上下文。
     final int? toolCallId = _pendingToolCalls.singleOrNull;
     final AssistantMcpElicitationHandler? handler = onElicitation;
     try {

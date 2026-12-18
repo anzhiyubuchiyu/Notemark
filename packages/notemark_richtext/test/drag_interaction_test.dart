@@ -1073,22 +1073,19 @@ void main() {
     final Offset origin =
         editable!.localToGlobal(Offset.zero) -
         tester.getTopLeft(find.byKey(const ValueKey<String>('sel-cap')));
-    // 选区底色是偏蓝紫的浅色：蓝通道明显高于红通道，且整体不太暗。
-    bool isSelectionish(int rgb) {
-      final int r = (rgb >> 16) & 0xFF;
-      final int b = rgb & 0xFF;
-      return b - r > 8 && b > 180;
-    }
+    final int selectionRgb = AppSelectionStyle.blockSurfaceFill(
+      tester.element(find.byType(NotemarkRichTextEditor)),
+    ).toARGB32() & 0xFFFFFF;
 
     for (int i = 0; i < boxes.length; i++) {
       final Rect box = boxes[i];
-      // 每条真实行都取若干采样点（避开字形本身落在底色上的像素）。
+      // 逐像素检查行中心，避免在较短的末行只采到字形。
       final int y = (origin.dy + box.center.dy).round();
       final int x0 = (origin.dx + box.left + 3).round();
       final int x1 = (origin.dx + box.right - 3).round();
       int hits = 0;
-      for (int x = x0; x <= x1; x += 6) {
-        if (isSelectionish(pixelAt(x, y))) hits++;
+      for (int x = x0; x <= x1; x++) {
+        if (pixelAt(x, y) == selectionRgb) hits++;
       }
       expect(hits, greaterThan(0), reason: '第 $i 行（中心 y=$y）应落在选区色上，末行也需要完整高亮');
     }

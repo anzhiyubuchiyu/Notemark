@@ -403,16 +403,11 @@ class AssistantTerminalRow extends StatelessWidget {
         : failed
         ? scheme.error
         : scheme.tertiary;
-    final String statusLabel = switch (session.status) {
-      TerminalSessionStatus.running => '运行中',
-      TerminalSessionStatus.starting => '启动中',
-      TerminalSessionStatus.failed => '启动失败',
-      TerminalSessionStatus.exited => '已退出',
-    };
+    final String statusLabel = session.statusLabel;
     final String detail =
         '终端 · ${session.kindLabel} · $statusLabel'
         '${running ? ' · ${formatElapsed(session.elapsedMs)}' : ''}'
-        '${session.userControlled ? ' · 用户接管' : ''}';
+        '${session.userControlled ? ' · 用户控制 · AI 可查看' : ''}';
     final Widget row = Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
       child: Row(
@@ -457,10 +452,10 @@ class AssistantTerminalRow extends StatelessWidget {
           ),
           const SizedBox(width: 4),
           AssistantPanelIconButton(
-            icon: 'square',
-            tooltip: '关闭后台终端',
-            onPressed: onStop,
-            danger: true,
+            icon: session.userControlled ? 'unlink' : 'square',
+            tooltip: session.userControlled ? '断开 AI 关联' : '关闭后台终端',
+            onPressed: session.userControlled ? session.releaseToUser : onStop,
+            danger: session.agentControlled,
             dimension: 24,
             size: 12,
           ),
@@ -468,7 +463,8 @@ class AssistantTerminalRow extends StatelessWidget {
       ),
     );
     return Semantics(
-      label: '后台终端 ${session.title}，$statusLabel，可关闭',
+      label:
+          '后台终端 ${session.title}，$statusLabel，${session.userControlled ? '断开 AI 关联' : '可关闭'}',
       child: onOpen == null
           ? row
           : InkWell(

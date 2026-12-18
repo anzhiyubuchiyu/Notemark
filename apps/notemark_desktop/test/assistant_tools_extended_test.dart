@@ -97,7 +97,7 @@ void main() {
     final String todoId = todo['id'] as String;
     final Map<String, dynamic> updatedTodo = await call(
       executor,
-      'write_todo',
+      'todo_update',
       {'id': todoId, 'title': '改标题', 'completed': true},
     );
     expect(updatedTodo['title'], '改标题');
@@ -155,7 +155,7 @@ void main() {
 
     final Map<String, dynamic> partial = await call(
       executor,
-      'write_todos',
+      'todo_update',
       <String, dynamic>{
         'ids': <String>[first, first, second, 'missing-todo'],
         'completed': true,

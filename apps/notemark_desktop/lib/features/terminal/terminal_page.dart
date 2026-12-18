@@ -179,8 +179,10 @@ class _SessionToolbar extends StatelessWidget {
     };
     final owner = session.agentControlled
         ? 'AI 控制 · 只读'
+        : session.isAgentOwned
+        ? '用户控制 · AI 可查看'
         : session.origin == TerminalOrigin.agent
-        ? '用户控制中'
+        ? '用户独立控制'
         : '';
     final label = owner.isEmpty ? statusLabel : '$statusLabel · $owner';
     return Container(
@@ -259,12 +261,18 @@ class _SessionToolbar extends StatelessWidget {
               if (session.agentControlled &&
                   (!session.hasEnded || session.isSsh))
                 Tooltip(
-                  message: '当前只读。接管后 AI 仅可查看，正在运行的程序会继续执行。',
+                  message: '接管后程序继续运行，AI 仍可查看屏幕。可随时断开 AI 关联。',
                   child: FilledButton(
                     key: const ValueKey<String>('terminal-take-over'),
                     onPressed: session.markUserControl,
                     child: const Text('接管'),
                   ),
+                ),
+              if (session.userControlled && session.isAgentOwned)
+                IconButton(
+                  tooltip: '断开 AI 关联',
+                  onPressed: session.releaseToUser,
+                  icon: const LucideIcon('unlink', size: 16),
                 ),
               if (session.userControlled &&
                   session.isSsh &&

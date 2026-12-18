@@ -143,7 +143,7 @@ int _fallbackLevel(AssistantMemoryGraphNode node) => switch (node.kind) {
   'module' => 1,
   'memory' || 'fact' || 'preference' || 'decision' => 2,
   'entity' => 3,
-  'aoci' || 'aoci-code' || 'aoci-database' => 2,
+  'object' || 'code-file' || 'code-symbol' => 2,
   // 其它类型按记忆层兜底：图谱里的节点类型只有上面几类，这里只防新增类型漏配。
   _ => 2,
 };

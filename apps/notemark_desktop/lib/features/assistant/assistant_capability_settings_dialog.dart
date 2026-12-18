@@ -109,6 +109,7 @@ class _AssistantCapabilitySettingsViewState
   /// 设置页只列全局与自定义根；工作区技能由会话按当前目录自动发现，不在
   /// 这里配置，但清单里仍标出它来自工作区，避免「自动」变成看不见。
   String _sourceOf(AssistantSkill skill) {
+    if (skill.builtIn) return '内置';
     final String path = _pathKeyForSource(skill.path);
     for (final String root in widget.service.defaultSkillRoots) {
       final String key = _pathKeyForSource(root);
@@ -173,13 +174,17 @@ class _AssistantCapabilitySettingsViewState
 
   Future<void> _load() async {
     try {
-      final AssistantSkillDiscoveryResult catalog =
-          await const AssistantSkillCatalog().discover(
-            _effectiveRoots,
-            disabledPaths: _disabled,
-          );
+      final catalog = await widget.service.skillCatalog.discover(
+        _effectiveRoots,
+      );
       if (mounted) {
         setState(() {
+          for (final skill in catalog.skills.where((item) => item.builtIn)) {
+            _disabled.removeWhere(
+              (path) =>
+                  _pathKeyForSource(path) == _pathKeyForSource(skill.path),
+            );
+          }
           _catalog = catalog;
           _error = null;
         });
@@ -191,7 +196,7 @@ class _AssistantCapabilitySettingsViewState
 
   Future<void> _read(AssistantSkill skill) async {
     try {
-      final String text = await const AssistantSkillCatalog().read(
+      final String text = await widget.service.skillCatalog.read(
         skill.path,
         roots: _effectiveRoots,
       );
@@ -377,7 +382,7 @@ class _AssistantCapabilitySettingsViewState
   Widget _skillRow(BuildContext context, AssistantSkill skill) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final bool enabled = !_disabled.contains(skill.path);
+    final bool enabled = skill.builtIn || !_disabled.contains(skill.path);
     final String source = _sourceOf(skill);
     final AppTone tone = _toneOfSource(source);
     final String description = skill.description.trim();
@@ -461,11 +466,19 @@ class _AssistantCapabilitySettingsViewState
             onPressed: () => _read(skill),
             icon: const LucideIcon('file-text', size: 16),
           ),
-          const SizedBox(width: AppSpacing.xs),
-          Checkbox(
-            value: enabled,
-            onChanged: (bool? value) => _toggle(skill.path, value),
-          ),
+          if (skill.builtIn)
+            const Tooltip(
+              message: '随应用提供，始终启用',
+              child: Padding(
+                padding: EdgeInsets.all(AppSpacing.sm),
+                child: LucideIcon('lock', size: 16),
+              ),
+            )
+          else
+            Checkbox(
+              value: enabled,
+              onChanged: (bool? value) => _toggle(skill.path, value),
+            ),
         ],
       ),
     );
@@ -614,13 +627,16 @@ class _AssistantCapabilitySettingsViewState
     final List<AssistantSkill> skills = knownSkills
         .where(
           (AssistantSkill skill) =>
-              '${skill.name} ${skill.description} ${skill.path}'
+              '${_sourceOf(skill)} ${skill.name} ${skill.description} ${skill.path}'
                   .toLowerCase()
                   .contains(query),
         )
         .toList();
     final int enabledSkills = knownSkills
-        .where((AssistantSkill skill) => !_disabled.contains(skill.path))
+        .where(
+          (AssistantSkill skill) =>
+              skill.builtIn || !_disabled.contains(skill.path),
+        )
         .length;
     final preview = _toolConfig;
     final int enabledTools = desktopToolSpecs

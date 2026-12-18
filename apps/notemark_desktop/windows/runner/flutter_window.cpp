@@ -1,5 +1,6 @@
 #include "flutter_window.h"
 
+#include <commctrl.h>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -106,10 +107,15 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
-  SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  const HWND view = flutter_controller_->view()->GetNativeWindow();
+  // SetChildContent 把键盘焦点交给子窗口；顶层消息处理器看不到它的按键。
+  if (!::SetWindowSubclass(view, ViewProc, 0, reinterpret_cast<DWORD_PTR>(this))) {
+    return false;
+  }
+  SetChildContent(view);
   // 剪贴板写入通道：一次原子写入纯文本与 HTML（见 clipboard_writer.h）。
   clipboard_writer_ = std::make_unique<ClipboardWriter>(
-      flutter_controller_->engine()->messenger());
+      flutter_controller_->engine()->messenger(), view);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -184,18 +190,11 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  // 软件注入的复制按键在进入 Flutter 之前就丢掉：外部取词工具靠替用户按
-  // Ctrl+C 读选区，认不出来源就会时灵时不灵。
-  if (ShouldDropSimulatedCopy(message, wparam)) {
-    return 0;
-  }
-
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
-        flutter_controller_->HandleTopLevelWindowProc(
-            hwnd, message, wparam, NormalizeKeyboardMessage(message, wparam,
-                                                            lparam));
+        flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
+                                                       lparam);
     if (result) {
       return *result;
     }
@@ -210,26 +209,31 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
 }
 
-bool FlutterWindow::ShouldDropSimulatedCopy(UINT const message,
-                                            WPARAM const wparam) {
-  switch (message) {
-    case WM_KEYDOWN:
-    case WM_SYSKEYDOWN:
-    case WM_KEYUP:
-    case WM_SYSKEYUP:
-    case WM_CHAR:
-    case WM_SYSCHAR:
-      break;
-    default:
-      return false;
+LRESULT CALLBACK FlutterWindow::ViewProc(HWND hwnd, UINT message, WPARAM wparam,
+                                         LPARAM lparam, UINT_PTR id,
+                                         DWORD_PTR ref_data) {
+  if (message == WM_NCDESTROY) {
+    ::RemoveWindowSubclass(hwnd, ViewProc, id);
   }
-  // Flutter 判断 Ctrl 是否按下读的是系统按键状态，注入的 Control 同样会
-  // 反映在这里；来源靠 GetCurrentInputMessageSource 区分。
-  const bool control_down = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
-  INPUT_MESSAGE_SOURCE source = {};
-  const bool injected =
-      SUCCEEDED(::GetCurrentInputMessageSource(&source)) &&
-      source.originId == IMO_INJECTED;
-  return simulated_copy_gate_.ShouldDrop(message, wparam, control_down,
-                                         injected);
+  if ((message >= WM_KEYFIRST && message <= WM_KEYLAST) ||
+      message == WM_KILLFOCUS) {
+    auto* self = reinterpret_cast<FlutterWindow*>(ref_data);
+    INPUT_MESSAGE_SOURCE source = {};
+    const bool injected_ctrl_only =
+        message == WM_KEYDOWN && wparam == 'C' &&
+        ::GetCurrentInputMessageSource(&source) &&
+        source.originId == IMO_INJECTED && ::GetKeyState(VK_CONTROL) < 0 &&
+        ::GetKeyState(VK_SHIFT) >= 0 && ::GetKeyState(VK_MENU) >= 0 &&
+        ::GetKeyState(VK_LWIN) >= 0 && ::GetKeyState(VK_RWIN) >= 0;
+    const auto action = self->copy_shortcut_.Translate(message, wparam,
+                                                        injected_ctrl_only);
+    if (action == CopyShortcut::Action::kConsume) return 0;
+    if (action == CopyShortcut::Action::kInsert) {
+      // 物理键与逻辑键必须一致；清掉 C 的扫描码和扩展位，按 Insert 重算。
+      wparam = VK_INSERT;
+      lparam &= ~static_cast<LPARAM>(0x01FF0000);
+    }
+    lparam = self->NormalizeKeyboardMessage(message, wparam, lparam);
+  }
+  return ::DefSubclassProc(hwnd, message, wparam, lparam);
 }

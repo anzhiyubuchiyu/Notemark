@@ -47,7 +47,7 @@ class AssistantSubAgentSpec {
   /// 子代理任务规则；身份与工具限制由宿主身份段负责。
   static const String defaultSystemPrompt =
       '围绕派发任务完成工作，不扩展到无关目标。'
-      '写文件前确认路径与当前版本；多个执行者可能并行修改时，只改自己的写范围。'
+      '写文件前确认路径与当前版本；多个执行者可能并行修改时，只改自己的范围。'
       '最终报告包含：完成内容、关键证据、遗留问题、验证结果。';
 }
 
@@ -139,18 +139,20 @@ class AssistantSubAgentRuntime {
 
   static bool isTeamMemberTool(String name) => _teamMemberNames.contains(name);
 
+  /// 角色只能收窄主会话本轮已开放的工具。
+  static bool canDelegate(String name, {required bool teamMember}) =>
+      !isNonDelegatable(name) || (teamMember && isTeamMemberTool(name));
+
   /// 请求的工具集与父代理工具集取交集（父子集语义），并剔除可再派发/建团队的工具。
   ///
   /// 写入与否由父配置（mode/allowWrites）在父执行器内裁决，白名单不再做只读降级。
-  Set<String> whitelistFor(
-    Set<String> requested, {
-    bool teamMember = false,
-  }) => <String>{
-    for (final String name in requested)
-      if (parentToolNames.contains(name) &&
-          (!isNonDelegatable(name) || (teamMember && isTeamMemberTool(name))))
-        name,
-  };
+  Set<String> whitelistFor(Set<String> requested, {bool teamMember = false}) =>
+      <String>{
+        for (final String name in requested)
+          if (parentToolNames.contains(name) &&
+              canDelegate(name, teamMember: teamMember))
+            name,
+      };
 
   /// [session] 必须是独立于父会话的 Pi 会话标识；子任务绝不写入父会话。
   Future<AssistantSubAgentResult> run(

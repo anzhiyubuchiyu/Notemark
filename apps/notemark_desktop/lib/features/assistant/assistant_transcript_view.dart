@@ -572,6 +572,16 @@ class _AssistantTranscriptViewState extends State<AssistantTranscriptView> {
   /// 因此不会对同一条消息给出两种外观。
   Widget _insertedEntry(AssistantMessage message) {
     if (message.isAgentNotice) return _agentNoticeEntry(message);
+    // 运行中到达的会话级提示（压缩回执、能力变更）与历史里同一种居中提示行：
+    // 位置就是到达时刻，前后两段输出自然分开。
+    if (message.isCompactionNotice) {
+      return _centered(AssistantSessionNoticeLine(message: message));
+    }
+    if (message.isCapabilityNotice) {
+      return _centered(
+        AssistantSessionNoticeLine(message: message, icon: 'wrench'),
+      );
+    }
     final Widget Function(AssistantMessage message)? steerBuilder =
         widget.steerBuilder;
     if (message.isSteer && steerBuilder != null) {

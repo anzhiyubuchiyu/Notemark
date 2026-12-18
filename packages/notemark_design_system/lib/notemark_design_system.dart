@@ -24,3 +24,4 @@ export 'src/tabs.dart';
 export 'src/theme.dart';
 export 'src/theme_profile.dart';
 export 'src/tokens.dart';
+export 'src/windows_text_selection_bridge.dart';

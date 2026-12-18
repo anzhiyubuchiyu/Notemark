@@ -36,7 +36,6 @@ import 'assistant_settings_dialogs.dart';
 import 'assistant_turn_runner.dart';
 import 'assistant_user_question_dialog.dart';
 import 'assistant_worklist_card.dart';
-import 'assistant_aoci_dialog.dart';
 import '../workbench/workbench_controller.dart';
 
 import 'assistant_preferences_dialog.dart';
@@ -1563,15 +1562,6 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
         continueGoal: true,
         projectId: widget.projectId,
         cancellation: cancellation,
-        onAociElicitation: (params) async {
-          if (!mounted ||
-              cancellation.isCancelled ||
-              ref.read(activeSpaceProvider)?.id != spaceId ||
-              _conversationId != conversationId) {
-            return <String, dynamic>{'action': 'cancel'};
-          }
-          return showAociApproval(context, params);
-        },
       );
       // 运行托管在服务层：页面只订阅快照，关闭标签页不会中断生成。
       _attachTurnRunner(runner);
@@ -3794,7 +3784,7 @@ class _PendingQueueRow extends StatelessWidget {
 
 /// 子代理 / 团队成员共用的 Agent 运行详情弹窗。
 ///
-/// 运行入口已移除；子代理派发统一由主对话工具与团队面板管理。
+/// 子代理派发由主对话工具与团队面板管理。
 /// 列表与详情由 [AssistantAgentRunsPanel] 统一承载，团队面板的成员详情
 /// 也从这里进入，避免出现两套并行的运行详情面板。
 class AssistantSubAgentDialog extends StatelessWidget {

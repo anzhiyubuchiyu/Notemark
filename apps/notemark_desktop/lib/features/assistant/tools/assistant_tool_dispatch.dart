@@ -430,14 +430,13 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
           'outline': _outline(outlineState.document),
         });
       case 'replace_text':
-      case 'replace_all':
         final String oldText = (args['oldText'] as String?) ?? '';
         final String newText = (args['newText'] as String?) ?? '';
         if (oldText.isEmpty) return '替换失败：oldText 不能为空。';
         return await _editText(
           content,
           args,
-          (String before) => call.name == 'replace_all' || args['all'] == true
+          (String before) => args['all'] == true
               ? before.replaceAll(oldText, newText)
               : before.replaceFirst(oldText, newText),
         );
@@ -454,9 +453,6 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
           return _toolError('web_page', error);
         }
       case 'todo_update':
-      case 'write_todo':
-      case 'write_todos':
-      case 'set_todo_completed':
         final String todoWriteId = (args['id'] as String?) ?? '';
         final Set<String> seenTodoIds = <String>{};
         final List<String> todoWriteIds = <String>[
@@ -801,15 +797,13 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
         }
         return jsonEncode(committed.toJson());
       case 'worklist_write':
-      case 'todo_write':
         final String worklistConversation = conversationId ?? '';
         if (worklistConversation.isEmpty) {
           return '更新工作清单失败：当前没有会话。';
         }
         final List<AssistantWorkItem> workItems = <AssistantWorkItem>[
           for (final Object? item
-              in (args['items'] ?? args['todos']) as List<dynamic>? ??
-                  <dynamic>[])
+              in (args['items'] as List<dynamic>?) ?? <dynamic>[])
             if (item is Map<String, dynamic>) AssistantWorkItem.fromJson(item),
         ];
         final String? worklistError = const AssistantGoalGuard()
@@ -1085,10 +1079,26 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
         }
         final List<MemoryModuleEntry> modules;
         try {
-          modules = MemoryModuleInit.parse(
+          final parsed = MemoryModuleInit.parse(
             args['modules'],
-            objectIds: await _indexObjectIds(aiDatabase, moduleProject),
+            objectLimit: null,
           );
+          final valid = await _validRefs(
+            aiDatabase,
+            moduleProject,
+            parsed.expand((m) => m.objectRefs),
+          );
+          modules = [
+            for (final m in parsed)
+              (
+                name: m.name,
+                summary: m.summary,
+                objectRefs: m.objectRefs
+                    .where(valid.contains)
+                    .take(MemoryModuleInit.maxObjectsPerModule)
+                    .toList(),
+              ),
+          ];
         } on MemoryModuleInitException catch (error) {
           // 校验失败整份拒绝：返回可重试的结构化错误，让模型按提示修正后重交。
           return jsonEncode(<String, dynamic>{
@@ -1150,7 +1160,7 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
           ],
         });
       case 'skill':
-        return await const AssistantSkillCatalog().readByName(
+        return await skillCatalog.readByName(
           (args['name'] as String?) ?? '',
           roots: skillRoots,
           disabledPaths: disabledSkillPaths,
@@ -1625,6 +1635,12 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
             return _subAgentError('tasks 中每项都必须是任务对象。');
           }
           final tasks = rawTasks.cast<Map<String, dynamic>>();
+          if (!hasValidSubAgentFields(
+            args,
+            tasks: action == 'delegate' ? tasks : const [],
+          )) {
+            return _subAgentError('派发参数超出工具定义。子代理自动继承主代理本轮权限。');
+          }
           for (final Map<String, dynamic> task in tasks) {
             final body = task['task'];
             if (body is! String || body.trim().isEmpty) {
@@ -1722,12 +1738,10 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
             });
           }
           // 常驻成员由团队收件箱唤醒，使用自己的会话与团队权限。
-          if (persistent &&
-              (args['allowed_tools'] != null || forkFrom != null)) {
+          if (persistent && forkFrom != null) {
             return jsonEncode(<String, dynamic>{
               'ok': false,
-              'error':
-                  '常驻成员沿用团队权限和自己的会话。指定 allowed_tools 或 fork_from 时请用临时子代理。',
+              'error': '常驻成员使用自己的会话。指定 fork_from 时请用临时子代理。',
               'code': 'invalid_persistent',
               'retriable': false,
             });
@@ -1748,13 +1762,20 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
               'retriable': false,
             });
           }
+          final allowed = Set<String>.unmodifiable(
+            subAgentToolNames.where(
+              (name) => AssistantSubAgentRuntime.canDelegate(
+                name,
+                teamMember: persistent,
+              ),
+            ),
+          );
           // 先验证整批，区分在途复用、批内重复与真正的新运行，再统一检查额度。
           final plan =
               <
                 ({
                   String body,
                   String? name,
-                  Set<String> allowed,
                   List<String> attachments,
                   String? reusable,
                   int? duplicate,
@@ -1763,34 +1784,6 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
           final firstIndex = <String, int>{};
           for (final Map<String, dynamic> task in tasks) {
             final String body = task['task'] as String;
-            final Object? rawAllowed = task['allowed_tools'];
-            // 模型可能把数组传成字符串：显式校验并给出可修正的错误，
-            // 避免运行期类型异常被兜成不可读的 isError。
-            if (rawAllowed != null &&
-                (rawAllowed is! List ||
-                    rawAllowed.any((Object? item) => item is! String))) {
-              return jsonEncode(<String, dynamic>{
-                'ok': false,
-                'error': 'allowed_tools 必须是字符串数组。请勿重试同一参数。',
-                'retriable': false,
-              });
-            }
-            final Set<String> allowed = rawAllowed == null
-                ? <String>{
-                    for (final String name
-                        in subAgentToolNames.isEmpty
-                            ? <String>{
-                                for (final AssistantTool tool
-                                    in desktopAssistantTools)
-                                  tool.name,
-                              }
-                            : subAgentToolNames)
-                      if (!AssistantSubAgentRuntime.isNonDelegatable(name) ||
-                          (persistent &&
-                              AssistantSubAgentRuntime.isTeamMemberTool(name)))
-                        name,
-                  }
-                : (rawAllowed as List).cast<String>().toSet();
             // 同一轮内相同任务、相同授权、相同附件且仍在运行的子代理直接复用，
             // 避免模型重试产生重复会话。
             final List<String> attachmentIds = <String>[
@@ -1811,13 +1804,11 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
                   );
             final key = jsonEncode([
               body.trim(),
-              allowed.toList()..sort(),
               attachmentIds.toList()..sort(),
             ]);
             plan.add((
               body: body,
               name: (task['name'] as String?)?.trim(),
-              allowed: allowed,
               attachments: attachmentIds,
               reusable: reusable,
               duplicate: trackDispatches ? firstIndex[key] : null,
@@ -1917,7 +1908,7 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
               ids.add(
                 await starter(
                   item.body,
-                  item.allowed,
+                  allowed,
                   item.attachments,
                   requestedName,
                   null,
@@ -2216,9 +2207,6 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
       }
       final String trimmed = entity.trim();
       if (trimmed.isEmpty) continue;
-      if (RegExp(r'^(code:.+|database://\S.*)$').hasMatch(trimmed)) {
-        return _memoryError('记忆保存失败：AOCI 对象 id 必须放在 objectRefs，不得放在 entities。');
-      }
       entities.add(
         trimmed.runes.length > 64
             ? String.fromCharCodes(trimmed.runes.take(64))
@@ -2233,8 +2221,8 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
       }
       final String objectRef = value.trim();
       if (objectRef.isEmpty) continue;
-      if (!RegExp(r'^(code:.+|database://\S.*)$').hasMatch(objectRef)) {
-        return _memoryError('记忆保存失败：objectRefs 必须是完整 AOCI 对象 id。');
+      if (!isProjectFileRef(objectRef)) {
+        return _memoryError('记忆保存失败，objectRefs 必须是 code:仓库相对路径。');
       }
       if (objectRef.runes.length > 200) {
         return _memoryError('记忆保存失败：单个 objectRef 不能超过 200 个字符。');
@@ -2247,42 +2235,11 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
     }
 
     final String memoryProject = (projectId ?? '').trim();
-    final AociGraphSnapshot? cognition =
-        rawKind == 'fact' || objectRefs.isNotEmpty
-        ? await _readAociIndex(aiDatabase, memoryProject)
-        : null;
     if (objectRefs.isNotEmpty) {
-      if (memoryProject.isEmpty) {
-        return _memoryError('记忆保存失败：没有项目归属时不能保存 AOCI 对象引用。');
-      }
-      if (cognition == null) {
-        return _memoryError('记忆保存失败：当前项目的 AOCI 索引不可读，无法校验 objectRefs。');
-      }
-      final Set<String> available = <String>{
-        for (final AociGraphEntry entry in cognition.entries) entry.id,
-      };
-      final List<String> missing = <String>[
-        for (final String objectRef in objectRefs)
-          if (!available.contains(objectRef)) objectRef,
-      ];
-      if (missing.isNotEmpty) {
-        return _memoryError(
-          '记忆保存失败：objectRefs 不属于当前项目 AOCI 索引：${missing.join('、')}。',
-        );
-      }
-    }
-    if (rawKind == 'fact' && cognition != null) {
-      final String normalized = _normalizeMemoryClaim(text);
-      final bool repeatsCognition = cognition.entries.any(
-        (AociGraphEntry entry) =>
-            <String>[entry.purpose, entry.access, entry.constraint].any(
-              (String value) =>
-                  value.trim().isNotEmpty &&
-                  _normalizeMemoryClaim(value) == normalized,
-            ),
-      );
-      if (repeatsCognition) {
-        return _memoryError('记忆保存失败：这段 fact 已属于当前 AOCI 项目认知，请改为用户决策、偏好或异议。');
+      if (memoryProject.isEmpty) return _memoryError('没有项目归属时不能保存文件引用。');
+      final valid = await _validRefs(aiDatabase, memoryProject, objectRefs);
+      if (valid.length != objectRefs.length) {
+        return _memoryError('objectRefs 必须引用当前项目内存在的文件。');
       }
     }
     final ({String module, String note}) resolvedModule =
@@ -2313,50 +2270,33 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
     });
   }
 
-  /// 读取当前项目的 AOCI 索引；项目目录优先，其次看会话工作目录。
-  Future<AociGraphSnapshot?> _readAociIndex(
-    NotemarkDatabase aiDatabase,
+  Future<Set<String>> _validRefs(
+    NotemarkDatabase db,
     String projectId,
+    Iterable<String> refs,
   ) async {
-    final List<String> roots = <String>[];
-    if (projectId.isNotEmpty) {
-      final ProjectDescriptor? project = await SqliteProjectStore(aiDatabase)
-          .read(projectId);
-      final String projectRoot = project?.rootPath.trim() ?? '';
-      if (projectRoot.isNotEmpty) roots.add(projectRoot);
-      final String workspace = (workspaceDirectory ?? '').trim();
-      if (workspace.isNotEmpty && workspace != projectRoot) {
-        roots.add(workspace);
-      }
+    final valid = <String>{};
+    if (refs.isEmpty || projectId == ProjectDescriptor.defaultId) return valid;
+    final project = await SqliteProjectStore(db).read(projectId);
+    final root = project?.rootPath.trim() ?? '';
+    if (!p.isAbsolute(root)) return valid;
+    final String base;
+    try {
+      base = await Directory(root).resolveSymbolicLinks();
+    } on FileSystemException {
+      return valid;
     }
-    for (final String root in roots) {
-      final File manifest = File(p.join(root, 'aoci.txt'));
-      if (!await manifest.exists()) continue;
+    for (final ref in refs.toSet()) {
       try {
-        return await AociGraphSource.read(manifest.path);
-      } on Object {
+        final file = File(p.join(base, ref.substring('code:'.length)));
+        if (await file.exists() &&
+            p.isWithin(base, await file.resolveSymbolicLinks())) {
+          valid.add(ref);
+        }
+      } on FileSystemException {
         continue;
       }
     }
-    return null;
-  }
-
-  /// 项目目录里 AOCI 索引的真实对象 id；没有索引或读取失败时返回 null。
-  Future<Set<String>?> _indexObjectIds(
-    NotemarkDatabase aiDatabase,
-    String projectId,
-  ) async {
-    final AociGraphSnapshot? index = await _readAociIndex(
-      aiDatabase,
-      projectId,
-    );
-    if (index == null) return null;
-    return <String>{for (final AociGraphEntry entry in index.entries) entry.id};
+    return valid;
   }
 }
-
-String _normalizeMemoryClaim(String value) => value
-    .trim()
-    .replaceAll(RegExp(r'\s+'), ' ')
-    .replaceAll(RegExp(r'[。！？.!?]+$'), '')
-    .toLowerCase();

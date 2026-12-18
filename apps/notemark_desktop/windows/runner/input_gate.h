@@ -3,60 +3,50 @@
 
 #include <windows.h>
 
-// 丢弃软件模拟的复制按键。
-//
-// 外部划词翻译、取词词典靠「替用户按一次复制」把选中文字放进剪贴板：多数通过
-// SendInput 注入 Ctrl+C。Flutter 的快捷键链认不出来源，时机凑巧就真的复制一次，
-// 外部工具于是「有时取得到、有时取不到」，拿到的还常常只有跨块选区落在最后一个
-// 块的那一段。编辑器不向外部提供取词能力，这类注入的复制手势统一丢弃：硬件键盘
-// 的 Ctrl+C 照常进入 Flutter，编辑器自己的复制（工具栏、右键菜单、真实按键、
-// 拖选期间接管）全部不受影响。
-//
-// 按键来源用 GetCurrentInputMessageSource 判定，它把 SendInput 注入标成
-// IMO_INJECTED。两种注入不在拦截范围：带 UIAccess 签名的程序注入的输入被系统
-// 报成 IMO_HARDWARE，与真实键盘区分不开；直接向窗口投递按键消息的也没有来源
-// 信息。两者都不在拦截范围。
-class SimulatedCopyGate {
+// 外部划词工具注入的 Ctrl+C 使用等价的 Ctrl+Insert。它走正常复制逻辑，
+// 在终端没有选区时也不会被解释为中断。来源未知或硬件按键保留原行为。
+class CopyShortcut {
  public:
-  // 返回 true 表示这条消息应当丢弃，不再交给 Flutter。
-  bool ShouldDrop(UINT message, WPARAM wparam, bool control_down,
-                  bool injected) {
+  enum class Action { kPass, kInsert, kConsume };
+
+  Action Translate(UINT message, WPARAM key, bool injected_ctrl_only) {
     switch (message) {
       case WM_KEYDOWN:
-      case WM_SYSKEYDOWN: {
-        const bool copy_gesture = injected && control_down && IsCopyKey(wparam);
-        dropping_following_char_ = copy_gesture;
-        return copy_gesture;
-      }
+      case WM_SYSKEYDOWN:
+        pending_etx_ = false;
+        if (key == 'C') {
+          remapped_ = message == WM_KEYDOWN && injected_ctrl_only;
+          pending_etx_ = remapped_;
+          if (remapped_) return Action::kInsert;
+        }
+        break;
       case WM_CHAR:
-      case WM_SYSCHAR: {
-        if (!dropping_following_char_) {
-          return false;
+      case WM_SYSCHAR:
+        // TranslateMessage 已经按原键生成了 ETX，只消费这一条控制字符。
+        if (pending_etx_) {
+          pending_etx_ = false;
+          if (key == 0x03) return Action::kConsume;
         }
-        // 注入的 Ctrl+C 会紧随一条字符消息：Ctrl 按住时它被译成 0x03（ETX）。
-        // 丢掉它之后立刻解除状态，绝不能让它吃掉用户随后真正敲下的字符。
-        dropping_following_char_ = false;
-        return injected || (wparam & 0xFFFF) == 0x03;
-      }
+        break;
       case WM_KEYUP:
-      case WM_SYSKEYUP: {
-        if (!dropping_following_char_ || !IsCopyKey(wparam)) {
-          return false;
+      case WM_SYSKEYUP:
+        // Ctrl 可能先于 C 抬起，配对不能再依赖修饰键状态。
+        if (key == 'C' && remapped_) {
+          remapped_ = false;
+          return Action::kInsert;
         }
-        dropping_following_char_ = false;
-        return true;
-      }
-      default:
-        return false;
+        break;
+      case WM_KILLFOCUS:
+        remapped_ = false;
+        pending_etx_ = false;
+        break;
     }
+    return Action::kPass;
   }
 
  private:
-  static bool IsCopyKey(WPARAM wparam) {
-    return wparam == 'C' || wparam == 'c';
-  }
-
-  bool dropping_following_char_ = false;
+  bool remapped_ = false;
+  bool pending_etx_ = false;
 };
 
 #endif  // RUNNER_INPUT_GATE_H_

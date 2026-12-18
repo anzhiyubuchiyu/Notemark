@@ -85,17 +85,6 @@ class RemoteFileException implements Exception {
   String toString() => detail == null ? message : '$message（$detail）';
 }
 
-/// 本地临时目录：上传下载都在这里落地，避免占用空间附件目录。
-Directory remoteScratchDirectory() {
-  final Directory directory = Directory(
-    '${Directory.systemTemp.path}${Platform.pathSeparator}notemark-remote-files',
-  );
-  if (!directory.existsSync()) {
-    directory.createSync(recursive: true);
-  }
-  return directory;
-}
-
 /// 把异常统一折算成 [RemoteFileException]，避免界面里出现英文堆栈。
 RemoteFileException describeFailure(Object error, {required String action}) {
   if (error is RemoteFileException) return error;

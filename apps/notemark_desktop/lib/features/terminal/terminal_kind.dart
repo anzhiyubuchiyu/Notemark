@@ -100,6 +100,7 @@ abstract final class TerminalLauncher {
   static TerminalLaunchSpec? localSpec(
     TerminalKind kind, {
     String? workingDirectory,
+    bool disableGitPager = false,
   }) {
     final String? executable = executableFor(kind);
     if (executable == null) {
@@ -120,9 +121,20 @@ abstract final class TerminalLauncher {
       executable: executable,
       arguments: arguments,
       workingDirectory: directory,
-      environment: const <String, String>{
+      environment: <String, String>{
         'TERM': 'xterm-256color',
         'COLORTERM': 'truecolor',
+        if (disableGitPager) 'GIT_PAGER': 'cat',
+        if (disableGitPager && kind == TerminalKind.wsl)
+          'WSLENV': [
+            ...?Platform.environment['WSLENV']
+                ?.split(':')
+                .where(
+                  (entry) =>
+                      entry.isNotEmpty && entry.split('/').first != 'GIT_PAGER',
+                ),
+            'GIT_PAGER',
+          ].join(':'),
       },
     );
   }

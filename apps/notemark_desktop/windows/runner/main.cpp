@@ -18,6 +18,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
   flutter::DartProject project(L"data");
+  // 让 Windows UI Automation 能通过 IAccessibleEx 查询文本字段及其选区。
+  project.set_accessibility_mode(flutter::AccessibilityMode::IAccessibleEx);
 
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();

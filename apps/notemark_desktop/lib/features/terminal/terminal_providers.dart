@@ -63,6 +63,14 @@ class TerminalSessionsState {
   }
 }
 
+/// 控制权变动只传递终端标识与关联状态，不携带屏幕内容。
+typedef TerminalControlChange = ({
+  String id,
+  String spaceId,
+  String conversationId,
+  bool detached,
+});
+
 /// 终端会话控制器：新建、切换、关闭会话，并广播结束事件。
 ///
 /// 会话与页面解耦：切换工作台标签或离开终端页都不会结束正在运行的程序，
@@ -78,6 +86,8 @@ class TerminalSessionsController extends Notifier<TerminalSessionsState> {
   final List<TerminalSession> _sessions = <TerminalSession>[];
   final Map<String, VoidCallback> _watchers = <String, VoidCallback>{};
   final Set<String> _endedIds = <String>{};
+  final _controlChanges = StreamController<TerminalControlChange>.broadcast();
+  Stream<TerminalControlChange> get controlChanges => _controlChanges.stream;
   final StreamController<TerminalSessionEnded> _ended =
       StreamController<TerminalSessionEnded>.broadcast();
 
@@ -91,6 +101,7 @@ class TerminalSessionsController extends Notifier<TerminalSessionsState> {
         session.dispose();
       }
       _sessions.clear();
+      _controlChanges.close();
       if (!_ended.isClosed) {
         _ended.close();
       }
@@ -125,20 +136,38 @@ class TerminalSessionsController extends Notifier<TerminalSessionsState> {
 
   void _attachWatcher(TerminalSession session) {
     // 只有影响工具条和列表的状态改变才发布，输出帧仅刷新终端本身。
-    Object summary() =>
-        (session.status, session.reconnectState, session.userControlled);
+    summary() => (
+      status: session.status,
+      reconnect: session.reconnectState,
+      user: session.userControlled,
+      linked: session.isAgentOwned,
+    );
     var previous = summary();
     void listener() {
       final next = summary();
       if (previous == next) return;
+      if (previous.linked &&
+          next.user &&
+          (!previous.user || !next.linked) &&
+          session.ownerConversationId.isNotEmpty) {
+        _controlChanges.add((
+          id: session.id,
+          spaceId: session.ownerSpaceId,
+          conversationId: session.ownerConversationId,
+          detached: !next.linked,
+        ));
+      }
       previous = next;
       final status = session.status;
+      if (status == TerminalSessionStatus.running) {
+        _endedIds.remove(session.id);
+      }
       if (_watchers.containsKey(session.id)) {
         _publish();
       }
       if (status == TerminalSessionStatus.exited ||
           status == TerminalSessionStatus.failed) {
-        _emitEnded(session, session.screenTail());
+        _emitEnded(session);
       }
     }
 
@@ -159,7 +188,7 @@ class TerminalSessionsController extends Notifier<TerminalSessionsState> {
     }
   }
 
-  void _emitEnded(TerminalSession session, String tail) {
+  void _emitEnded(TerminalSession session) {
     if (!_endedIds.add(session.id)) {
       return;
     }
@@ -178,11 +207,11 @@ class TerminalSessionsController extends Notifier<TerminalSessionsState> {
           reason: reason,
           exitCode: session.exitCode,
           endedAtMs: session.endedAtMs ?? DateTime.now().millisecondsSinceEpoch,
-          ownerSpaceId: session.ownerSpaceId,
-          ownerConversationId: session.isAgentOwned
+          ownerSpaceId: session.agentControlled ? session.ownerSpaceId : '',
+          ownerConversationId: session.agentControlled
               ? session.ownerConversationId
               : '',
-          tail: tail,
+          tail: session.agentControlled ? session.screenTail() : '',
         ),
       );
     }
@@ -210,6 +239,7 @@ class TerminalSessionsController extends Notifier<TerminalSessionsState> {
     final TerminalLaunchSpec? spec = TerminalLauncher.localSpec(
       kind,
       workingDirectory: workingDirectory,
+      disableGitPager: origin == TerminalOrigin.agent,
     );
     final TerminalSession session = TerminalSession(
       id: const UuidIdGenerator().newId(),
@@ -340,7 +370,8 @@ class TerminalSessionsController extends Notifier<TerminalSessionsState> {
       await session.close(reason: reason);
     } finally {
       _publish();
-      _emitEnded(session, session.screenTail());
+      _emitEnded(session);
+      _endedIds.remove(id);
       session.dispose();
     }
   }
@@ -433,7 +464,6 @@ class TerminalSessionsController extends Notifier<TerminalSessionsState> {
       return;
     }
     session.releaseToUser();
-    _publish();
   }
 
   /// 把一条已有终端（通常是用户前台打开的）提升为某会话的后台终端。

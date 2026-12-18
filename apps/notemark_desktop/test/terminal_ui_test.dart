@@ -99,6 +99,43 @@ void main() {
     return Rect.fromLTWH(args['x'], args['y'], args['width'], args['height']);
   }
 
+  testWidgets('只读查看保留后台终端尺寸，窄窗口可横向查看，接管后适应视口', (tester) async {
+    final session = _RecordingSession()
+      ..promoteToBackground(spaceId: 's', conversationId: 'c')
+      ..output('prompt');
+    addTearDown(session.dispose);
+    await pumpSurface(
+      tester,
+      Scaffold(
+        body: SizedBox(
+          width: 260,
+          height: 140,
+          child: TerminalView(session: session),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect((session.columns, session.lines), (80, 24));
+    final vertical = tester.widget<ListView>(find.byType(ListView)).controller!;
+    expect(vertical.offset, 0, reason: '底部的空行不应把提示符挤出可视范围');
+    final horizontal = tester.widget<SingleChildScrollView>(
+      find.byType(SingleChildScrollView),
+    );
+    expect(horizontal.scrollDirection, Axis.horizontal);
+    expect(horizontal.controller!.position.maxScrollExtent, greaterThan(0));
+    horizontal.controller!.jumpTo(80);
+    await tester.pump();
+    expect(horizontal.controller!.offset, 80);
+    expect((session.columns, session.lines), (80, 24));
+    session.markUserControl();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(session.columns, lessThan(80));
+    expect(session.lines, lessThan(24));
+    expect(find.byType(SingleChildScrollView), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('AI 终端的只读视图可选中复制，显式接管才连接输入法并上报焦点', (tester) async {
     final session = _RecordingSession()
       ..promoteToBackground(spaceId: 's', conversationId: 'c');
@@ -150,7 +187,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(tester.takeException(), isNull);
     expect(session.userControlled, isTrue);
-    expect(find.textContaining('用户控制中'), findsOneWidget);
+    expect(find.textContaining('AI 可查看'), findsOneWidget);
+    await tester.tap(find.byTooltip('断开 AI 关联'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(session.isAgentOwned, isFalse);
+    expect(find.textContaining('用户独立控制'), findsOneWidget);
+    expect(find.byTooltip('断开 AI 关联'), findsNothing);
     expect(ime.hasInputConnection, isTrue);
     expect(ascii.decode(session.bytes), '\x1b[I');
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -596,8 +639,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('已保存主机悬停出现删除入口，点击触发删除回调',
-      (WidgetTester tester) async {
+  testWidgets('已保存主机悬停出现删除入口，点击触发删除回调', (WidgetTester tester) async {
     const SshHost saved = SshHost(
       id: 'h-del',
       name: '待删除主机',
@@ -628,10 +670,7 @@ void main() {
     final Finder deleteButton = find.byTooltip('删除连接');
     expect(deleteButton, findsOneWidget);
     final IconButton button = tester.widget<IconButton>(
-      find.ancestor(
-        of: deleteButton,
-        matching: find.byType(IconButton),
-      ),
+      find.ancestor(of: deleteButton, matching: find.byType(IconButton)),
     );
     expect(button.onPressed, isNotNull);
     button.onPressed!();
@@ -791,6 +830,96 @@ void main() {
       's3cret-pass',
     );
   });
+
+  testWidgets('Windows 终端拖选供系统读取，复制不发送中断，取消选区后 Ctrl+C 保持中断', (tester) async {
+    final session = _RecordingSession();
+    final calls = recordChannel(tester, SystemChannels.platform);
+    await pumpSurface(tester, Scaffold(body: TerminalView(session: session)));
+    session.output('alpha');
+    await tester.pump();
+    final mouse = await tester.startGesture(
+      const Offset(11, 14),
+      kind: ui.PointerDeviceKind.mouse,
+    );
+    await mouse.moveTo(const Offset(100, 14));
+    await mouse.up();
+    await tester.pump();
+    final selected = find.semantics.byPredicate(
+      (n) =>
+          n.flagsCollection.isTextField &&
+          n.flagsCollection.isFocused == ui.Tristate.isTrue &&
+          n.textSelection?.isCollapsed == false,
+    );
+    expect(selected, findsOne);
+    final node = selected.evaluate().single;
+    final text = node.textSelection!.textInside(node.value);
+    expect(text.trim(), 'alpha');
+    final writes = calls.where((call) => call.method == 'Clipboard.setData');
+    expect(writes, isEmpty);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.insert);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(writes.single.arguments['text'], text);
+    expect(session.bytes, isEmpty);
+    await tester.tapAt(const Offset(40, 14), kind: ui.PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(selected, findsNothing);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.insert);
+    expect(writes, hasLength(1));
+    expect(session.bytes, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(session.bytes, [0x03]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    session.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('拖动终端滚动条只滚动视图，不会顺带拖出选区', (tester) async {
+    final session = _RecordingSession();
+    await pumpSurface(tester, Scaffold(body: TerminalView(session: session)));
+    await tester.pump();
+    final list = tester.widget<ListView>(find.byType(ListView));
+    final scroll = list.controller!;
+    session.output(List.generate(400, (i) => 'row$i\r\n').join());
+    await tester.pump();
+    await tester.pump();
+    expect(scroll.position.maxScrollExtent, greaterThan(0));
+    scroll.jumpTo(0);
+    await tester.pump();
+    final scrollbar = find.byType(Scrollbar);
+    expect(scrollbar, findsOne);
+    final rect = tester.getRect(scrollbar);
+    // 悬停在顶部让拇指显形，再按住拇指往下拖。
+    final thumb = Offset(
+      rect.right - AppScrollbar.thickness / 2,
+      rect.top + AppScrollbar.endMargin + 12,
+    );
+    final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(() => mouse.removePointer());
+    await mouse.moveTo(thumb);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 200));
+    await mouse.down(thumb);
+    await tester.pump(const Duration(milliseconds: 40));
+    for (int step = 0; step < 4; step += 1) {
+      await mouse.moveBy(const Offset(0, 40));
+      await tester.pump(const Duration(milliseconds: 40));
+    }
+    await mouse.up();
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(0), reason: '拖动滚动条时应滚动内容');
+    final selected = find.semantics.byPredicate(
+      (n) =>
+          n.flagsCollection.isTextField &&
+          n.flagsCollection.isFocused == ui.Tristate.isTrue &&
+          n.textSelection?.isCollapsed == false,
+    );
+    expect(selected, findsNothing, reason: '拖滚动条不应拖出终端选区');
+    await tester.pumpWidget(const SizedBox.shrink());
+    session.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('终端按键与输入法文本写入会话', (WidgetTester tester) async {
     final _RecordingSession session = _RecordingSession();
@@ -1028,6 +1157,21 @@ void main() {
     expect(stopped, 1);
     await tester.tap(find.text('autotrate'));
     expect(opened, 1);
+    session.markUserControl();
+    await pumpSurface(
+      tester,
+      Scaffold(
+        body: AssistantTerminalRow(
+          session: session,
+          onStop: () => stopped += 1,
+        ),
+      ),
+    );
+    expect(find.byTooltip('关闭后台终端'), findsNothing);
+    await tester.tap(find.byTooltip('断开 AI 关联'));
+    expect(session.isAgentOwned, isFalse);
+    expect(session.isRunning, isTrue);
+    expect(stopped, 1);
     session.dispose();
   });
 

@@ -344,60 +344,6 @@ void main() {
     expect(updated.writeScopes, isEmpty);
   });
 
-  test('旧库缺 write_scopes 列时打开后自动补列，旧行读成空列表', () async {
-    // 造一个「老库」：建表后删掉 write_scopes 列，再走正常 openSpace 补列路径。
-    final Directory legacyRoot = Directory.systemTemp.createTempSync(
-      'notemark_legacy_team_',
-    );
-    addTearDown(() => legacyRoot.deleteSync(recursive: true));
-    final NotemarkV2PathsImpl legacyPaths = NotemarkV2PathsImpl(
-      legacyRoot.path,
-    );
-    final NotemarkDatabase legacy = NotemarkDatabase.openSpace(
-      legacyPaths.databaseFile('s1'),
-    );
-    await AssistantTeamStore(legacy).createTeam(
-      id: 't-old',
-      spaceId: 's1',
-      projectId: 'p1',
-      leadConversationId: 'lead',
-      name: '老团队',
-      goalTitle: '目标',
-      nowMs: 1,
-    );
-    await AssistantTeamStore(legacy).createTask(
-      task: const AssistantTeamTask(
-        id: 'old-task',
-        teamId: 't-old',
-        title: '旧任务',
-        description: '',
-        ownerMemberId: '',
-        createdBy: 'lead-m',
-        dependsOn: <String>[],
-        status: AssistantTeamTaskStatus.pending,
-        createdMs: 0,
-        updatedMs: 0,
-        revision: 0,
-      ),
-      nowMs: 2,
-    );
-    legacy.execute('ALTER TABLE team_tasks DROP COLUMN write_scopes');
-    legacy.close();
-
-    // 重新打开：_ensureColumn 应把列补回来，且旧行默认空列表。
-    final NotemarkDatabase migrated = NotemarkDatabase.openSpace(
-      legacyPaths.databaseFile('s1'),
-    );
-    addTearDown(migrated.close);
-    final bool hasColumn = migrated
-        .select('PRAGMA table_info(team_tasks)')
-        .any((dynamic row) => row['name'] == 'write_scopes');
-    expect(hasColumn, isTrue);
-    final AssistantTeamTask? restored = await AssistantTeamStore(
-      migrated,
-    ).task('old-task');
-    expect(restored?.writeScopes, isEmpty);
-  });
 }
 
 Future<Object?> _attempt<T>(Future<T> Function() action) async {

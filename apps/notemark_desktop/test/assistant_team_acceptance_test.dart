@@ -6,7 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_data/notemark_data.dart';
-import 'package:notemark_desktop/features/assistant/assistant_aoci_runtime.dart';
+import 'package:notemark_desktop/features/assistant/codebase_runtime.dart';
+
+import 'codebase_fixture.dart';
+
 import 'package:notemark_desktop/features/assistant/assistant_service.dart';
 import 'package:notemark_desktop/features/assistant/assistant_tools.dart';
 
@@ -44,23 +47,14 @@ void main() {
   late NotemarkV2PathsImpl paths;
   late AssistantService service;
 
-  final String? aociBundled = () {
-    for (final String path in AssistantAociProject.bundledCandidates()) {
-      if (File(path).existsSync()) return path;
-    }
-    return null;
-  }();
-  String? skipWithoutAoci(String reason) => aociBundled == null ? reason : null;
-
   NotemarkDatabase openSpace() =>
       NotemarkDatabase.openSpace(paths.databaseFile(spaceId));
 
   Future<List<AssistantMessage>> loadMessages(String conversationId) async {
     final NotemarkDatabase database = openSpace();
     try {
-      return await SqliteAssistantRepository(
-        database,
-      ).listMessages(conversationId);
+      return await SqliteAssistantRepository(database)
+          .listMessages(conversationId);
     } finally {
       database.close();
     }
@@ -86,9 +80,8 @@ void main() {
   Future<List<ContentEntity>> notes() async {
     final NotemarkDatabase database = openSpace();
     try {
-      return await SqliteContentRepository(
-        database,
-      ).list(kind: ContentKind.note);
+      return await SqliteContentRepository(database)
+          .list(kind: ContentKind.note);
     } finally {
       database.close();
     }
@@ -132,9 +125,8 @@ void main() {
 
   String toolMemberId(List<dynamic> members, String name) =>
       (members.firstWhere(
-                (dynamic m) => (m as Map<String, dynamic>)['name'] == name,
-              )
-              as Map<String, dynamic>)['id']
+            (dynamic m) => (m as Map<String, dynamic>)['name'] == name,
+          ) as Map<String, dynamic>)['id']
           as String;
 
   /// 成员会话 id 不在模型可见快照里：测试从宿主侧完整快照取。
@@ -191,12 +183,18 @@ void main() {
   setUp(() async {
     root = Directory.systemTemp.createTempSync('notemark_team_acceptance_');
     paths = NotemarkV2PathsImpl(root.path);
-    service = AssistantService(paths: paths, secureStorage: _MemoryStorage());
+    service = AssistantService(
+      paths: paths,
+      secureStorage: _MemoryStorage(),
+      codebaseRuntime: CodebaseRuntime(
+        bundleDirectory: Directory('assets').absolute.path,
+        transport: (root) => CodebaseFixture(root),
+      ),
+    );
     final NotemarkDatabase database = openSpace();
     try {
-      await SqliteAssistantRepository(
-        database,
-      ).createConversation(id: leadConv, title: 'lead', nowMs: 1);
+      await SqliteAssistantRepository(database)
+          .createConversation(id: leadConv, title: 'lead', nowMs: 1);
     } finally {
       database.close();
     }
@@ -427,19 +425,29 @@ void main() {
     expect(restored.subAgentRegistry.contains(lead.id), isFalse);
   });
 
-  test('团队运行继承自动识别的 AOCI MCP 与 CLI 工具', () async {
-    final Directory repo = Directory('${root.path}/aoci-team-repo')
+  test('项目团队会话继承项目查询工具并在项目目录执行', () async {
+    final Directory repo = Directory('${root.path}/team-repo')
       ..createSync(recursive: true);
-    File('${repo.path}/aoci.txt').writeAsStringSync('#AOCI-ROOT-MANIFEST: 1\n');
-    final AiProviderConfig aociConfig = writeConfig.copyWith(
+    await service.saveProject(
+      spaceId,
+      ProjectDescriptor(id: 'p1', name: '演示', rootPath: repo.path),
+    );
+    final AiProviderConfig projectConfig = writeConfig.copyWith(
       workspaceDirectory: repo.path,
     );
     final ScriptedTeamGateway gateway = ScriptedTeamGateway();
     service.gatewayFactory = (_) => gateway;
-    service.mcpTransportFactory = (AssistantMcpServer _) =>
-        _TeamAociTransport();
     final AssistantTeam team = await createTeamWithMembers(
-      createConfig: aociConfig,
+      createConfig: projectConfig,
+    );
+    await service.pauseTeam(spaceId, team.id);
+    final global = Directory('${root.path}/global')..createSync();
+    File('${repo.path}/input.txt').writeAsStringSync('项目文件');
+    File('${global.path}/input.txt').writeAsStringSync('全局文件');
+    await service.resumeTeam(
+      spaceId,
+      team.id,
+      config: writeConfig.copyWith(workspaceDirectory: global.path),
     );
     final AssistantTeamSnapshot snap = await snapshot();
     final String memberId = memberIdOf(snap, 'A');
@@ -453,17 +461,40 @@ void main() {
         final Set<String> tools = <String>{
           for (final AssistantTool tool in ctx.request.tools) tool.name,
         };
-        expect(tools, containsAll(<String>{'aoci_rules', 'aoci_cli'}));
+        expect(
+          tools,
+          containsAll(<String>{
+            'codebase_query_graph',
+            'codebase_index_status',
+          }),
+        );
+        expect(tools, isNot(contains('sub_agent')));
+        expect(tools, contains('team.update_task'));
+        expect(ctx.request.systemPrompt, contains('codebase_query_graph'));
+        expect(
+          ctx.request.systemPrompt,
+          isNot(contains('codebase_detect_changes')),
+        );
         expect(
           Directory(ctx.session!.cwd).resolveSymbolicLinksSync(),
           repo.resolveSymbolicLinksSync(),
         );
+        await ctx.execute('manage_file', {
+          'action': 'move',
+          'from': 'input.txt',
+          'to': 'output.txt',
+        });
+        expect(File('${repo.path}/output.txt').readAsStringSync(), '项目文件');
+        expect(File('${global.path}/input.txt').readAsStringSync(), '全局文件');
+        expect(ctx.session!.skillFiles.values, contains('codebase-memory'));
+        final skill = await ctx.execute('skill', {'name': 'codebase-memory'});
+        expect(skill, contains('codebase_query_graph'));
         final String result = await ctx.execute(
-          'aoci_rules',
+          'codebase_index_status',
           <String, dynamic>{},
         );
-        expect(result, contains('team mcp ok'));
-        ctx.reply('团队 AOCI 工具可用');
+        expect(result, contains('ready'));
+        ctx.reply('团队项目工具可用');
         if (!handled.isCompleted) handled.complete();
       } on Object catch (error, stackTrace) {
         if (!handled.isCompleted) {
@@ -477,13 +508,13 @@ void main() {
       teamId: team.id,
       fromMemberId: leadId,
       toMemberId: memberId,
-      body: '读取 AOCI 规则',
+      body: '读取项目状态',
       kind: AssistantTeamMessageKind.taskAssignment,
     );
     await handled.future.timeout(const Duration(seconds: 5));
     await awaitMemberNotBusy(memberId);
     await service.pauseTeam(spaceId, team.id);
-  }, skip: skipWithoutAoci('需要内置 AOCI 程序。'));
+  });
 
   test('team.snapshot 只给模型流转必需的信息，收件箱不进快照', () async {
     final AssistantTeam team = await createTeamWithMembers(
@@ -621,23 +652,21 @@ void main() {
         dispatched = true;
         // 读树走 list_agents，给成员发消息走 send_message：两者与 sub_agent 的
         // 启动职责分开，不再共用 action。
-        final listed =
-            jsonDecode(await ctx.execute('list_agents', <String, dynamic>{}))
-                as Map<String, dynamic>;
+        final listed = jsonDecode(
+          await ctx.execute('list_agents', <String, dynamic>{}),
+        ) as Map<String, dynamic>;
         expect(
           (listed['agents'] as List<dynamic>).where(
             (dynamic run) => (run as Map<String, dynamic>)['name'] == 'A',
           ),
           hasLength(1),
         );
-        final sent =
-            jsonDecode(
-                  await ctx.execute('send_message', <String, dynamic>{
-                    'agent': 'A',
-                    'message': '统一入口补充任务',
-                  }),
-                )
-                as Map<String, dynamic>;
+        final sent = jsonDecode(
+          await ctx.execute('send_message', <String, dynamic>{
+            'agent': 'A',
+            'message': '统一入口补充任务',
+          }),
+        ) as Map<String, dynamic>;
         expect(sent['delivered'], isTrue);
       }
       ctx.reply('已交给成员');
@@ -1358,9 +1387,8 @@ void main() {
     );
     final NotemarkDatabase writeDb = openSpace();
     try {
-      await SqliteAssistantRepository(
-        writeDb,
-      ).createConversation(id: 'write-lead', title: '可写 lead', nowMs: 2);
+      await SqliteAssistantRepository(writeDb)
+          .createConversation(id: 'write-lead', title: '可写 lead', nowMs: 2);
     } finally {
       writeDb.close();
     }
@@ -1433,49 +1461,6 @@ class _MemoryStorage implements SecureStoragePort {
 
   @override
   Future<void> delete(String key) async => values.remove(key);
-}
-
-class _TeamAociTransport implements AssistantMcpTransport {
-  @override
-  Future<void> connect() async {}
-
-  @override
-  Future<Map<String, dynamic>> request(
-    String method,
-    Map<String, dynamic> params,
-  ) async {
-    return switch (method) {
-      'initialize' => <String, dynamic>{
-        'protocolVersion': '2025-06-18',
-        'capabilities': <String, dynamic>{'tools': <String, dynamic>{}},
-        'serverInfo': <String, dynamic>{
-          'name': 'aoci-code',
-          'version': '0.2.0-rc14',
-        },
-      },
-      'tools/list' => <String, dynamic>{
-        'tools': <dynamic>[
-          <String, dynamic>{
-            'name': 'aoci_rules',
-            'description': '读取 AOCI 规则',
-            'inputSchema': <String, dynamic>{'type': 'object'},
-          },
-        ],
-      },
-      'tools/call' => <String, dynamic>{
-        'content': <dynamic>[
-          <String, dynamic>{'type': 'text', 'text': 'team mcp ok'},
-        ],
-      },
-      _ => <String, dynamic>{},
-    };
-  }
-
-  @override
-  Future<void> notify(String method, Map<String, dynamic> params) async {}
-
-  @override
-  Future<void> close() async {}
 }
 
 /// 一次 run 中模型可见的上下文，供 fake 断言与调用工具。

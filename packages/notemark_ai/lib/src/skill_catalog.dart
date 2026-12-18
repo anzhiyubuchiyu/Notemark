@@ -6,11 +6,13 @@ class AssistantSkill {
     required this.name,
     required this.path,
     required this.description,
+    this.builtIn = false,
   });
 
   final String name;
   final String path;
   final String description;
+  final bool builtIn;
 }
 
 /// 技能发现结果。
@@ -31,7 +33,14 @@ class AssistantSkillDiscoveryResult {
 /// [discover] 的 `roots` **按优先级排列**：同名技能保留先出现的那个，
 /// 后面的根里的同名技能被忽略（工作区技能优先于全局技能）。
 class AssistantSkillCatalog {
-  const AssistantSkillCatalog({this.limit = 64, this.fileName = 'SKILL.md'});
+  const AssistantSkillCatalog({
+    this.limit = 64,
+    this.fileName = 'SKILL.md',
+    this.builtInFiles = const {},
+  });
+
+  /// 内置项仅认随包文件。名称保留，不能被同名用户技能覆盖。
+  final Map<String, String> builtInFiles;
 
   /// 单页技能正文的字符上限，offset 与 Dart 字符串下标使用同一单位。
   static const int maxSkillCharacters = 24000;
@@ -46,10 +55,35 @@ class AssistantSkillCatalog {
     final List<AssistantSkill> skills = <AssistantSkill>[];
     final List<String> skippedRoots = <String>[];
     final Set<String> seen = <String>{};
-    // 同名技能按根的先后顺序去重：先出现的根（例如会话工作区）优先。
-    final Set<String> names = <String>{};
+    final names = builtInFiles.keys.map((name) => name.toLowerCase()).toSet();
     final Set<String> disabled = disabledPaths.map(_pathKey).toSet();
     var truncated = false;
+    for (final entry in builtInFiles.entries) {
+      if (skills.length >= limit.clamp(1, 64)) {
+        truncated = true;
+        break;
+      }
+      try {
+        final file = File(entry.value);
+        final path = await file.resolveSymbolicLinks();
+        final content = await file.readAsString();
+        if (_metadata(content, 'name') != entry.key ||
+            !seen.add(_pathKey(path))) {
+          skippedRoots.add(entry.value);
+          continue;
+        }
+        skills.add(
+          AssistantSkill(
+            name: entry.key,
+            path: path,
+            description: _descriptionOf(content),
+            builtIn: true,
+          ),
+        );
+      } on FileSystemException {
+        skippedRoots.add(entry.value);
+      }
+    }
     for (final String root in roots) {
       if (!_isAbsolute(root)) {
         skippedRoots.add(root);
@@ -88,7 +122,9 @@ class AssistantSkillCatalog {
             continue;
           }
           final declared = _metadata(content, 'name');
-          final name = declared.isNotEmpty ? declared : _titleOf(content, realPath);
+          final name = declared.isNotEmpty
+              ? declared
+              : _titleOf(content, realPath);
           final String nameKey = name.trim().toLowerCase();
           if (nameKey.isNotEmpty && !names.add(nameKey)) continue;
           skills.add(
@@ -110,7 +146,6 @@ class AssistantSkillCatalog {
       skippedRoots: skippedRoots,
     );
   }
-
 
   /// 只读取当前目录中已发现且启用的技能，拒绝任意路径和已禁用技能。
   ///

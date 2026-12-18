@@ -469,7 +469,11 @@ List<AssistantTimelineEntry> messageTimelineEntries(
         toolCallId: call.id,
         argumentsJson: call.argumentsJson,
         result: toolResults[call.id] ?? '',
-        status: (toolResults[call.id] ?? '').isEmpty ? '已调用' : '已完成',
+        status: call.name == 'terminal_send'
+            ? terminalSendStatus(toolResults[call.id] ?? '')
+            : (toolResults[call.id] ?? '').isEmpty
+            ? '已调用'
+            : '已完成',
       ),
     ),
 ];
@@ -1302,12 +1306,13 @@ class _AssistantToolCallCardState extends State<AssistantToolCallCard> {
       widget.name,
       widget.argumentsJson,
     );
-    final bool failed = widget.status.contains('失败');
+    final status = _normalizedStatus();
+    final bool failed = isFailedToolStatus(status);
     final String metadata = <String>[
       display.kind,
       widget.name,
       if (widget.elapsedMs > 0) '${widget.elapsedMs} ms',
-      _normalizedStatus(),
+      status,
     ].join(' · ');
     final String args = assistantPrettyJson(widget.argumentsJson);
     final String output = assistantClipText(widget.result, 4000);
@@ -1352,12 +1357,14 @@ class _AssistantToolCallCardState extends State<AssistantToolCallCard> {
                         ),
                       ),
                       const SizedBox(width: 4),
-                      // 状态图标按调用进度在「调用中 / 成功 / 失败」之间淡入切换。
+                      // 终端发送仅确认写入，保留终端图标。
                       NotemarkIconSwap(
                         name: failed
                             ? 'circle-alert'
                             : widget.running
                             ? 'loader-circle'
+                            : widget.name == 'terminal_send'
+                            ? 'terminal'
                             : 'circle-check',
                         size: 12,
                         color: statusColor,
@@ -1418,6 +1425,12 @@ class _AssistantToolCallCardState extends State<AssistantToolCallCard> {
       }
       return widget.status.isEmpty ? '调用中' : widget.status;
     }
+    if (widget.name == 'terminal_send' &&
+        (widget.status.isEmpty ||
+            widget.status == '已完成' ||
+            widget.status.startsWith('工具完成'))) {
+      return terminalSendStatus(widget.result);
+    }
     if (widget.status.isEmpty) return '已完成';
     if (widget.status.startsWith('工具完成')) return '已完成';
     return widget.status;
@@ -1467,7 +1480,7 @@ class AssistantToolDisplay {
     final String lower = name.toLowerCase();
     final Map<String, Object?> args = _arguments(argumentsJson);
     // 两种 MCP 工具名并存：原生 Pi 的 `mcp__<服务>__<工具>`，
-    // 与宿主直连的 `mcp.<服务>__<工具>`（AOCI 项目认知等）。
+    // 与宿主直连的 `mcp.<服务>__<工具>`（外部工具）。
     if (lower.startsWith('mcp__') || lower.startsWith('mcp.')) {
       final String exposed = lower.startsWith('mcp__')
           ? name.substring(5)

@@ -22,7 +22,7 @@ const Key _preferencesKey = ValueKey<String>(
 );
 const Key _chipKey = ValueKey<String>('assistant-permission-chip');
 const Key _chipClosedKey = ValueKey<String>('assistant-permission-chip-closed');
-const String _memoryScopeNote = '记忆库包含记忆与记忆模块；项目认知（AOCI）不在此范围。';
+const String _memoryScopeNote = '记忆库包含记忆与记忆模块；项目认知不在此范围。';
 
 const AiProviderConfig _config = AiProviderConfig(
   providerId: 'custom',

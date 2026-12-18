@@ -308,7 +308,7 @@ extension _EditorToolActions on _NotemarkRichTextEditorState {
     // 拖选后输入框聚焦可能把文档选区收缩成末端单块；复制必须按用户看到的
     // 完整选区执行，先把记下的跨块范围放回去。
     final DocumentSelection selection = _effectiveSelection;
-    if (!selection.isCollapsed && controller.selection.isCollapsed) {
+    if (!selection.isCollapsed && controller.selection != selection) {
       controller.setSelection(selection);
     }
     final String text = controller.selectedText();
@@ -660,7 +660,7 @@ extension _EditorToolActions on _NotemarkRichTextEditorState {
 
   /// 粘贴一段没有富剪贴板结构的文本。
   ///
-  /// 先识别本编辑器旧版的块载荷（兼容历史复制），否则只有明显是 Markdown 源码
+  /// 先识别本编辑器的块载荷，否则只有明显是 Markdown 源码
   /// 时才按 Markdown 解析成块，其余按纯文本插入。避免把普通段落里的 * # - 之类
   /// 误当格式，导致粘贴结果错乱。
   void _pastePlainRaw(NotemarkRichTextController controller, String raw) {
@@ -1521,8 +1521,8 @@ extension _EditorToolActions on _NotemarkRichTextEditorState {
       fontFamilyFallback: <String>['Courier New'],
       fontSize: 14,
     );
-    final Widget field = NotemarkSecondaryTapInterceptor(
-      onSecondaryTap: _showEditorContextMenu,
+    final Widget field = _editorField(
+      focusNode: focus,
       child: Focus(
         onKeyEvent: (_, KeyEvent event) => _handleKey(event, block, controller),
         child: TextField(

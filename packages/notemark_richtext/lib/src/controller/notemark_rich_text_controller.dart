@@ -709,9 +709,9 @@ class NotemarkRichTextController extends ChangeNotifier {
 
   bool deleteSelection() => _apply(const DeleteSelectionCommand());
 
-  /// 选区文本；跨块时以换行连接。无选区返回空串。
-  String selectedText() {
-    final DocumentSelection selection = _selection.normalized();
+  /// 选区文本；跨块时以换行连接。指定 [range] 时只读取该范围，不移动光标。
+  String selectedText({DocumentSelection? range}) {
+    final selection = (range == null ? _selection : _clamp(range)).normalized();
     if (selection.isCollapsed) {
       return '';
     }

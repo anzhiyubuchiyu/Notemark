@@ -208,7 +208,7 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
   void _sync() {
     final AssistantSubAgentRegistry registry = widget.service.subAgentRegistry;
     final AssistantSubAgentResult? result = registry.result(widget.runId);
-    // 历史的权威来源是 registry.history；恢复的旧记录仍在 result.history 里兜底。
+    // 历史的权威来源是 registry.history；恢复的记录在 result.history 里兜底。
     final List<AssistantMessage> history = registry.history(widget.runId);
     final List<AssistantMessage> messages = history.isNotEmpty
         ? history

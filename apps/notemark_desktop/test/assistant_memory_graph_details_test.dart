@@ -22,9 +22,9 @@ void main() {
         'preference',
         'decision',
         'entity',
-        'aoci-code',
-        'aoci-database',
-        'aoci',
+        'code-file',
+        'code-symbol',
+        'object',
       ])
         memoryGraphKind(kind),
     };
@@ -32,18 +32,18 @@ void main() {
   });
 
   test('认知对象占位节点有中文标签与已登记图标', () {
-    expect(memoryGraphKind('aoci'), '认知对象');
-    expect(memoryGraphIcon('aoci'), 'package');
+    expect(memoryGraphKind('object'), '认知对象');
+    expect(memoryGraphIcon('object'), 'package');
     expect(
-      LucideIcons.contains(memoryGraphIcon('aoci')),
+      LucideIcons.contains(memoryGraphIcon('object')),
       isTrue,
       reason: '图标名必须在设计系统里登记过',
     );
     // 接入索引后同名节点换成代码资产 / 数据表。
-    expect(memoryGraphKind('aoci-code'), '代码资产');
-    expect(memoryGraphIcon('aoci-code'), 'code');
-    expect(memoryGraphKind('aoci-database'), '数据表');
-    expect(memoryGraphIcon('aoci-database'), 'database');
+    expect(memoryGraphKind('code-file'), '代码资产');
+    expect(memoryGraphIcon('code-file'), 'code');
+    expect(memoryGraphKind('code-symbol'), '符号');
+    expect(memoryGraphIcon('code-symbol'), 'function-square');
     expect(memoryGraphKind('unknown'), '对象');
   });
 }

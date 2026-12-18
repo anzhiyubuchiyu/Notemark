@@ -98,9 +98,8 @@ class AppSettings {
     locale: (json['locale'] as String?) ?? 'zh-CN',
     closeToTray: json['closeToTray'] == true,
     notificationsEnabled: json['notificationsEnabled'] != false,
-    // 兼容只记录 editorFontSize 的旧数据：缺失 bodyFontSize 时用它作正文字号。
     bodyFontSize: _fontSize(
-      json['bodyFontSize'] ?? json['editorFontSize'],
+      json['bodyFontSize'],
       min: minBodyFontSize,
       max: maxBodyFontSize,
       fallback: defaultBodyFontSize,

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,9 +8,10 @@ import 'package:notemark_desktop/features/assistant/assistant_ui_tools.dart';
 import 'package:notemark_desktop/features/terminal/ssh_hosts.dart';
 import 'package:notemark_desktop/features/terminal/terminal_kind.dart';
 import 'package:notemark_desktop/features/terminal/terminal_providers.dart';
+import 'package:notemark_desktop/features/terminal/terminal_pty.dart';
 import 'package:notemark_desktop/features/terminal/terminal_session.dart';
 
-/// 后台终端桌面桥：验证不启动进程的拒绝路径与归属检查。
+/// 后台终端桌面桥的权限、控制权切换和屏幕回读。
 void main() {
   final Provider<DesktopAssistantUiToolBridge> bridgeProvider =
       Provider<DesktopAssistantUiToolBridge>(
@@ -106,6 +109,19 @@ void main() {
       conversationId: 'conv-1',
     );
     expect(read['ok'], isTrue);
+    expect(read['can_send'], isTrue);
+    expect(read['alternate_screen'], isFalse);
+    expect(read['columns'], 120);
+    expect(read['rows'], 30);
+    expect(read['screen'], isNotEmpty);
+    final receipt = await bridge.sendTerminalInput({
+      'sessionId': sessionId,
+      'text': 'echo CHECK-PAGER-%GIT_PAGER%',
+    }, conversationId: 'conv-1');
+    expect(receipt['input_sent'], isTrue);
+    expect(receipt['command_status'], 'unknown');
+    expect(receipt, isNot(contains('exit_code')));
+    expect(receipt['screen'], contains('CHECK-PAGER-cat'));
     final Map<String, dynamic> foreign = await bridge.readTerminal(
       <String, dynamic>{'session_id': sessionId},
       conversationId: 'conv-2',
@@ -116,6 +132,8 @@ void main() {
     final controller = container.read(terminalSessionsProvider.notifier);
     expect(controller.agentTerminalCount('conv-1'), 1);
     final session = controller.sessionById(sessionId)!;
+    final changes = controller.controlChanges.take(2).toList();
+    session.markUserControl();
     session.markUserControl();
     expect(controller.agentTerminalCount('conv-1'), 0);
     final retained = await bridge.readTerminal({
@@ -123,6 +141,7 @@ void main() {
     }, conversationId: 'conv-1');
     expect(retained['ok'], isTrue);
     expect(retained['user_controlled'], isTrue);
+    expect(retained['can_send'], isFalse);
     await controller.reapIdleSessions(after: Duration.zero);
     expect(session.isRunning, isTrue);
     final Map<String, dynamic> blocked = await bridge.sendTerminalInput(
@@ -136,6 +155,7 @@ void main() {
       conversationId: 'conv-1',
     );
     expect(released['released_to_user'], isTrue);
+    expect((await changes).map((event) => event.detached), [false, true]);
     expect(container.read(terminalSessionsProvider).sessions, hasLength(1));
 
     final detached = await bridge.readTerminal({
@@ -147,6 +167,154 @@ void main() {
     // 交给用户后由用户关闭。
     await container.read(terminalSessionsProvider.notifier).close(sessionId);
     expect(container.read(terminalSessionsProvider).sessions, isEmpty);
+  });
+
+  test('接管后关闭终端不携带屏幕，也不唤醒原对话', () async {
+    if (!Platform.isWindows) return;
+    final container = containerWith(_FakeSshHostRepository([]));
+    final controller = container.read(terminalSessionsProvider.notifier);
+    final session = controller.createLocal(
+      TerminalKind.commandPrompt,
+      origin: TerminalOrigin.agent,
+      ownerSpaceId: 's',
+      ownerConversationId: 'c',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final ended = controller.ended.first;
+    session.markUserControl();
+    session.screen.write('private screen'.codeUnits);
+    await controller.close(session.id);
+    final event = await ended;
+    expect(event.notifiesOwner, isFalse);
+    expect(event.tail, isEmpty);
+  });
+
+  test('后端拒绝或仅写入部分字节时，回执不确认完整发送，也不自动补发', () async {
+    final backend = _ShortWriteBackend();
+    final session = TerminalSession(
+      id: 'limited',
+      title: 'sample',
+      kind: TerminalKind.commandPrompt,
+      columns: 80,
+      lines: 12,
+      origin: TerminalOrigin.agent,
+      ownerConversationId: 'c',
+    );
+    addTearDown(session.dispose);
+    await session.start(backend: backend);
+    final container = ProviderContainer(
+      overrides: [
+        terminalSessionsProvider.overrideWith(() => _ScreenSessions(session)),
+      ],
+    );
+    addTearDown(container.dispose);
+    final bridge = container.read(bridgeProvider);
+    Future<Map<String, dynamic>> send() => bridge.sendTerminalInput({
+      'sessionId': session.id,
+      'text': '你',
+    }, conversationId: 'c');
+    final rejected = await send();
+    expect(rejected['ok'], isFalse);
+    expect(rejected['input_sent'], isFalse);
+    expect(rejected, isNot(contains('input_partial')));
+    backend.accepted = 3;
+    final partial = await send();
+    expect(partial['ok'], isFalse);
+    expect(partial['input_sent'], isFalse);
+    expect(partial['input_partial'], isTrue);
+    expect(partial['command_status'], 'unknown');
+    expect(backend.lengths, [4, 4]);
+  });
+
+  test('发送后等待回读时断开关联，回执不能包含用户屏幕', () async {
+    if (!Platform.isWindows) return;
+    final container = containerWith(_FakeSshHostRepository([]));
+    final controller = container.read(terminalSessionsProvider.notifier);
+    final bridge = container.read(bridgeProvider);
+    final opened = await bridge.openTerminal(
+      {'kind': 'cmd'},
+      spaceId: 's',
+      conversationId: 'c',
+    );
+    final session = controller.sessionById(opened['session_id'] as String)!;
+    final sent = bridge.sendTerminalInput({
+      'sessionId': session.id,
+      'text': 'echo SENT',
+    }, conversationId: 'c');
+    session.markUserControl();
+    controller.releaseToUser(session.id);
+    session.screen.write('private screen'.codeUnits);
+    final receipt = await sent;
+    expect(receipt, isNot(contains('screen')));
+    expect(receipt['input_sent'], isTrue);
+    expect(receipt['released_to_user'], isTrue);
+    expect(session.acceptsUserInput, isTrue);
+    await controller.closeAll();
+  });
+
+  test('仅 AI 创建的本地终端禁用 Git 分页', () async {
+    if (!Platform.isWindows) return;
+    final container = containerWith(_FakeSshHostRepository([]));
+    final controller = container.read(terminalSessionsProvider.notifier);
+    final user = controller.createLocal(TerminalKind.commandPrompt);
+    final agent = controller.createLocal(
+      TerminalKind.commandPrompt,
+      origin: TerminalOrigin.agent,
+    );
+    expect(user.launchSpec!.environment, isNot(contains('GIT_PAGER')));
+    expect(agent.launchSpec!.environment['GIT_PAGER'], 'cat');
+    await controller.closeAll();
+  });
+
+  test('按游标读取追加行，翻页不覆盖游标，重绘和尺寸变化回退完整屏幕', () async {
+    final session = TerminalSession(
+      id: 's1',
+      title: 'sample',
+      kind: TerminalKind.commandPrompt,
+      columns: 80,
+      lines: 12,
+      origin: TerminalOrigin.agent,
+      ownerConversationId: 'c',
+    );
+    addTearDown(session.dispose);
+    final container = ProviderContainer(
+      overrides: [
+        terminalSessionsProvider.overrideWith(() => _ScreenSessions(session)),
+      ],
+    );
+    addTearDown(container.dispose);
+    final bridge = container.read(bridgeProvider);
+    Future<Map<String, dynamic>> read({int? since, int offset = 0}) =>
+        bridge.readTerminal({
+          'sessionId': session.id,
+          'count': 3,
+          'offset': offset,
+          'since': since,
+        }, conversationId: 'c');
+    session.screen.write('one\r\ntwo\r\nthree'.codeUnits);
+    final first = await read();
+    expect(first['screen'], 'one\ntwo\nthree');
+    final cursor = first['screen_cursor'] as int;
+    expect((await read(since: cursor))['screen'], isEmpty);
+    session.screen.write('\r\nthree'.codeUnits);
+    expect((await read(offset: 2))['screen'], 'one\ntwo');
+    final appended = await read(since: cursor);
+    expect(appended['screen_mode'], 'append');
+    expect(appended['screen'], 'three');
+    session.screen.write('\rTHREE'.codeUnits);
+    final redraw = await read(since: appended['screen_cursor']);
+    expect(redraw['screen_mode'], 'full');
+    expect(redraw['screen'], 'two\nthree\nTHREE');
+    session.resize(42, 10);
+    final resized = await read(since: redraw['screen_cursor']);
+    expect(resized['screen_mode'], 'full');
+    expect(resized['columns'], 42);
+    session.screen.write('\x1b[?1049hHELP'.codeUnits);
+    final tui = await read(since: resized['screen_cursor']);
+    expect(tui['screen_mode'], 'full');
+    expect(tui['alternate_screen'], isTrue);
+    expect(tui['screen'], contains('HELP'));
+    expect((await read(since: cursor))['screen_mode'], 'full');
   });
 
   test('删除对话只回收仍由 AI 控制的终端，已接管的会话保留原进程', () async {
@@ -199,6 +367,41 @@ void main() {
       isFalse,
     );
   });
+}
+
+class _ShortWriteBackend extends Fake implements TerminalBackend {
+  final _output = StreamController<Uint8List>();
+  final lengths = <int>[];
+  int accepted = 0;
+
+  @override
+  Stream<Uint8List> get output => _output.stream;
+
+  @override
+  bool get isRunning => true;
+
+  @override
+  int writeBytes(List<int> data) {
+    lengths.add(data.length);
+    return accepted;
+  }
+
+  @override
+  void setPolling({
+    required TerminalPollingTier tier,
+    required Duration interval,
+  }) {}
+
+  @override
+  void dispose() => unawaited(_output.close());
+}
+
+class _ScreenSessions extends TerminalSessionsController {
+  _ScreenSessions(this.session);
+  final TerminalSession session;
+
+  @override
+  TerminalSessionsState build() => TerminalSessionsState(sessions: [session]);
 }
 
 class _FakeSshHostRepository implements SshHostRepository {

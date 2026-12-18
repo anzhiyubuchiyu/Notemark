@@ -9,7 +9,6 @@ import 'package:test/test.dart';
 import 'sqlite_test_env.dart';
 
 void main() {
-
   late Directory root;
   late NotemarkDatabase database;
   late SqliteAssistantMemoryStore memories;
@@ -271,9 +270,9 @@ void main() {
       <String>['code:lib/editor.go'],
     );
     expect(
-      (await modules.listForProject(
-        'p1',
-      )).map((AssistantMemoryModule m) => m.name).toList(),
+      (await modules.listForProject('p1'))
+          .map((AssistantMemoryModule m) => m.name)
+          .toList(),
       <String>['研发', '研发/编辑器'],
     );
     expect((await modules.listForProject('p2')).single.id, other.id);
@@ -295,14 +294,15 @@ void main() {
       projectId: 'p1',
       objectRefs: <String>[
         'code:lib/persist/session_store.dart',
-        ' database://primary/public/session ',
+        ' code:lib/persist/schema.dart ',
+        'not-a-file',
         'code:lib/persist/session_store.dart',
         ' ',
       ],
     );
     expect(kept.objectRefs, <String>[
       'code:lib/persist/session_store.dart',
-      'database://primary/public/session',
+      'code:lib/persist/schema.dart',
     ]);
 
     final rows = database.select(
@@ -314,12 +314,11 @@ void main() {
         jsonDecode(rows.first['payload'] as String) as Map<String, dynamic>;
     expect(payload['objectRefs'], <String>[
       'code:lib/persist/session_store.dart',
-      'database://primary/public/session',
+      'code:lib/persist/schema.dart',
     ]);
 
-    final AssistantMemoryModule restored = (await modules.listForProject(
-      'p1',
-    )).single;
+    final AssistantMemoryModule restored = (await modules.listForProject('p1'))
+        .single;
     expect(restored.objectRefs, kept.objectRefs);
     final AssistantMemoryModule listed = (await modules.list()).single;
     expect(listed.objectRefs, kept.objectRefs);
@@ -346,9 +345,8 @@ void main() {
         legacy.id,
       ],
     );
-    final AssistantMemoryModule restored = (await modules.listForProject(
-      'p1',
-    )).single;
+    final AssistantMemoryModule restored = (await modules.listForProject('p1'))
+        .single;
     expect(restored.objectRefs, isEmpty);
     expect(restored.name, '旧模块');
   });

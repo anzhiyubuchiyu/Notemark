@@ -274,6 +274,38 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
   DocumentSelection get _effectiveSelection =>
       _crossBlockSelection ?? widget.controller.selection;
 
+  // 普通段内、格内选择由 EditableText 自己报告。跨块、跨格以及从留白
+  // 起拖时，输入框中的局部范围不足以代表屏幕上高亮的完整文本。
+  bool get _ownsTextSelection {
+    final selection = _effectiveSelection;
+    return _hasTableSelection ||
+        (!selection.isCollapsed &&
+            (_selectionDragging ||
+                selection.anchor.blockIndex != selection.extent.blockIndex));
+  }
+
+  String? _windowsSelectionText() {
+    if (!_ownsTextSelection ||
+        (!_editorRootFocusNode.hasPrimaryFocus && !_editorHasFocus)) {
+      return null;
+    }
+    if (_hasTableSelection) return _tableSelectionClipboardText();
+    return widget.controller.selectedText(range: _effectiveSelection);
+  }
+
+  Widget _editorField({required FocusNode focusNode, required Widget child}) {
+    final field = NotemarkSecondaryTapInterceptor(
+      onSecondaryTap: _showEditorContextMenu,
+      child: child,
+    );
+    if (!WindowsTextSelectionBridge.supported) return field;
+    // 只撤下当前输入框的局部语义，保留其真实焦点、组字连接与其他控件。
+    return ExcludeSemantics(
+      excluding: focusNode.hasPrimaryFocus && _ownsTextSelection,
+      child: field,
+    );
+  }
+
   /// 上一帧编辑区是否持有焦点；用于只在「有 → 无」跳变时回调 [onFocusLost]。
   bool _hadEditorFocus = false;
 
@@ -514,7 +546,7 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
     if (!current.isCollapsed &&
         current.start.blockIndex != current.end.blockIndex) {
       _crossBlockSelection = current;
-    } else if (!identical(widget.controller.document, _lastDocument)) {
+    } else if (_selectionDragging || documentWillChange) {
       _crossBlockSelection = null;
     }
     final document = widget.controller.document;
@@ -1042,12 +1074,14 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
       ): widget.controller.redo,
       const SingleActivator(LogicalKeyboardKey.keyY, control: true):
           widget.controller.redo,
-      if (!cellFocused && !_effectiveSelection.isCollapsed)
+      if (!cellFocused && !_effectiveSelection.isCollapsed) ...{
         const SingleActivator(LogicalKeyboardKey.keyC, control: true): () =>
             unawaited(_copySelection()),
-      if (!cellFocused && !_effectiveSelection.isCollapsed)
+        const SingleActivator(LogicalKeyboardKey.insert, control: true): () =>
+            unawaited(_copySelection()),
         const SingleActivator(LogicalKeyboardKey.keyX, control: true): () =>
             unawaited(_cutSelection()),
+      },
       const SingleActivator(LogicalKeyboardKey.keyV, control: true): () =>
           unawaited(_pasteFromClipboard()),
     };
@@ -1360,7 +1394,11 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
           onTapOutside: (PointerDownEvent event) {
             if (_hasTableSelection) setState(_clearTableSelection);
           },
-          child: editorBody,
+          child: WindowsTextSelectionBridge.wrap(
+            changes: _editorRootFocusNode,
+            selectedText: _windowsSelectionText,
+            child: editorBody,
+          ),
         ),
       ),
     );
@@ -1799,7 +1837,7 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
     }
     _selectionPointerDown = null;
     _selectionPointerPosition = null;
-    _selectionDragging = false;
+    if (ownedDrag) setState(() => _selectionDragging = false);
     _selectionPointerDownOnEditable = false;
     _selectionPointerDownOnScrollbar = false;
     // 从留白/行间起拖的跨块选区由本层维护，全程没有给任何输入框焦点。
@@ -1808,7 +1846,7 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
     if (ownedDrag) _handSelectionToEditable();
   }
 
-  /// 拖选期间接管 Ctrl+C。
+  /// 拖选期间接管 Ctrl+C 和 Ctrl+Insert。
   ///
   /// 从留白或行间起拖的跨块选区全程没有输入框持有焦点，快捷键链收不到
   /// 按键。这里在拖选期间挂一个全局按键处理器，不依赖焦点：只要编辑器自己
@@ -1827,21 +1865,21 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
     _ownedDragCopyHandler = null;
   }
 
+  bool _isCopyKey(KeyEvent event) {
+    final keyboard = HardwareKeyboard.instance;
+    return keyboard.isControlPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isShiftPressed &&
+        !keyboard.isMetaPressed &&
+        (event.logicalKey == LogicalKeyboardKey.keyC ||
+            event.logicalKey == LogicalKeyboardKey.insert);
+  }
+
   bool _handleOwnedDragCopy(KeyEvent event) {
-    if (event is! KeyDownEvent) return false;
-    if (event.logicalKey != LogicalKeyboardKey.keyC) return false;
-    if (!HardwareKeyboard.instance.isControlPressed) return false;
-    if (_effectiveSelection.isCollapsed) {
-      // 表格跨格选区在拖选期间没有输入框持焦，快捷键链收不到按键；
-      // 这里按表格自己的格拼接结果复制，与格内 Ctrl+C 同一条路径。
-      final String? tableText = _tableSelectionClipboardText();
-      if (tableText == null || tableText.isEmpty) return false;
-      unawaited(Clipboard.setData(ClipboardData(text: tableText)));
-      return true;
-    }
-    // 已有输入框持有焦点时交给常规快捷键路径：同一次 Ctrl+C 不能写两遍
-    // 剪贴板，否则又会在两次清空之间留出空档。
+    if (event is! KeyDownEvent || !_isCopyKey(event)) return false;
+    // 持焦的输入框（含表格）有自己的快捷键路径，不能写两次剪贴板。
     if (_editorHasFocus) return false;
+    if (_effectiveSelection.isCollapsed) return _copyTableSelectionText();
     unawaited(_copySelection());
     return true;
   }
@@ -3118,8 +3156,8 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
         0;
     final bool checked = block.attributes.checked;
     final TextStyle base = _styleFor(block, theme, widget.textStyle);
-    final Widget field = NotemarkSecondaryTapInterceptor(
-      onSecondaryTap: _showEditorContextMenu,
+    final Widget field = _editorField(
+      focusNode: focusNode,
       child: Focus(
         onKeyEvent: (FocusNode node, KeyEvent event) =>
             _handleKey(event, block, controller),
@@ -3759,6 +3797,7 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
         : cell.backgroundColor != null
         ? Color(cell.backgroundColor!)
         : null;
+    final focusNode = _cellFocusNodeFor(block.id, row, column);
     return KeyedSubtree(
       key: _tableCellKeyFor(block.id, row, column),
       child: GestureDetector(
@@ -3768,7 +3807,7 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
             : () {
                 // 点单元格内边距也要把输入光标交给这一格；点到文字时
                 // 由 TextField 自己处理，两者都只是定位输入位置。
-                _cellFocusNodeFor(block.id, row, column).requestFocus();
+                focusNode.requestFocus();
                 if (_hasTableSelection) setState(_clearTableSelection);
               },
         child: Container(
@@ -3797,8 +3836,8 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
           // 单元格不显示内部滚动条：行高已按内容撑开，滚动条只会干扰表格阅读。
           child: ScrollConfiguration(
             behavior: const _CellScrollBehavior(),
-            child: NotemarkSecondaryTapInterceptor(
-              onSecondaryTap: _showEditorContextMenu,
+            child: _editorField(
+              focusNode: focusNode,
               // 单元格没有跨块叠加层，选区色得由输入框自己画：整棵编辑树把原生
               // 选区压成透明，这里在格内恢复成与正文同一层的不透明选区实色。
               child: TextSelectionTheme(
@@ -3818,7 +3857,7 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
                     column,
                     cell.text,
                   ),
-                  focusNode: _cellFocusNodeFor(block.id, row, column),
+                  focusNode: focusNode,
                   readOnly: widget.readOnly,
                   maxLines: null,
                   minLines: 1,
@@ -4220,7 +4259,9 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
   }
 
   /// 当前表格字符选区的纯文本：行内按制表符、行间按换行拼接。
-  String? _tableTextSelectionText(String blockId) {
+  String? _tableSelectionClipboardText() {
+    final String? blockId = _tableStart?.blockId ?? _tableEnd?.blockId;
+    if (blockId == null) return null;
     final BlockNode? block = widget.controller.document.blockById(blockId);
     if (block is! TableBlockNode) return null;
     final List<String> lines = <String>[];
@@ -4261,20 +4302,12 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
     return lines.join('\n');
   }
 
-  /// 当前表格字符选区的纯文本；没有选区时返回 null。
-  String? _tableSelectionClipboardText() {
-    final String? blockId = _tableStart?.blockId ?? _tableEnd?.blockId;
-    if (blockId == null) return null;
-    return _tableTextSelectionText(blockId);
-  }
-
-  /// 复制表格选区：跨格字符选区不在单个输入框里，原生复制只拿到一格。
-  Future<void> _copyTableSelectionText() async {
-    final String? blockId = _tableStart?.blockId ?? _tableEnd?.blockId;
-    if (blockId == null) return;
-    final String? text = _tableTextSelectionText(blockId);
-    if (text == null || text.isEmpty) return;
-    await Clipboard.setData(ClipboardData(text: text));
+  /// 复制跨格字符选区；没有跨格文本时交回输入框处理。
+  bool _copyTableSelectionText() {
+    final text = _tableSelectionClipboardText();
+    if (text == null || text.isEmpty) return false;
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+    return true;
   }
 
   /// 单元格按键：表格选区存在时 Ctrl+C 走表格统一拼接。
@@ -4286,18 +4319,9 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
       // 原生剪切只能删除焦点格，不能把跨格选区截断成一格。
       return KeyEventResult.handled;
     }
-    if (event.logicalKey != LogicalKeyboardKey.keyC) {
-      return KeyEventResult.ignored;
-    }
-    if (!HardwareKeyboard.instance.isControlPressed) {
-      return KeyEventResult.ignored;
-    }
-    final String? blockId = _tableStart?.blockId ?? _tableEnd?.blockId;
-    if (blockId == null) return KeyEventResult.ignored;
-    final String? text = _tableTextSelectionText(blockId);
-    if (text == null || text.isEmpty) return KeyEventResult.ignored;
-    unawaited(_copyTableSelectionText());
-    return KeyEventResult.handled;
+    return _isCopyKey(event) && _copyTableSelectionText()
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
   }
 
   bool _tableSelectionContains(Offset globalPosition) {
@@ -4716,8 +4740,7 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
       _selectAllIncremental();
       return KeyEventResult.handled;
     }
-    if (event.logicalKey == LogicalKeyboardKey.keyC &&
-        HardwareKeyboard.instance.isControlPressed) {
+    if (_isCopyKey(event)) {
       // 块级编辑器里每个块是独立 TextField，原生复制只拿到当前块的选区，
       // 跨块拖选会被截断。文档选区跨块时统一走文档级复制，拿到用户真正看到
       // 的那一段；单块选区交回原生处理，保留 EditableText 自己的富文本复制。

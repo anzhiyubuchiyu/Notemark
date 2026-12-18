@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notemark_desktop/features/terminal/terminal_kind.dart';
+import 'package:notemark_desktop/features/terminal/terminal_pty.dart';
 import 'package:notemark_desktop/features/terminal/terminal_session.dart';
 
 void main() {
@@ -48,6 +50,32 @@ void main() {
     expect(terminal.endReason, TerminalEndReason.closedByUser);
     terminal.dispose();
   });
+
+  test('Windows 伪终端启动即关闭和持续输出时关闭均能释放句柄', () async {
+    for (final flood in [false, true]) {
+      final backend = ConPtyTerminalBackend.start(
+        TerminalLaunchSpec(
+          executable: 'cmd.exe',
+          arguments: [
+            '/d',
+            if (flood) ...[
+              '/c',
+              'for /l %i in (1,1,100000) do @echo output-%i',
+            ],
+          ],
+        ),
+        columns: 120,
+        lines: 30,
+      );
+      addTearDown(backend.dispose);
+      if (flood) await backend.output.first.timeout(const Duration(seconds: 5));
+      final codes = await Future.wait([backend.stop(), backend.stop()])
+          .timeout(const Duration(seconds: 5));
+      expect(codes.first, codes.last);
+      expect(backend.isRunning, isFalse);
+      expect(backend.writeBytes([13]), 0);
+    }
+  }, skip: !Platform.isWindows);
 
   test('启动失败按失败原因结束', () {
     final TerminalSession terminal = session();

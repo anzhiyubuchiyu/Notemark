@@ -1,6 +1,6 @@
 /// AI 可以访问的应用数据域。
 ///
-/// 四个数据域覆盖笔记、知识库、待办任务与记忆库；项目认知（AOCI）与文件、
+/// 四个数据域覆盖笔记、知识库、待办任务与记忆库；项目认知与文件、
 /// 会话、技能、网络、界面、目标、团队等工具不属于这四个域，不受应用数据
 /// 权限限制。
 enum AssistantDataDomain {
@@ -54,8 +54,7 @@ class AssistantDataAccess {
 
 /// 应用数据权限：按数据域分别登记读取与写入授权，另有独立的「远程」许可。
 ///
-/// 缺省与历史配置都按「全部授权」处理，旧配置没有该字段时不会锁死任何数据域；
-/// 旧配置没有 `remote` 字段时同样按允许远程处理，主机自身的「允许 AI 访问」
+/// 缺省按「全部授权」处理；字段缺失时按全部授权，主机自身的「允许 AI 访问」
 /// 仍是逐台开关。
 class AssistantDataPermissions {
   const AssistantDataPermissions({
@@ -135,7 +134,7 @@ class AssistantDataPermissions {
   };
 
   /// 解析配置里的数据权限；字段缺失或结构不可识别时按全部授权处理，
-  /// 保证没有该字段的历史配置仍然可用。旧配置没有 `remote` 时按允许处理。
+  /// `remote` 缺失时按允许处理。
   factory AssistantDataPermissions.fromJson(Object? json) {
     if (json is! Map) return AssistantDataPermissions.all;
     final Set<AssistantDataDomain> read = _parseDomains(json['read']);

@@ -195,7 +195,7 @@ void main() {
 
   test('未知数据域标识被忽略，相等性按集合比较', () {
     expect(AssistantDataDomain.fromWire('notes'), AssistantDataDomain.notes);
-    expect(AssistantDataDomain.fromWire('aoci'), isNull);
+    expect(AssistantDataDomain.fromWire('codebase'), isNull);
     expect(AssistantDataDomain.fromWire(null), isNull);
     expect(
       const AssistantDataPermissions(

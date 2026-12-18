@@ -97,7 +97,8 @@ std::wstring ToUtf16(const std::string& utf8) {
 
 }  // namespace
 
-ClipboardWriter::ClipboardWriter(flutter::BinaryMessenger* messenger) {
+ClipboardWriter::ClipboardWriter(flutter::BinaryMessenger* messenger, HWND owner)
+    : owner_(owner) {
   channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       messenger, kChannelName,
       &flutter::StandardMethodCodec::GetInstance());
@@ -152,7 +153,8 @@ bool ClipboardWriter::Write(const std::string& text, const std::string& html) {
   // 立刻放弃会丢掉这一次复制，粘贴时粘到旧内容；短暂重试几次再认输。
   bool opened = false;
   for (int attempt = 0; attempt < 6; attempt++) {
-    if (::OpenClipboard(nullptr)) {
+    // EmptyClipboard 要将所有权交给有效窗口，后续才能写入多种格式。
+    if (::OpenClipboard(owner_)) {
       opened = true;
       break;
     }

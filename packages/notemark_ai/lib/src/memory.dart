@@ -22,8 +22,19 @@ enum AssistantMemoryKind {
   }
 }
 
-/// 一条记忆记录。内容是历史证据，不是执行指令；[objectRefs] 只保存完整的 AOCI
-/// 对象标识，用于把用户意图、约定或异议指向项目认知对象。
+/// 文件引用使用项目相对路径。文件存在性与链接边界由宿主在写入时核验。
+bool isProjectFileRef(String ref) {
+  if (!ref.startsWith('code:')) return false;
+  final path = ref.substring(5);
+  return !path.contains(_invalidFileRefCharacters) &&
+      path
+          .split('/')
+          .every((part) => part.isNotEmpty && part != '.' && part != '..');
+}
+
+final _invalidFileRefCharacters = RegExp(r'[\\:\x00-\x1F\x7F]');
+
+/// 用户确认的历史记录。[objectRefs] 将用户的决定或约定关联到项目文件。
 class AssistantMemoryRecord {
   const AssistantMemoryRecord({
     required this.id,
@@ -52,7 +63,7 @@ class AssistantMemoryRecord {
   /// 记忆正文里的自由实体名称，用于提及与共现。
   final List<String> entities;
 
-  /// 指向当前项目 AOCI 对象的完整标识，不与自由实体混用。
+  /// 文件引用采用 code:仓库相对路径。
   final List<String> objectRefs;
   final String turnId;
   final String projectId;
@@ -109,7 +120,7 @@ class AssistantMemoryRecord {
         objectRefs: <String>[
           for (final Object? objectRef
               in (json['objectRefs'] as List<dynamic>?) ?? <dynamic>[])
-            if (objectRef is String && objectRef.trim().isNotEmpty)
+            if (objectRef is String && isProjectFileRef(objectRef.trim()))
               objectRef.trim(),
         ],
         turnId: json['turnId'] as String? ?? '',
@@ -186,14 +197,13 @@ class AssistantMemoryModule {
 
   final int updatedMs;
 
-  /// 所属项目；空值表示重命名前遗留的未归属模块行。
+  /// 所属项目；空值表示未归属任何项目的模块行。
   final String projectId;
 
   /// 一句话说明该模块负责什么；空值表示还没有说明。
   final String summary;
 
-  /// 该模块归类的 AOCI 对象 id（如 `code:lib/persist/session_store.dart`、
-  /// `database://ns/table`）；这些关联只用于记忆侧导航，不表示实现关系。
+  /// 该模块归类的代码对象 id（如 `code:lib/persist/session_store.dart`）；这些关联只用于记忆侧导航，不表示实现关系。
   final List<String> objectRefs;
 
   Map<String, dynamic> toJson() => <String, dynamic>{

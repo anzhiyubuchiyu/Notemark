@@ -14,6 +14,41 @@ void main() {
   double topOf(WidgetTester tester, Finder finder) =>
       tester.getTopLeft(finder).dy;
 
+  testWidgets('终端发送在实时步骤和历史记录中都区分写入与命令结果', (tester) async {
+    const reply = AssistantMessage(
+      role: AssistantRole.assistant,
+      content: '',
+      createdMs: 1,
+      toolCalls: [
+        AssistantToolCall(
+          id: 'send',
+          name: 'terminal_send',
+          argumentsJson: '{"sessionId":"cmd","text":"echo hi"}',
+        ),
+      ],
+    );
+    const sent = '{"ok":true,"input_sent":true,"command_status":"unknown"}';
+    const label = '输入已发送 · 命令结果未确认';
+    final history = messageTimelineEntries(reply, {'send': sent});
+    expect(history.single.activity!.status, label);
+    final denied = messageTimelineEntries(reply, {
+      'send': '{"ok":false,"input_sent":false}',
+    });
+    expect(denied.single.activity!.status, '输入未发送');
+    final live = AssistantTimelineEntry.tool(
+      history.single.activity!.copyWith(
+        status: commandToolStatus('工具完成：terminal_send', sent),
+      ),
+    );
+    await tester.pumpWidget(
+      host(AssistantTimelineView(entries: [live, ...history, ...denied])),
+    );
+    await tester.tap(find.text('已调用工具'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(label), findsNWidgets(2));
+    expect(find.textContaining('输入未发送'), findsOneWidget);
+  });
+
   testWidgets('已保存回复先显示正文，再显示本次响应的分析块', (WidgetTester tester) async {
     const AssistantMessage reply = AssistantMessage(
       role: AssistantRole.assistant,

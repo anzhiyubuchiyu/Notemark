@@ -1,3 +1,5 @@
+import 'package:notemark_ai/notemark_ai.dart' show isProjectFileRef;
+
 /// 模块节点初始化失败的原因，携带足以让用户判断的上下文。
 class MemoryModuleInitException implements Exception {
   const MemoryModuleInitException(this.message);
@@ -64,9 +66,8 @@ abstract final class MemoryModuleInit {
       )
       ..writeln(
         hasIndex
-            ? '- 本项目已接入 AOCI 索引：读项目根的 aoci.txt（文件名与卷文件）；'
-                  '也可以用 aoci_ 工具读取索引对象，作为模块划分与导航归类的依据。'
-            : '- 本项目没有接入 AOCI 索引：不要凭空编造索引对象，objectRefs 一律留空数组。',
+            ? '- 本项目已接入代码索引，可用 codebase_search_graph 查询符号和文件，辅助模块划分。'
+            : '- 本项目没有接入代码索引，objectRefs 一律留空数组。',
       )
       ..writeln(
         reinitializing
@@ -82,10 +83,9 @@ abstract final class MemoryModuleInit {
       ..writeln('- 每个模块给出完整路径，父级用 / 分隔（例如「研发/编辑器」）；父级不必单独列出。')
       ..writeln('- 路径是规范的相对路径：不含空段、点段（. 或 ..）、冒号与不可见字符，不以 / 开头或结尾。')
       ..writeln('- 路径里不要使用「未分类」作为模块名：它是记忆挂不上模块时由图谱合成的兜底节点。')
-      ..writeln('- summary 用一句话说明该模块如何帮助组织记忆与导航，不要复述 AOCI 的职责、契约或约束。')
+      ..writeln('- summary 用一句话说明模块如何帮助组织记忆与导航。')
       ..writeln(
-        '- objectRefs 是该模块相关的索引对象 id，只能来自本项目根 aoci.txt 里的对象'
-        '（形如 code:... 或 database://...）；这些对象只作为模块导航归类，不表示实现关系；没有对象就留空数组。',
+        '- objectRefs 只引用实际相关的项目文件，格式为 code:仓库相对路径，例如 code:lib/main.dart。没有对象就留空数组。',
       )
       ..writeln()
       ..writeln(
@@ -102,11 +102,15 @@ abstract final class MemoryModuleInit {
 
   /// 校验模型提交的模块数组，返回可直接落库的模块行。
   ///
-  /// [objectIds] 是该项目 AOCI 索引里的真实对象 id：给出时模块只保留指向
-  /// 这些对象的导航归类；没有索引时按 id 形状过滤。
+  /// [objectIds] 限定允许关联的项目文件。
   /// 任一硬性条件不满足就抛出 [MemoryModuleInitException]，调用方整体放弃，
   /// 不会写入半份模块树。
-  static List<MemoryModuleEntry> parse(Object? raw, {Set<String>? objectIds}) {
+  /// [objectLimit] 为空时只收集候选，调用方校验文件后再取前 [maxObjectsPerModule] 项。
+  static List<MemoryModuleEntry> parse(
+    Object? raw, {
+    Set<String>? objectIds,
+    int? objectLimit = maxObjectsPerModule,
+  }) {
     if (raw is! List || raw.isEmpty) {
       throw const MemoryModuleInitException('提交内容缺少 modules 数组。');
     }
@@ -138,17 +142,16 @@ abstract final class MemoryModuleInit {
       if (modules.containsKey(path)) {
         throw MemoryModuleInitException('模块路径重复：$path。');
       }
-      final List<String> objectRefs = <String>[];
+      final objectRefs = <String>{};
       for (final Object? value
           in (rawObjects as List<dynamic>?) ?? const <dynamic>[]) {
         if (value is! String) {
           throw MemoryModuleInitException('模块「$path」的对象 id 必须是字符串。');
         }
         final String objectId = value.trim();
-        if (!_objectIdPattern.hasMatch(objectId)) continue;
+        if (!isProjectFileRef(objectId)) continue;
         if (objectIds != null && !objectIds.contains(objectId)) continue;
-        if (objectRefs.contains(objectId)) continue;
-        if (objectRefs.length >= maxObjectsPerModule) break;
+        if (objectLimit != null && objectRefs.length >= objectLimit) break;
         objectRefs.add(objectId);
       }
       modules[path] = (
@@ -203,9 +206,6 @@ abstract final class MemoryModuleInit {
 
   /// 记忆挂不上模块时图谱合成的兜底节点名；模块路径不得使用它。
   static const String unclassifiedModuleName = '未分类';
-
-  /// 合法的索引对象 id：代码对象或数据库对象。
-  static final RegExp _objectIdPattern = RegExp(r'^(code:.+|database://\S.*)$');
 
   static final RegExp _unsafePathCharacters = RegExp(r'[\\:\x00-\x1F\x7F]');
 

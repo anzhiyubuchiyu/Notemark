@@ -40,14 +40,14 @@ test('Pi 会话尚在启动时撤权，首个模型请求也使用收紧后的�
       conversationId: 'opening', agentDir: workspace.dir,
       config: configFor(provider.baseUrl), builtinTools: ['read', 'write'],
       request: { model: 'fixture', systemPrompt: '笔记可写', maxTokens: 128, messages: [],
-        tools: ['read_note', 'write_note', 'aoci_cli'].map(toolOf) },
+        tools: ['read_note', 'write_note', 'codebase_search_graph'].map(toolOf) },
       input: { text: '检查权限', images: [] }, maxTurns: 4,
     }, createHostRecorder());
     await host.control({ action: 'toolPermissions', builtinTools: ['read'],
       disabledHostTools: ['write_note'], prompts: { opening: '仅可读笔记' } });
     assert.ifError((await running).error);
     const request = provider.requests[0].body;
-    assert.deepEqual(request.tools.map(t => t.function.name).sort(), ['aoci_cli', 'read', 'read_note']);
+    assert.deepEqual(request.tools.map(t => t.function.name).sort(), ['codebase_search_graph', 'read', 'read_note']);
     assert.match(JSON.stringify(request.messages), /仅可读笔记/u);
     assert.doesNotMatch(JSON.stringify(request.messages), /笔记可写/u);
   } finally {
@@ -69,7 +69,7 @@ test('运行中撤权：下一次供应商请求立即换提示词和工具，�
     conversationId: 'permissions', agentDir: workspace.dir,
     config: configFor(provider.baseUrl), builtinTools: ['read', 'write'],
     request: { model: 'fixture', systemPrompt: '笔记可写', maxTokens: 128, messages: [],
-      tools: ['read_note', 'write_note', 'team.create_task', 'aoci_cli', 'terminal_open'].map(toolOf) },
+      tools: ['read_note', 'write_note', 'team.create_task', 'codebase_search_graph', 'terminal_open'].map(toolOf) },
     input: { text: '检查权限', images: [] }, maxTurns: 4,
   };
   try {
@@ -86,7 +86,7 @@ test('运行中撤权：下一次供应商请求立即换提示词和工具，�
     assert.ifError(error);
     const names = i => provider.requests[i].body.tools.map(t => t.function.name);
     assert.ok(names(0).includes('write_note'));
-    assert.deepEqual(names(1).sort(), ['aoci_cli', 'read', 'read_note', 'terminal_open']);
+    assert.deepEqual(names(1).sort(), ['codebase_search_graph', 'read', 'read_note', 'terminal_open']);
     const terminal = provider.requests[1].body.tools.find(t => t.function.name === 'terminal_open');
     assert.deepEqual(terminal.function.parameters.properties.kind.enum, ['cmd']);
     const messages = JSON.stringify(provider.requests[1].body.messages);

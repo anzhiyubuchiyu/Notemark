@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:notemark_richtext/notemark_richtext.dart';
 
+import 'windows_selection.dart';
+
 /// 外部取词工具在拖选**期间**就发 Ctrl+C 的场景。
 ///
 /// 划词翻译的鼠标钩子在系统派发 `WM_LBUTTONUP` 之前就拿到事件，它模拟的
@@ -79,14 +81,85 @@ Future<void> _dragThenPaste(
   await tester.pump();
 }
 
-Future<void> _pressCopy(WidgetTester tester) async {
+Future<void> _pressCopy(WidgetTester tester, {bool insert = false}) async {
   await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-  await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+  await tester.sendKeyEvent(
+    insert ? LogicalKeyboardKey.insert : LogicalKeyboardKey.keyC,
+  );
   await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
   await tester.pump();
 }
 
 void main() {
+  testWidgets('Windows 跨块拖选与交回输入框后均提供同一完整选区，失焦不再提供', (tester) async {
+    final written = <String>[];
+    final controller = await _pump(
+      tester,
+      onWrite: (_, text) => written.add(text),
+    );
+    final fields = find.byType(TextField);
+    final first = tester.getRect(fields.first);
+    final last = tester.getRect(fields.at(2));
+    late String selected;
+    await _dragThenPaste(
+      tester,
+      from: Offset(first.left - 10, first.center.dy),
+      to: Offset(last.left + 240, last.center.dy),
+      duringDrag: () async {
+        selected = controller.selectedText();
+        expect(selected, contains(_second));
+        expect(focusedSelectionText(), selected);
+        expect(written, isEmpty);
+        await _pressCopy(tester, insert: true);
+        expect(written, [selected]);
+      },
+    );
+    expect(focusedSelectionText(), selected);
+    await _pressCopy(tester, insert: true);
+    expect(written, [selected, selected]);
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pumpAndSettle();
+    expect(focusedSelectionText(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('Windows 从输入框反向跨段拖选，再回到单段时恢复原生选区', (tester) async {
+    final written = <String>[];
+    final controller = await _pump(
+      tester,
+      onWrite: (_, text) => written.add(text),
+    );
+    final fields = find.byType(TextField);
+    final first = tester.getRect(fields.first);
+    final last = tester.getRect(fields.at(2));
+    await tester.tapAt(last.centerLeft + const Offset(120, 0));
+    await tester.pump();
+    await _dragThenPaste(
+      tester,
+      from: last.centerLeft + const Offset(240, 0),
+      to: first.centerLeft + const Offset(20, 0),
+      duringDrag: () async {
+        expect(focusedSelectionText(), contains(_second));
+        expect(focusedSelectionText(), controller.selectedText());
+      },
+    );
+    final selected = focusedSelectionText();
+    expect(selected, contains(_second));
+    expect(written, isEmpty);
+    await _pressCopy(tester);
+    expect(written, [selected]);
+    await tester.tapAt(first.centerLeft + const Offset(50, 0));
+    await tester.pumpAndSettle();
+    expect(focusedSelectionText(), isNull);
+    final field = tester.widget<TextField>(fields.first);
+    field.controller!.selection = const TextSelection(
+      baseOffset: 0,
+      extentOffset: 4,
+    );
+    await tester.pump();
+    expect(focusedSelectionText(), _first.substring(0, 4));
+    expect(field.focusNode!.hasPrimaryFocus, isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets('拖选尚未抬手时收到 Ctrl+C，也能把整段选中文字写入剪贴板', (
     WidgetTester tester,
   ) async {

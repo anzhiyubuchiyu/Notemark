@@ -45,7 +45,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
-; 整个 Release 目录必须一起安装：exe 依赖 dll、data\flutter_assets、Pi worker 与 AOCI 引擎。
+; 整个 Release 目录必须一起安装：exe 依赖 dll、data\flutter_assets、Pi worker 与 Codebase Memory 引擎。
 [Files]
 Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

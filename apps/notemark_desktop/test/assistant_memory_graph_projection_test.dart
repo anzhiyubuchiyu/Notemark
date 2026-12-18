@@ -1,65 +1,33 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notemark_ai/notemark_ai.dart';
-import 'package:notemark_desktop/features/assistant/aoci_graph_source.dart';
+import 'package:notemark_desktop/features/assistant/codebase_graph.dart';
 import 'package:notemark_desktop/features/assistant/assistant_memory_graph_projection.dart';
 
 const String _codeId = 'code:internal/store.go';
-const String _databaseId = 'database://primary/public/store';
-const String _codeNodeId = 'aoci:$_codeId';
-const String _databaseNodeId = 'aoci:$_databaseId';
+const String _symbolId = 'symbol:repo.store.Store';
+const String _codeNodeId = 'object:$_codeId';
+const String _symbolNodeId = 'object:$_symbolId';
 const String _projectId = 'note-project-a';
 const String _projectNodeId = 'project:$_projectId';
 const String _unclassifiedNodeId = 'module:$_projectId/未分类';
 
 void main() {
-  test('AOCI 强关系按完整标识解析，保留方向并列出悬挂引用', () {
-    final AociGraphEntry code = _entry(
-      _codeId,
-      relations: <String>[
-        _databaseId,
-        _databaseId,
-        _codeId,
-        'Store',
-        'database://primary/archive/store',
-        'DATABASE://primary/public/store',
-      ],
+  test('文件定义与调用关系保留方向，相同关系去重', () {
+    final code = _entry(_codeId);
+    final symbol = _entry(_symbolId);
+    const definition = (from: _codeId, to: _symbolId, label: '定义');
+    final projection = AssistantMemoryGraphProjection(
+      memory: const AssistantMemoryGraphSnapshot(),
+      cognition: CodeSnapshot([code, symbol], const [definition, definition]),
     );
-    final AociGraphEntry database = _entry(
-      _databaseId,
-      kind: AociObjectKind.database,
-      relations: <String>[_codeId],
-    );
-    final AssistantMemoryGraphProjection projection =
-        AssistantMemoryGraphProjection(
-          memory: const AssistantMemoryGraphSnapshot(),
-          cognition: _cognition(<AociGraphEntry>[code, database]),
-        );
-
-    expect(projection.byId[_codeNodeId]?.kind, 'aoci-code');
-    expect(projection.byId[_databaseNodeId]?.kind, 'aoci-database');
-    expect(projection.byId[_codeNodeId]?.title, 'Store');
-    expect(projection.byId[_databaseNodeId]?.title, 'Store');
-    expect(projection.byId[_codeNodeId]?.module, _codeId);
-    expect(projection.byId[_databaseNodeId]?.module, _databaseId);
+    expect(projection.byId[_codeNodeId]?.kind, 'code-file');
+    expect(projection.byId[_symbolNodeId]?.kind, 'code-symbol');
     expect(projection.entriesByNodeId[_codeNodeId], same(code));
-    expect(projection.entriesByNodeId[_databaseNodeId], same(database));
-    expect(
-      _edgeKeys(projection.graph.edges),
-      unorderedEquals(<(String, String, String)>[
-        (_codeNodeId, _databaseNodeId, 'AOCI 强关系'),
-        (_databaseNodeId, _codeNodeId, 'AOCI 强关系'),
-      ]),
-    );
-    expect(projection.relationsOf(_codeNodeId), hasLength(2));
-    expect(projection.relationsOf(_databaseNodeId), hasLength(2));
-    expect(projection.unresolvedOf(_codeNodeId), <String>[
-      'Store',
-      'database://primary/archive/store',
-      'DATABASE://primary/public/store',
+    expect(_edgeKeys(projection.graph.edges), [
+      (_codeNodeId, _symbolNodeId, '定义'),
     ]);
-    expect(projection.unresolvedOf(_databaseNodeId), isEmpty);
+    expect(projection.relationsOf(_symbolNodeId), hasLength(1));
     expect(projection.relationsOf('missing'), isEmpty);
-    expect(projection.unresolvedOf('missing'), isEmpty);
   });
 
   test('对象引用使用显式 objectRefs，并保留原始记忆边', () {
@@ -73,8 +41,8 @@ void main() {
       matching,
       _record(
         'description',
-        text: '查询 $_databaseId 的结论',
-        entities: <String>['Store', ' $_databaseId', _codeId.toUpperCase()],
+        text: '查询 $_symbolId 的结论',
+        entities: <String>['Store', ' $_symbolId', _codeId.toUpperCase()],
       ),
       _record(
         'other',
@@ -88,9 +56,9 @@ void main() {
       ),
       _record('unassigned', projectId: '', entities: <String>[_codeId]),
     ]);
-    final AociGraphSnapshot cognition = _cognition(<AociGraphEntry>[
+    final CodeSnapshot cognition = _cognition(<CodeEntry>[
       _entry(_codeId),
-      _entry(_databaseId, kind: AociObjectKind.database),
+      _entry(_symbolId),
     ]);
     final AssistantMemoryGraphProjection projection =
         AssistantMemoryGraphProjection(memory: memory, cognition: cognition);
@@ -99,7 +67,7 @@ void main() {
       _edgeKeys(projection.relationsOf(_codeNodeId)),
       <(String, String, String)>[('memory:exact', _codeNodeId, '对象引用')],
     );
-    expect(projection.relationsOf(_databaseNodeId), isEmpty);
+    expect(projection.relationsOf(_symbolNodeId), isEmpty);
     expect(projection.byId['memory:exact']?.record, same(matching));
     expect(projection.graph.projects, memory.projects);
     // 记录里的模块路径不在项目模块树里，记忆统一挂在项目的「未分类」模块下；
@@ -116,7 +84,7 @@ void main() {
     );
   });
 
-  test('目录按视角搜索记忆全文以及 AOCI 路径和 FRAS 证据', () {
+  test('目录按视角搜索记忆全文与代码路径', () {
     final AssistantMemoryGraphProjection projection =
         AssistantMemoryGraphProjection(
           memory: _memory(<AssistantMemoryRecord>[
@@ -131,17 +99,7 @@ void main() {
               entities: <String>['StoreAlias'],
             ),
           ]),
-          cognition: _cognition(<AociGraphEntry>[
-            _entry(
-              _codeId,
-              tag: 'ReceiptsTag',
-              purpose: 'Normalize incoming receipts',
-              relations: <String>['code:internal/absent_route.go'],
-              access: 'SubmitReceipts API',
-              constraint: 'Forbid mutable currencies',
-              volumePath: '.aoci/code/ledger.assets',
-            ),
-          ]),
+          cognition: _cognition(<CodeEntry>[_entry(_codeId)]),
         );
 
     expect(
@@ -163,15 +121,7 @@ void main() {
         reason: query,
       );
     }
-    for (final String query in <String>[
-      'CODE:INTERNAL/STORE.GO',
-      'LEDGER.ASSETS',
-      'receiptstag',
-      'NORMALIZE INCOMING RECEIPTS',
-      'ABSENT_ROUTE.GO',
-      'SUBMITRECEIPTS',
-      'mutable CURRENCIES',
-    ]) {
+    for (final String query in <String>['CODE:INTERNAL/STORE.GO']) {
       expect(
         _nodeIds(
           projection.browse(query: query, lens: AssistantGraphLens.cognition),
@@ -206,15 +156,13 @@ void main() {
             _record('linked', objectRefs: <String>[_codeId]),
             _record('unrelated'),
           ]),
-          cognition: _cognition(<AociGraphEntry>[
-            _entry(_codeId, relations: <String>[_databaseId]),
-            _entry(
-              _databaseId,
-              kind: AociObjectKind.database,
-              relations: <String>[distant],
-            ),
-            _entry(distant),
-          ]),
+          cognition: CodeSnapshot(
+            [_entry(_codeId), _entry(_symbolId), _entry(distant)],
+            const [
+              (from: _codeId, to: _symbolId, label: '定义'),
+              (from: _symbolId, to: distant, label: '调用'),
+            ],
+          ),
         );
     final List<AssistantMemoryGraphNode> projectNodes = projection.browse(
       lens: AssistantGraphLens.cognition,
@@ -225,7 +173,7 @@ void main() {
     );
     expect(
       _nodeIds(neighborhood.nodes),
-      unorderedEquals(<String>[_codeNodeId, _databaseNodeId, 'memory:linked']),
+      unorderedEquals(<String>[_codeNodeId, _symbolNodeId, 'memory:linked']),
     );
 
     final AssistantMemoryGraphSnapshot limited = projection.canvas(
@@ -311,7 +259,7 @@ void main() {
     );
   });
 
-  test('模块到认知对象的模块归类经投影保留，索引条目覆盖占位节点', () {
+  test('模块只归类项目文件，符号由索引提供', () {
     const String modulePath = 'Ops/Store';
     const String moduleNodeId = 'module:$_projectId/$modulePath';
     final AssistantMemoryGraphSnapshot memory =
@@ -322,40 +270,34 @@ void main() {
               name: modulePath,
               updatedMs: 1,
               projectId: _projectId,
-              objectRefs: <String>[_codeId, _databaseId],
+              objectRefs: <String>[_codeId, _symbolId],
             ),
           ],
           records: <AssistantMemoryRecord>[_record('a', module: modulePath)],
         );
-    final AociGraphSnapshot cognition = _cognition(<AociGraphEntry>[
+    final CodeSnapshot cognition = _cognition(<CodeEntry>[
       _entry(_codeId),
-      _entry(_databaseId, kind: AociObjectKind.database),
+      _entry(_symbolId),
     ]);
 
     // 没有接入索引时对象节点是占位节点，模块归类边仍然在。
     final AssistantMemoryGraphProjection placeholder =
         AssistantMemoryGraphProjection(memory: memory);
-    expect(placeholder.byId[_codeNodeId]?.kind, 'aoci');
+    expect(placeholder.byId[_codeNodeId]?.kind, 'object');
+    expect(placeholder.byId.containsKey(_symbolNodeId), isFalse);
     expect(
       _edgeKeys(placeholder.relationsOf(moduleNodeId)),
-      containsAll(<(String, String, String)>[
-        (moduleNodeId, _codeNodeId, '模块归类'),
-        (moduleNodeId, _databaseNodeId, '模块归类'),
-      ]),
+      contains((moduleNodeId, _codeNodeId, '模块归类')),
     );
 
     final AssistantMemoryGraphProjection projection =
         AssistantMemoryGraphProjection(memory: memory, cognition: cognition);
-    expect(projection.byId[_codeNodeId]?.kind, 'aoci-code');
-    expect(projection.byId[_databaseNodeId]?.kind, 'aoci-database');
+    expect(projection.byId[_codeNodeId]?.kind, 'code-file');
+    expect(projection.byId[_symbolNodeId]?.kind, 'code-symbol');
     expect(projection.entriesByNodeId.containsKey(_codeNodeId), isTrue);
-    expect(
-      _edgeKeys(projection.relationsOf(moduleNodeId)),
-      containsAll(<(String, String, String)>[
-        (moduleNodeId, _codeNodeId, '模块归类'),
-        (moduleNodeId, _databaseNodeId, '模块归类'),
-      ]),
-    );
+    final links = _edgeKeys(projection.relationsOf(moduleNodeId));
+    expect(links, contains((moduleNodeId, _codeNodeId, '模块归类')));
+    expect(links, isNot(contains((moduleNodeId, _symbolNodeId, '模块归类'))));
     expect(
       projection.graph.edges.map(
         (AssistantMemoryGraphEdge edge) => edge.relation,
@@ -373,7 +315,7 @@ void main() {
       projection
           .browse(lens: AssistantGraphLens.cognition)
           .map((AssistantMemoryGraphNode node) => node.id),
-      containsAll(<String>[_codeNodeId, _databaseNodeId]),
+      containsAll(<String>[_codeNodeId, _symbolNodeId]),
     );
   });
 
@@ -541,34 +483,9 @@ AssistantMemoryGraphSnapshot _memory(List<AssistantMemoryRecord> records) =>
       records: records,
     );
 
-AociGraphEntry _entry(
-  String id, {
-  AociObjectKind kind = AociObjectKind.code,
-  String title = 'Store',
-  List<String> relations = const <String>[],
-  String tag = '',
-  String purpose = '',
-  String access = '',
-  String constraint = '',
-  String volumePath = '.aoci/code/objects.aoci',
-}) => AociGraphEntry(
-  id: id,
-  kind: kind,
-  title: title,
-  tag: tag,
-  purpose: purpose,
-  relations: relations,
-  access: access,
-  constraint: constraint,
-  volumePath: volumePath,
-  lineNumber: 3,
-);
-
-AociGraphSnapshot _cognition(List<AociGraphEntry> entries) => AociGraphSnapshot(
-  rootPath: 'C:/work/receipt-repository',
-  project: 'receipt-repository',
-  entries: entries,
-);
+CodeEntry _entry(String id) => CodeEntry(id, 'Store', 'internal/store.go');
+CodeSnapshot _cognition(List<CodeEntry> entries) =>
+    CodeSnapshot(entries, const []);
 
 List<(String, String, String)> _edgeKeys(
   Iterable<AssistantMemoryGraphEdge> edges,

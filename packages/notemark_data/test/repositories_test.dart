@@ -190,48 +190,6 @@ void main() {
     expect(loaded.uiFontSize, 17);
   });
 
-  test('旧版设置载荷只有 editorFontSize 时读成正文字号，保存后写新键', () async {
-    final Directory settingsRoot = createTempDataRoot();
-    addTearDown(() {
-      if (settingsRoot.existsSync()) {
-        settingsRoot.deleteSync(recursive: true);
-      }
-    });
-    final NotemarkDatabase settingsDb = NotemarkDatabase.openSettings(
-      p.join(settingsRoot.path, 'settings.db'),
-    );
-    addTearDown(settingsDb.close);
-    final SqliteAppSettingsRepository repository = SqliteAppSettingsRepository(
-      settingsDb,
-    );
-    const String legacyPayload =
-        '{"themePreference":"dark","editorFontSize":19}';
-    settingsDb.execute(
-      'INSERT INTO user_settings_records(kind, id, ordinal, name, payload, size_bytes) VALUES (?,?,?,?,?,?)',
-      <Object?>[
-        'app',
-        'settings',
-        0,
-        'app-settings',
-        legacyPayload,
-        legacyPayload.length,
-      ],
-    );
-
-    final AppSettings loaded = await repository.load();
-    expect(loaded.bodyFontSize, 19);
-    expect(loaded.uiFontSize, AppSettings.defaultUiFontSize);
-    expect(loaded.themePreference, ThemePreference.dark);
-
-    await repository.save(loaded);
-    final dynamic saved = settingsDb.select(
-      'SELECT payload FROM user_settings_records WHERE kind = ? AND id = ?',
-      <Object?>['app', 'settings'],
-    ).first['payload'];
-    expect('$saved', contains('bodyFontSize'));
-    expect('$saved', contains('uiFontSize'));
-  });
-
   test('空间会话创建目录', () async {
     final NotemarkV2PathsImpl paths = NotemarkV2PathsImpl(root.path);
     final SpaceSession session = SpaceSession.open(

@@ -911,7 +911,7 @@ String memoryGraph2DStats(AssistantMemoryGraphSnapshot graph) {
   return '$projects 个项目 · $modules 个模块 · $memories 条记忆 · $objects 个对象';
 }
 
-/// 节点圆点半径：项目最大，模块按度数在 14~20 之间，记忆 9，实体与 AOCI 对象 6~7。
+/// 节点圆点半径：项目最大，模块按度数在 14~20 之间，记忆 9，实体与代码对象 6~7。
 @visibleForTesting
 Map<String, double> memoryGraph2DNodeRadii(
   List<AssistantMemoryGraphNode> nodes,
@@ -932,7 +932,7 @@ Map<String, double> memoryGraph2DNodeRadii(
           20,
         ),
         'entity' => 6,
-        'aoci-code' || 'aoci-database' => 7,
+        'code-file' || 'code-symbol' => 7,
         _ => _memoryKinds.contains(node.kind) ? 9 : 7,
       },
   };
@@ -1032,7 +1032,7 @@ Map<String, int> memoryGraph2DLevels({
   int category(AssistantMemoryGraphNode node) => switch (node.kind) {
     'project' => 0,
     'module' => 1,
-    'entity' || 'aoci' || 'aoci-code' || 'aoci-database' => 3,
+    'entity' || 'object' || 'code-file' || 'code-symbol' => 3,
     _ => node.record != null || _memoryKinds.contains(node.kind) ? 2 : 1,
   };
   return <String, int>{
@@ -1531,7 +1531,7 @@ int memoryGraph2DLabelPriority(
   return switch (node.kind) {
     'project' => 3,
     'module' => 2,
-    'entity' || 'aoci' || 'aoci-code' || 'aoci-database' => 0,
+    'entity' || 'object' || 'code-file' || 'code-symbol' => 0,
     _ => node.record != null || _memoryKinds.contains(node.kind) ? 1 : 0,
   };
 }
@@ -1828,13 +1828,13 @@ class _MemoryGraph2DPainter extends CustomPainter {
   double _radius(String id) => viewport.radius(radii[id] ?? 7);
 
   /// 节点颜色按类型取自主题：项目用品牌色、模块用暖色，
-  /// 记忆、实体与两类 AOCI 对象取设计系统的语义色调。
+  /// 记忆、实体与两类代码对象取设计系统的语义色调。
   Color _kindColor(String kind) => switch (kind) {
     'project' => colors.primary,
     'module' => colors.tertiary,
     'entity' => AppToneColor.of(AppTone.gray, colors.brightness),
-    'aoci-code' => AppToneColor.of(AppTone.teal, colors.brightness),
-    'aoci-database' => AppToneColor.of(AppTone.green, colors.brightness),
+    'code-file' => AppToneColor.of(AppTone.teal, colors.brightness),
+    'code-symbol' => AppToneColor.of(AppTone.green, colors.brightness),
     _ => AppToneColor.of(AppTone.purple, colors.brightness),
   };
 

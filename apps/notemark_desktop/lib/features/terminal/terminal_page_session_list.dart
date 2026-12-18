@@ -477,11 +477,16 @@ class _TerminalSessionRow extends StatelessWidget {
                             : FontWeight.w500,
                       ),
                     ),
-                    if (session.agentControlled) ...<Widget>[
+                    if (session.isAgentOwned) ...<Widget>[
                       const SizedBox(height: 1),
-                      const Tooltip(
-                        message: '由 AGENT 打开的后台终端',
-                        child: NotemarkPill(label: '后台', toned: true),
+                      Tooltip(
+                        message: session.userControlled
+                            ? '原 AI 对话仍可查看屏幕'
+                            : '由 AI 控制的后台终端',
+                        child: NotemarkPill(
+                          label: session.userControlled ? 'AI 可查看' : '后台',
+                          toned: true,
+                        ),
                       ),
                     ],
                     const SizedBox(height: 1),

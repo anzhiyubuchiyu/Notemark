@@ -80,7 +80,7 @@ String _unattributedNodeId(String id) {
 String _normalizeModulePath(String path) => normalizeMemoryModulePath(path);
 
 /// 认知对象节点的 id：模块归类或记忆对象引用在记忆图谱里的节点标识。
-String _objectNodeId(String objectId) => 'aoci:$objectId';
+String _objectNodeId(String objectId) => 'object:$objectId';
 
 String _projectTitle(Map<String, String> projectNames, String projectId) {
   final String name = (projectNames[projectId] ?? '').trim();
@@ -311,9 +311,9 @@ class AssistantMemoryGraphSnapshot {
           'project',
           'module',
           'entity',
-          'aoci',
-          'aoci-code',
-          'aoci-database',
+          'object',
+          'code-file',
+          'code-symbol',
         }.contains(node.kind)) {
           continue;
         }
@@ -451,7 +451,7 @@ class AssistantMemoryGraphSnapshot {
     }
 
     if (includeEmptyModules) {
-      // 模块行按自身项目归属落到对应项目根下；未归属项目的历史行只在整个
+      // 模块行按自身项目归属落到对应项目根下；未归属项目的模块行只在整个
       // 空间都没有项目时才按纯路径成节点，否则不进任何项目的模块树。
       for (final AssistantMemoryModule module in modules) {
         if (module.projectId.isEmpty) {
@@ -487,13 +487,13 @@ class AssistantMemoryGraphSnapshot {
       if (moduleNode == null) continue;
       for (final String raw in module.objectRefs) {
         final String objectId = raw.trim();
-        if (objectId.isEmpty) continue;
+        if (!isProjectFileRef(objectId)) continue;
         final String target = _objectNodeId(objectId);
         if (!nodes.containsKey(target)) {
           nodes[target] = AssistantMemoryGraphNode(
             id: target,
             title: objectId,
-            kind: 'aoci',
+            kind: 'object',
             projectId: module.projectId,
           );
         }
@@ -528,13 +528,13 @@ class AssistantMemoryGraphSnapshot {
         edge(owner, id, record.manualAssignment ? '手动归属' : '记忆归属');
         for (final String raw in record.objectRefs) {
           final String objectId = raw.trim();
-          if (objectId.isEmpty) continue;
+          if (!isProjectFileRef(objectId)) continue;
           final String target = _objectNodeId(objectId);
           if (!nodes.containsKey(target)) {
             nodes[target] = AssistantMemoryGraphNode(
               id: target,
               title: objectId,
-              kind: 'aoci',
+              kind: 'object',
               projectId: record.projectId,
             );
           }

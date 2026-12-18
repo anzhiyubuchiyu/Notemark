@@ -197,7 +197,7 @@ void main() {
         AssistantMessage(
           role: AssistantRole.assistant,
           content:
-              '# 项目结构梳理\n\n仓库分成桌面应用与本地包两部分：\n\n- `apps/notemark_desktop`：Flutter 桌面应用，按功能域拆分页面。\n- `packages/*`：可复用的本地包，覆盖数据、设计系统与富文本。\n- `wiki/`：当前界面与模块的状态说明。\n\n下一步可以先统一对话消息的渲染路径，再收敛工具与思考的展示层级。',
+              '# 项目结构梳理\n\n仓库分成桌面应用与本地包两部分：\n\n- `apps/notemark_desktop`：Flutter 桌面应用，按功能域拆分页面。\n- `packages/*`：可复用的本地包，覆盖数据、设计系统与富文本。\n- `docs/`：工具清单与记忆图谱说明。\n\n下一步可以先统一对话消息的渲染路径，再收敛工具与思考的展示层级。',
           model: 'deepseek-v4.1-flash',
           createdMs: baseMs + 5000,
         ),

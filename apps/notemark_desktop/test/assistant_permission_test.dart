@@ -4,7 +4,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_data/notemark_data.dart';
+import 'package:notemark_desktop/features/assistant/assistant_prompt.dart';
 import 'package:notemark_desktop/features/assistant/assistant_tools.dart';
+import 'package:notemark_desktop/features/assistant/codebase_runtime.dart';
 
 void main() {
   const config = AiProviderConfig(
@@ -17,9 +19,9 @@ void main() {
   );
 
   test('内置函数目录无重复，旧操作不单独下发，八项授权分别裁剪', () {
-    final names = availableDesktopTools(
-      config,
-    ).map((tool) => tool.name).toSet();
+    final names = availableDesktopTools(config)
+        .map((tool) => tool.name)
+        .toSet();
     expect(names, hasLength(63));
     expect(names, hasLength(desktopToolSpecs.length));
     for (final spec in desktopToolSpecs) {
@@ -40,9 +42,9 @@ void main() {
         final next = config.copyWith(
           dataPermissions: config.dataPermissions.withAccess(access, false),
         );
-        final visible = availableDesktopTools(
-          next,
-        ).map((tool) => tool.name).toSet();
+        final visible = availableDesktopTools(next)
+            .map((tool) => tool.name)
+            .toSet();
         final hidden = names.difference(visible);
         expect(hidden, isNotEmpty);
         expect(hidden, {
@@ -57,17 +59,17 @@ void main() {
 
   test('禁用偏好迁移到合并后的工具组，保留外部工具名', () {
     final disabled = canonicalDisabledTools({
-      'replace_all',
+      'replace_text',
       'create_todo',
       'read_todo',
-      'aoci_cli',
+      'codebase_query_graph',
     });
     expect(disabled, {
       'edit_note',
       'edit_library_item',
       'todo_update',
       'read_todos',
-      'aoci_cli',
+      'codebase_query_graph',
     });
     expect(canonicalDisabledTools(disabled), disabled);
     final tools = availableDesktopTools(
@@ -77,7 +79,7 @@ void main() {
       tools.map((tool) => tool.name).toSet().intersection(disabled),
       isEmpty,
     );
-    expect(desktopToolSpecsByName, isNot(contains('aoci_cli')));
+    expect(desktopToolSpecsByName, isNot(contains('codebase_query_graph')));
   });
 
   test('关闭远程后本机终端保留，SSH 参数与主机名从 schema 移除', () {
@@ -104,6 +106,52 @@ void main() {
     database.close();
     return (root: root, paths: paths);
   }
+
+  test('项目查询撤权同步收回提示与执行权限，本轮不重新放开', () async {
+    final prompt = AssistantLivePrompt(config, {
+      'codebase_query_graph',
+      'codebase_search_graph',
+    }, (_, names) => CodebaseProject.guidance(names, hasSkill: false));
+    final executor = DesktopToolExecutor(
+      paths: createSpace().paths,
+      spaceId: 's1',
+      currentConfig: () => prompt.config,
+      mcpCaller: (_) async => '已查询',
+    );
+    const call = AssistantToolCall(
+      id: 'query',
+      name: 'codebase_search_graph',
+      argumentsJson: '{}',
+    );
+    expect(await executor.execute(call), '已查询');
+    expect(prompt.text, contains('codebase_search_graph'));
+    final restricted = prompt.restrict(
+      config.copyWith(disabledToolNames: {'codebase_search_graph'}),
+    );
+    expect(restricted, contains('codebase_query_graph'));
+    expect(restricted, isNot(contains('codebase_search_graph')));
+    expect(prompt.restrict(config), restricted);
+    expect(await executor.execute(call), contains('禁用'));
+    expect(
+      prompt.restrict(
+        config.copyWith(disabledToolNames: {'codebase_query_graph'}),
+      ),
+      isEmpty,
+    );
+  });
+
+  test('默认确认模式在本轮降为只读后保持只读', () {
+    final current = config.copyWith(mode: AssistantPermissionMode.defaultMode);
+    final restricted = restrictAssistantPermissions(
+      current,
+      config.copyWith(mode: AssistantPermissionMode.readonly),
+    );
+    expect(restricted.mode, AssistantPermissionMode.readonly);
+    expect(
+      restrictAssistantPermissions(restricted, current).mode,
+      AssistantPermissionMode.readonly,
+    );
+  });
 
   test('合并动作定位正文和待办，知识库操作不能越过笔记读写授权', () async {
     final space = createSpace();
@@ -409,7 +457,7 @@ void main() {
     expect(access('read_todo_note')?.write, isFalse);
     expect(access('create_todo')?.write, isTrue);
     expect(access('restore_todo')?.write, isTrue);
-    expect(access('set_todo_completed')?.write, isTrue);
+    expect(access('todo_update')?.write, isTrue);
 
     // 记忆库只含记忆与记忆模块。
     for (final String tool in <String>[
@@ -448,10 +496,10 @@ void main() {
     expect(const AssistantDataPermissions(remote: false).closedCount, 1);
   });
 
-  test('AOCI、文件、会话、技能、团队等工具不归四个数据域', () {
+  test('项目认知、文件、会话、技能、团队等工具不归四个数据域', () {
     for (final String tool in <String>[
-      'aoci_read_project',
-      'aoci_cli',
+      'codebase_search_graph',
+      'codebase_query_graph',
       'mcp.call_tool',
       'move_file',
       'delete_file',
@@ -466,7 +514,7 @@ void main() {
       'show_result_card',
       'create_goal',
       'update_goal',
-      'todo_write',
+      'worklist_write',
       'write_instructions',
       'team.snapshot',
       'team.create_task',

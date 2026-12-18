@@ -10,7 +10,7 @@ import 'assistant_service.dart';
 /// MCP 服务的可嵌入设置体。
 ///
 /// 页面保持单层服务列表：每个服务只占据一行，连接、编辑与删除收在统一操作
-/// 入口；AOCI 由项目目录自动识别，不再维护独立的手动仓库清单。
+/// 入口；内置引擎自动绑定项目。
 ///
 /// [header] 是列表上方的同滚动区内容（AI 设置页放 codemode / tool_search 开关），
 /// 随服务清单一起滚动，不额外占用固定高度。
@@ -374,7 +374,7 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
                           ),
                         NotemarkPanel(
                           children: <Widget>[
-                            _aociRow(theme),
+                            _codebaseRow(theme),
                             for (final AssistantMcpServer server in _servers)
                               _serverRow(theme, scheme, server),
                           ],
@@ -399,10 +399,10 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
     );
   }
 
-  Widget _aociRow(ThemeData theme) {
+  Widget _codebaseRow(ThemeData theme) {
     final ColorScheme scheme = theme.colorScheme;
     return Padding(
-      key: const ValueKey<String>('mcp-aoci-reserved'),
+      key: const ValueKey<String>('mcp-codebase-reserved'),
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.lg,
         vertical: AppSpacing.md + 2,
@@ -421,7 +421,7 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  'AOCI 项目认知',
+                  '项目认知 · Codebase Memory',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: scheme.onSurface,
                     fontWeight: FontWeight.w500,
@@ -429,7 +429,7 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '项目根含有效 aoci.txt 时自动接入 MCP；未初始化仓库只在显式初始化流程中启用。',
+                  '在本机自动建立代码索引，供项目会话和图谱查询。',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -439,7 +439,7 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
           ),
           const SizedBox(width: AppSpacing.md),
           NotemarkPill(
-            label: '自动识别',
+            label: '内置',
             tone: scheme.primary,
             toned: true,
             icon: const LucideIcon('scan-search'),

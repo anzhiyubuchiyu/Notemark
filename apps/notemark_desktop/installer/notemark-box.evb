@@ -3133,16 +3133,72 @@
     </File>
     <File>
       <Type>3</Type>
-      <Name>notemark_aoci</Name>
+      <Name>notemark_codebase</Name>
       <Action>0</Action>
       <OverwriteDateTime>False</OverwriteDateTime>
       <OverwriteAttributes>False</OverwriteAttributes>
       <HideFromDialogs>0</HideFromDialogs>
       <Files>
       <File>
+        <Type>3</Type>
+        <Name>skills</Name>
+        <Action>0</Action>
+        <OverwriteDateTime>False</OverwriteDateTime>
+        <OverwriteAttributes>False</OverwriteAttributes>
+        <HideFromDialogs>0</HideFromDialogs>
+        <Files>
+        <File>
+          <Type>3</Type>
+          <Name>codebase-memory</Name>
+          <Action>0</Action>
+          <OverwriteDateTime>False</OverwriteDateTime>
+          <OverwriteAttributes>False</OverwriteAttributes>
+          <HideFromDialogs>0</HideFromDialogs>
+          <Files>
+          <File>
+            <Type>2</Type>
+            <Name>SKILL.md</Name>
+            <File>C:\Users\Administrator\Desktop\Test\unknown-name3\apps\notemark_desktop\build\windows\x64\runner\Release\notemark_codebase\skills\codebase-memory\SKILL.md</File>
+            <ActiveX>False</ActiveX>
+            <ActiveXInstall>False</ActiveXInstall>
+            <Action>0</Action>
+            <OverwriteDateTime>False</OverwriteDateTime>
+            <OverwriteAttributes>False</OverwriteAttributes>
+            <PassCommandLine>False</PassCommandLine>
+            <HideFromDialogs>0</HideFromDialogs>
+          </File>
+          </Files>
+        </File>
+        </Files>
+      </File>
+      <File>
         <Type>2</Type>
-        <Name>aoci.exe</Name>
-        <File>C:\Users\Administrator\Desktop\Test\unknown-name3\apps\notemark_desktop\build\windows\x64\runner\Release\notemark_aoci\aoci.exe</File>
+        <Name>codebase-memory-mcp.exe</Name>
+        <File>C:\Users\Administrator\Desktop\Test\unknown-name3\apps\notemark_desktop\build\windows\x64\runner\Release\notemark_codebase\codebase-memory-mcp.exe</File>
+        <ActiveX>False</ActiveX>
+        <ActiveXInstall>False</ActiveXInstall>
+        <Action>0</Action>
+        <OverwriteDateTime>False</OverwriteDateTime>
+        <OverwriteAttributes>False</OverwriteAttributes>
+        <PassCommandLine>False</PassCommandLine>
+        <HideFromDialogs>0</HideFromDialogs>
+      </File>
+      <File>
+        <Type>2</Type>
+        <Name>LICENSE</Name>
+        <File>C:\Users\Administrator\Desktop\Test\unknown-name3\apps\notemark_desktop\build\windows\x64\runner\Release\notemark_codebase\LICENSE</File>
+        <ActiveX>False</ActiveX>
+        <ActiveXInstall>False</ActiveXInstall>
+        <Action>0</Action>
+        <OverwriteDateTime>False</OverwriteDateTime>
+        <OverwriteAttributes>False</OverwriteAttributes>
+        <PassCommandLine>False</PassCommandLine>
+        <HideFromDialogs>0</HideFromDialogs>
+      </File>
+      <File>
+        <Type>2</Type>
+        <Name>THIRD_PARTY_NOTICES.md</Name>
+        <File>C:\Users\Administrator\Desktop\Test\unknown-name3\apps\notemark_desktop\build\windows\x64\runner\Release\notemark_codebase\THIRD_PARTY_NOTICES.md</File>
         <ActiveX>False</ActiveX>
         <ActiveXInstall>False</ActiveXInstall>
         <Action>0</Action>

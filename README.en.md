@@ -2,15 +2,36 @@
 
 English | [简体中文](README.md)
 
-Notemark is a local-first Windows desktop knowledge management app built with Flutter. Notes, knowledge-base documents, todos and AI conversations all live in on-device "spaces", so it works offline. The repository is organised as a Dart Pub Workspace: domain models, data access, application state, the rich-text editor, the design system and the AI protocol layer are separate packages assembled by the desktop client.
+Notemark is a local-first Windows desktop knowledge app: notes, knowledge-base documents, todos and AI conversations live in one workspace, and all data stays on your machine — readable and writable without a network. At its centre is the built-in AGENT: it works on your own material — it can look things up, change them, and run commands for you.
 
-## Highlights
+**Who it is for**: people who want their personal knowledge to accumulate in one place, and want an AI that can read that material and help organise and execute.
 
-- **Local-first, space isolation**: every space owns its own SQLite database and attachment directory, so data never leaves the machine; the space registry uses optimistic concurrency checks.
+**How "local-first" works**: each workspace is its own SQLite database plus attachment directory, so switching workspace switches datasets, and backup or migration only touches that directory. Network access happens only when calling an AI model.
+
+## AGENT
+
+The AGENT is the app's built-in AI assistant, not a chat sidebar: its conversation, working directory, permissions and tools are all bound to the current workspace, so it can read your notes and documents — and change them directly.
+
+| Scenario | What the AGENT can do |
+| --- | --- |
+| Organise knowledge | Read notes, knowledge-base documents, tags, wiki links and attachments; create, edit in place, move, rename and archive; it takes an editor snapshot before touching a body, so it never overwrites what you are editing |
+| Handle todos | Query, create and bulk-complete todos, attach notes or documents to them; deletion goes to the recycle bin and can be restored |
+| Research and answer | Search files inside the working directory (read/grep/find/ls), fetch page text with web_fetch, then write the conclusion back into a note |
+| Explore project code | Search files, symbols and calls with the bundled Codebase Memory engine. View related memories and Git changes in the graph. |
+| Split work across agents | Dispatch sub-agents to run independent tasks in parallel; create teams with shared tasks and write scopes; drive multi-round work with goals and a worklist |
+| Run commands | Execute one-off commands as background jobs; drive PowerShell / CMD / WSL / SSH in a ConPTY terminal, including full-screen programs such as vim and Claude Code |
+| Remember your preferences | Save facts, preferences and decisions you explicitly confirm as memory, filed by project and module, traceable back to the source conversation in the memory graph |
+
+**Models and capabilities**: streaming chat across multiple providers, with model and reasoning effort selectable; MCP services (direct, on-demand retrieval, or scripted access) and skills (SKILL.md, by name or `$skill-name` mention); with many tools available it retrieves on demand, so only the ones used this turn enter the context.
+
+**Permissions and boundaries**: the permissions panel toggles read and write per data domain, plus "remote" and "runtime memory"; every write goes through the permission gate, and UI changes such as themes require reading the current revision and confirming first; sub-agents inherit the tools and permissions visible this turn, but cannot dispatch recursively, create teams, or ask you questions directly.
+
+## Main features
+
+- **Workspaces and local storage**: each workspace is independent and data never leaves the machine; the space registry uses optimistic concurrency checks.
 - **Block-based Markdown editor**: headings, lists, tables, code blocks, math formulas, Mermaid diagrams, annotations and outlines; auto-save on blur, find and replace, wiki-link insertion and DOCX/PDF export.
 - **Knowledge organisation**: knowledge-base documents (nested folders), notes (single root directory), todos (project grouping and tag filters), tags, link sets, a wiki-link graph and global search.
 - **Multi-tab workbench**: up to three columns with horizontally or vertically nested splits; tabs can be dragged across columns, pinned, reopened after close (Ctrl+Shift+T), cycled with Ctrl+Tab and located with Ctrl+1..9.
-- **PI-based AI assistant (AGENT)**: streaming chat across multiple providers, tool calls, MCP services, skills, sub-agents, team collaboration, goals and worklists, runtime memory and memory graph, and token usage statistics.
 - **Background jobs and a real terminal**: the AGENT can run commands as asynchronous background jobs; the terminal is built on Windows ConPTY and supports PowerShell / CMD / WSL and SSH, including full-screen programs such as vim and less.
 - **Data and attachments**: JSONL / ZIP / Markdown import and export, space backup and restore, attachment reference scanning and a recycle bin (soft delete, restorable).
 - **Appearance**: light and dark themes with custom theme JSON, font and font-size settings, system tray and notifications.
@@ -51,9 +72,8 @@ Notemark is a local-first Windows desktop knowledge management app built with Fl
 │  ├─ notemark_ai/              # AI protocol layer: Pi gateway, tools, MCP, sub-agents, memory
 │  ├─ notemark_diagnostics/     # Diagnostics: in-memory log aggregation
 │  └─ notemark_pi_worker/       # Node child process: AGENT runtime host (not part of the Dart workspace)
-├─ third_party/aoci/            # AOCI cognition engine shipped with the app
+├─ third_party/codebase-memory/ # Code index engine and licensing notes for Windows
 ├─ docs/                        # Topic docs such as the tool inventory and the memory graph
-├─ wiki/                        # Inventories of feature modules, UI functions and capability layers
 ├─ readme/                      # Detailed feature notes and build/run documentation
 ├─ pubspec.yaml                 # Workspace root manifest
 └─ LICENSE                      # Apache License 2.0

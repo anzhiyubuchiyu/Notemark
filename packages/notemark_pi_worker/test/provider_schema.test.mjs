@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { providerToolParameters, sanitizeProviderPayload } from '../src/provider_schema.mjs';
 
-const aociUpdateEntryParameters = {
+const objectUnionParameters = {
   type: 'object',
   additionalProperties: false,
   properties: {
@@ -38,9 +38,9 @@ const aociUpdateEntryParameters = {
 };
 
 test('providerToolParameters 移除严格编译器不支持的 not，且不修改原 schema', () => {
-  const original = structuredClone(aociUpdateEntryParameters);
-  const converted = providerToolParameters(aociUpdateEntryParameters);
-  assert.deepEqual(aociUpdateEntryParameters, original);
+  const original = structuredClone(objectUnionParameters);
+  const converted = providerToolParameters(objectUnionParameters);
+  assert.deepEqual(objectUnionParameters, original);
   assert.equal(JSON.stringify(converted).includes('"not"'), false);
   assert.equal(converted.properties.entries.anyOf[1].items.oneOf[0].required[0], 'path');
   assert.equal(converted.properties.entries.anyOf[1].items.oneOf[1].required[0], 'object_ref');
@@ -51,10 +51,10 @@ test('sanitizeProviderPayload 处理顶层 tools、Responses 增量 tools 与 to
     model: 'fixture',
     input: [
       { role: 'user', content: [{ type: 'input_text', text: 'hi' }] },
-      { type: 'additional_tools', role: 'developer', tools: [{ name: 'a', parameters: aociUpdateEntryParameters }] },
-      { type: 'other', toolsAdded: [{ name: 'b', parameters: aociUpdateEntryParameters }] },
+      { type: 'additional_tools', role: 'developer', tools: [{ name: 'a', parameters: objectUnionParameters }] },
+      { type: 'other', toolsAdded: [{ name: 'b', parameters: objectUnionParameters }] },
     ],
-    tools: [{ type: 'function', name: 'c', parameters: aociUpdateEntryParameters }],
+    tools: [{ type: 'function', name: 'c', parameters: objectUnionParameters }],
   };
   const original = structuredClone(payload);
   const converted = sanitizeProviderPayload(payload);
@@ -70,7 +70,7 @@ test('sanitizeProviderPayload 处理 Chat Completions 的 tool.function.paramete
     messages: [{ role: 'user', content: 'hi' }],
     tools: [{
       type: 'function',
-      function: { name: 'lookup', description: '查询', parameters: aociUpdateEntryParameters },
+      function: { name: 'lookup', description: '查询', parameters: objectUnionParameters },
     }],
   };
   const converted = sanitizeProviderPayload(payload);

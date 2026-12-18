@@ -1,4 +1,4 @@
-import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -12,15 +12,12 @@ import 'package:notemark_application/notemark_application.dart';
 import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_data/notemark_data.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
-import 'package:notemark_desktop/features/assistant/aoci_graph_source.dart';
-import 'package:notemark_desktop/features/assistant/assistant_aoci_graph.dart';
-import 'package:notemark_desktop/features/assistant/assistant_aoci_runtime.dart';
+import 'package:notemark_desktop/features/assistant/codebase_runtime.dart';
 import 'package:notemark_desktop/features/assistant/assistant_memory_graph_2d.dart';
 import 'package:notemark_desktop/features/assistant/assistant_memory_graph_levels.dart';
 import 'package:notemark_desktop/features/assistant/assistant_memory_graph_mindmap.dart';
 import 'package:notemark_desktop/features/assistant/assistant_memory_graph_page.dart';
 import 'package:notemark_desktop/features/assistant/assistant_memory_graph_projection.dart';
-import 'package:notemark_desktop/features/assistant/assistant_page.dart';
 import 'package:notemark_desktop/features/assistant/assistant_memory_graph_view.dart';
 import 'package:notemark_desktop/features/assistant/assistant_service.dart';
 import 'package:path/path.dart' as p;
@@ -118,27 +115,13 @@ void main() {
     });
   }
 
-  testWidgets('项目目录里的 AOCI 索引自动接入，选中对象可追溯索引与方向', (WidgetTester tester) async {
-    final (Directory scratch, Directory fixture) = _writeAociFixture();
-    await _pumpGraph(
-      tester,
-      1220,
-      projectRoot: fixture.path,
-      aociGovernance: (_) => (baselineExists: true, aligned: false),
-    );
+  testWidgets('自动接入项目后可按路径搜索并查看文件定义与关联记忆', (WidgetTester tester) async {
+    final (Directory scratch, Directory fixture) = _writeCodeFixture();
+    await _pumpGraph(tester, 1220, projectRoot: fixture.path);
     await _waitAttached(tester);
-    await _waitAttached(tester);
-
-    // 不再有手动接入入口：目录里存在 aoci.txt 就自动接入。
-    expect(find.text('接入 AOCI 索引'), findsNothing);
-    expect(find.text('更换 AOCI 索引'), findsNothing);
-    expect(find.byTooltip('接入 AOCI 索引'), findsNothing);
-    expect(find.byTooltip('更换 AOCI 索引'), findsNothing);
     expect(find.text('关系总览'), findsOneWidget);
-    // 来源状态收进「更多」菜单：打开后能看到官方治理状态与 AOCI 索引事实。
     await _openMoreMenu(tester);
-    expect(find.textContaining('待维护'), findsOneWidget);
-    expect(find.textContaining('AOCI 索引：'), findsOneWidget);
+    expect(find.textContaining('2 文件'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     // 来源轴只有记忆与项目认知两项，默认停在记忆。
@@ -149,7 +132,7 @@ void main() {
     // 认知对象在「项目认知」这条来源轴上。
     await tester.tap(find.text('项目认知'));
     await tester.pumpAndSettle();
-
+    await _searchFile(tester);
     final Finder directory = find.byType(ListView).first;
     final Finder target = find.descendant(
       of: directory,
@@ -158,24 +141,18 @@ void main() {
     await tester.ensureVisible(target);
     await tester.tap(target);
     await tester.pumpAndSettle();
-    expect(find.text('三级'), findsOneWidget, reason: '认知对象挂在二级记忆下，标题显示三级');
     expect(find.text('查看总览'), findsOneWidget);
-    expect(find.text('恢复时先验证事务日志，再替换工作台状态。'), findsOneWidget);
-    expect(find.text('aoci.code.txt:4'), findsOneWidget);
+    expect(find.text('lib/persist/session_store.dart'), findsWidgets);
     final AssistantMemoryGraph3D graph = tester.widget(
       find.byType(AssistantMemoryGraph3D),
     );
     expect(graph.focusLayout, isTrue);
-    expect(graph.selectedId, 'aoci:$_objectId');
+    expect(graph.selectedId, 'object:$_objectId');
     expect(
       graph.graph!.edges.map((edge) => (edge.from, edge.to, edge.relation)),
       containsAll(<(String, String, String)>[
-        ('memory:session', 'aoci:$_objectId', '对象引用'),
-        (
-          'aoci:$_objectId',
-          'aoci:code:lib/persist/recovery_log.dart',
-          'AOCI 强关系',
-        ),
+        ('memory:session', 'object:$_objectId', '对象引用'),
+        ('object:$_objectId', 'object:symbol:repo.openSession', '定义'),
       ]),
     );
     expect(
@@ -186,69 +163,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('未接入 AOCI 的项目用同一菜单打开项目设置，取消时不创建会话', (tester) async {
-    final _GraphService service = _GraphService('repo-folder');
-    await _pumpGraph(
-      tester,
-      1000,
-      projectRoot: 'repo-folder',
-      service: service,
-    );
-    // 没有 AOCI 索引也走同一个「更多」菜单里的索引操作。
-    expect(
-      find.byKey(const ValueKey<String>('memory-graph-more-actions')),
-      findsOneWidget,
-    );
-    expect(find.text('初始化 AOCI 项目'), findsNothing);
+  testWidgets('索引不可用时记忆仍可浏览，刷新索引可重试', (tester) async {
+    final runtime = _Runtime()..fail = true;
+    final service = _GraphService('C:/work/repo', runtime: runtime);
+    await _pumpGraph(tester, 1220, service: service);
+    expect(find.textContaining('项目认知不可用'), findsOneWidget);
+    expect(find.text('关系总览'), findsOneWidget);
+    runtime.fail = false;
     await _openMoreMenu(tester);
-    expect(find.text('初始化索引'), findsOneWidget);
-    expect(find.text('重建索引'), findsOneWidget);
-    await tester.tap(find.text('初始化索引'));
+    await tester.tap(find.text('刷新项目索引'));
     await tester.pumpAndSettle();
-    expect(find.text('AOCI · 初始化索引'), findsOneWidget);
-    expect(find.text('repo-folder'), findsOneWidget);
-    expect(
-      tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, '打开项目 Agent'))
-          .onPressed,
-      isNull,
-    );
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
-
-    // 菜单第二项走同一个项目设置流程，只换任务与提示词。
+    expect(find.textContaining('项目认知不可用'), findsNothing);
     await _openMoreMenu(tester);
-    await tester.tap(find.text('重建索引'));
+    expect(_moreMenuItem(tester, '查看变更文件').enabled, isTrue);
+    await tester.tap(find.text('查看变更文件'));
     await tester.pumpAndSettle();
-    expect(find.text('AOCI · 重建索引'), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(service.createConversationCalls, 0, reason: '取消不创建会话');
-    expect(find.byType(AssistantPage), findsNothing);
-    expect(tester.takeException(), isNull);
+    expect(find.textContaining('变更文件 · 1 项'), findsOneWidget);
+    expect(service.createConversationCalls, 0);
   });
 
-  testWidgets('已接入 AOCI 的项目操作菜单只有初始化与重建两项', (WidgetTester tester) async {
-    final (Directory _, Directory fixture) = _writeAociFixture();
+  testWidgets('项目切换后丢弃迟到的符号查询并释放原项目', (tester) async {
+    final runtime = _Runtime();
     await _pumpGraph(
       tester,
       1220,
-      service: _GraphService(
-        fixture.path,
-        aociRuntime: AssistantAociRuntime(_BoundSettings(fixture.path)),
-      ),
+      service: _GraphService('C:/work/repo', runtime: runtime),
     );
-    await _waitAttached(tester);
-    await _openMoreMenu(tester);
-    expect(find.text('初始化索引'), findsOneWidget);
-    expect(find.text('重建索引'), findsOneWidget);
-    expect(find.text('增量维护 / 恢复'), findsNothing);
-    expect(find.text('检查治理状态'), findsNothing);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.tap(find.text('项目认知'));
     await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
+    final delayed = Completer<Map<String, dynamic>>();
+    runtime.project.search = delayed;
+    await _searchFile(tester);
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('其他项目').last);
+    await tester.pumpAndSettle();
+    delayed.complete({'groups': []});
+    await tester.pumpAndSettle();
+    expect(runtime.project.released, isTrue);
+    expect(find.text('session_store.dart'), findsNothing);
+    expect(
+      tester
+          .widget<SegmentedButton<AssistantGraphLens>>(
+            find.byType(SegmentedButton<AssistantGraphLens>),
+          )
+          .segments
+          .last
+          .enabled,
+      isFalse,
+    );
   });
 
   testWidgets('项目下拉只列共用项目，不出现未分类项目', (WidgetTester tester) async {
@@ -457,7 +420,7 @@ void main() {
   });
 
   testWidgets('只剩项目轴与来源轴，不再有会话范围切换', (WidgetTester tester) async {
-    final (Directory _, Directory fixture) = _writeAociFixture();
+    final (Directory _, Directory fixture) = _writeCodeFixture();
     await _pumpGraph(tester, 1220, projectRoot: fixture.path);
     await _waitAttached(tester);
     expect(find.text('全部会话'), findsNothing, reason: '会话范围轴已删除，记忆范围由项目决定');
@@ -502,9 +465,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('刷新记忆'), findsNothing, reason: '记忆刷新只由画布右下的「刷新图谱」提供');
     expect(find.text('管理记忆模块'), findsOneWidget);
-    expect(find.text('刷新 AOCI 项目状态'), findsOneWidget);
-    expect(find.text('刷新 AOCI 索引'), findsNothing);
-    expect(find.text('断开 AOCI 索引'), findsNothing, reason: '索引按项目目录自动接入，没有断开入口');
+    expect(find.text('刷新项目索引'), findsOneWidget);
+    expect(find.text('查看变更文件'), findsOneWidget);
     expect(find.textContaining('执行模式'), findsNothing);
     expect(find.text('应用权限'), findsNothing, reason: '更多操作菜单不提供应用权限入口');
     expect(tester.takeException(), isNull);
@@ -632,15 +594,9 @@ void main() {
   });
 
   testWidgets('项目认知来源只有 3D 图谱，切回记忆恢复原视图选择', (WidgetTester tester) async {
-    final (Directory _, Directory fixture) = _writeAociFixture();
-    await _pumpGraph(
-      tester,
-      1220,
-      projectRoot: fixture.path,
-      aociGovernance: (_) => (baselineExists: true, aligned: true),
-    );
+    final (Directory _, Directory fixture) = _writeCodeFixture();
+    await _pumpGraph(tester, 1220, projectRoot: fixture.path);
     await _waitAttached(tester);
-    await _waitForText(tester, '治理对齐');
 
     // 记忆来源默认 3D，先切到 2D 作为用户当前的视图选择。
     expect(find.byType(AssistantMemoryGraph3D), findsOneWidget);
@@ -725,9 +681,7 @@ void main() {
     // 标题栏在同一行里呈现项目下拉、视图与来源，页面不出现空白。
     expect(find.byType(DropdownButton<String>), findsOneWidget);
     expect(find.text('3D'), findsOneWidget);
-    // 没有 aoci.txt 时来源仍在（来源轴常驻），未接入状态收在「更多」菜单。
     await _openMoreMenu(tester);
-    expect(find.textContaining('AOCI 索引：'), findsOneWidget);
     expect(find.textContaining('未接入'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -767,21 +721,15 @@ void main() {
   });
 
   testWidgets('切换项目时来源轴常驻，行位置保持稳定', (WidgetTester tester) async {
-    final (Directory _, Directory fixture) = _writeAociFixture();
-    await _pumpGraph(
-      tester,
-      1220,
-      projectRoot: fixture.path,
-      aociGovernance: (_) => (baselineExists: true, aligned: false),
-    );
+    final (Directory _, Directory fixture) = _writeCodeFixture();
+    await _pumpGraph(tester, 1220, projectRoot: fixture.path);
     await _waitAttached(tester);
     final Finder lensSelector = find.byType(
       SegmentedButton<AssistantGraphLens>,
     );
     final double lensTop = tester.getRect(lensSelector).top;
-    // 有索引时来源状态取自官方治理结果（收在「更多」菜单）。
     await _openMoreMenu(tester);
-    expect(find.textContaining('待维护'), findsOneWidget);
+    expect(find.textContaining('2 文件'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
 
@@ -814,7 +762,7 @@ void main() {
         .onChanged!('project');
     await _waitAttached(tester);
     await _openMoreMenu(tester);
-    expect(find.textContaining('待维护'), findsOneWidget);
+    expect(find.textContaining('2 文件'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(tester.getRect(lensSelector).top, lensTop);
@@ -1114,11 +1062,11 @@ void main() {
     );
     await _openMoreMenu(tester);
     expect(
-      _moreMenuItem(tester, '初始化索引').enabled,
+      _moreMenuItem(tester, '刷新项目索引').enabled,
       isFalse,
-      reason: '未关联项目没有 AOCI 索引操作',
+      reason: '未关联项目没有代码索引操作',
     );
-    expect(_moreMenuItem(tester, '重建索引').enabled, isFalse);
+    expect(_moreMenuItem(tester, '查看变更文件').enabled, isFalse);
     expect(
       _moreMenuItem(tester, '初始化模块清单').enabled,
       isFalse,
@@ -1139,7 +1087,7 @@ void main() {
     await _pumpGraph(tester, 1220, config: null);
     await _waitAttached(tester);
     await _openMoreMenu(tester);
-    expect(_moreMenuItem(tester, '初始化索引').enabled, isTrue);
+    expect(_moreMenuItem(tester, '刷新项目索引').enabled, isTrue);
     expect(_moreMenuItem(tester, '初始化模块清单').enabled, isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -1220,22 +1168,10 @@ void main() {
   });
 
   testWidgets('切换项目后标题栏与「更多」入口矩形不变', (WidgetTester tester) async {
-    final (Directory _, Directory fixture) = _writeAociFixture();
+    final (Directory _, Directory fixture) = _writeCodeFixture();
     final _GraphService service = _GraphService(fixture.path);
-    AssistantAociGraphData? aociGraph(AssistantAociScope scope) =>
-        scope.projectId == 'project'
-        ? (
-            index: AociGraphSnapshot(
-              rootPath: fixture.path,
-              project: 'NoteMark 示例项目',
-              entries: const <AociGraphEntry>[],
-            ),
-            status: '待维护',
-          )
-        : null;
-
     for (final double width in <double>[1220, 500]) {
-      await _pumpGraph(tester, width, service: service, aociGraph: aociGraph);
+      await _pumpGraph(tester, width, service: service);
       await _waitAttached(tester);
 
       final Rect titleBar = tester.getRect(_titleBar);
@@ -1249,7 +1185,6 @@ void main() {
         reason: '项目下拉与「更多」入口同一垂直中心',
       );
 
-      // 切到没有索引、没有绑定 AOCI 的项目：标题栏仍是同一行，矩形不变。
       tester
           .widget<DropdownButton<String>>(find.byType(DropdownButton<String>))
           .onChanged!('other');
@@ -1392,36 +1327,27 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('托管索引也算已接入：模型节点操作按有索引说明并写进提示词', (WidgetTester tester) async {
-    // 项目只有托管绑定给出的索引、目录里没有 aoci.txt：两条来源合一后仍算「有索引」。
-    final _GraphService service = _GraphService('');
+  testWidgets('已接入索引的项目在模块初始化提示词中提供代码查询工具', (WidgetTester tester) async {
+    final _GraphService service = _GraphService('C:/work/repo');
     await _pumpGraph(
       tester,
       1220,
       config: _testConfig,
       service: service,
       onOpenConversation: (_) {},
-      aociGraph: (AssistantAociScope scope) => scope.projectId == 'project'
-          ? (index: _emptyIndex(), status: '待维护')
-          : null,
     );
     await _waitAttached(tester);
     await _openMoreMenu(tester);
-    expect(
-      _moreMenuItem(tester, '初始化模块清单').enabled,
-      isTrue,
-      reason: '已接入 AOCI',
-    );
-    expect(find.textContaining('待维护'), findsOneWidget, reason: '有索引时状态为待维护');
+    expect(_moreMenuItem(tester, '初始化模块清单').enabled, isTrue);
+    expect(find.textContaining('2 文件'), findsOneWidget);
     await tester.tap(find.text('初始化模块清单'));
     await tester.pumpAndSettle();
-    expect(service.createdDraft, contains('本项目已接入 AOCI 索引'));
-    expect(service.createdDraft, contains('aoci.txt'));
+    expect(service.createdDraft, contains('codebase_search_graph'));
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('切项目即重算来源轴：没有索引时回记忆，切回也不带回项目认知', (WidgetTester tester) async {
-    final (Directory _, Directory fixture) = _writeAociFixture();
+    final (Directory _, Directory fixture) = _writeCodeFixture();
     await _pumpGraph(tester, 1220, projectRoot: fixture.path);
     await _waitAttached(tester);
     SegmentedButton<AssistantGraphLens> lensStrip() =>
@@ -1437,6 +1363,7 @@ void main() {
     expect(lensStrip().selected, <AssistantGraphLens>{
       AssistantGraphLens.cognition,
     });
+    await _searchFile(tester);
     final Finder directory = find.byType(ListView).first;
     final Finder target = find.descendant(
       of: directory,
@@ -1445,7 +1372,7 @@ void main() {
     await tester.ensureVisible(target);
     await tester.tap(target);
     await tester.pumpAndSettle();
-    expect(find.text('三级'), findsOneWidget, reason: '认知对象挂在二级记忆下，标题显示三级');
+    expect(find.text('lib/persist/session_store.dart'), findsWidgets);
 
     // 切到没有索引的项目 B：来源强制回记忆，认知对象与选中项都清空。
     tester
@@ -1457,13 +1384,15 @@ void main() {
     });
     expect(lensStrip().segments.last.enabled, isFalse);
     expect(find.text('关系总览'), findsOneWidget);
-    expect(find.text('三级'), findsNothing, reason: '选中项在切项目时清空');
+    expect(find.text('lib/persist/session_store.dart'), findsNothing);
     expect(
       tester
           .widget<AssistantMemoryGraph3D>(find.byType(AssistantMemoryGraph3D))
           .graph!
           .nodes
-          .any((AssistantMemoryGraphNode node) => node.id.startsWith('aoci:')),
+          .any(
+            (AssistantMemoryGraphNode node) => node.id.startsWith('object:'),
+          ),
       isFalse,
       reason: '没有索引的项目不显示上一项目的认知对象',
     );
@@ -1743,9 +1672,9 @@ void main() {
       kind: 'entity',
     );
     const AssistantMemoryGraphNode objectNode = AssistantMemoryGraphNode(
-      id: 'aoci:code:lib/a.dart',
+      id: 'object:code:lib/a.dart',
       title: 'a.dart',
-      kind: 'aoci-code',
+      kind: 'code-file',
     );
 
     AssistantMemoryGraphSnapshot graphOf(
@@ -1789,9 +1718,9 @@ void main() {
           entityNode,
           objectNode,
           const AssistantMemoryGraphNode(
-            id: 'aoci:code:lib/b.dart',
+            id: 'object:code:lib/b.dart',
             title: 'b.dart',
-            kind: 'aoci-code',
+            kind: 'code-file',
           ),
         ],
         <(String, String, String)>[
@@ -1799,33 +1728,35 @@ void main() {
           ('module:p1/研发', 'memory:m1', '记忆归属'),
           // 「提及」边的实际方向是实体 → 记忆：父节点在 to 侧。
           ('entity:session_store.dart', 'memory:m1', '提及'),
-          ('memory:m1', 'aoci:code:lib/a.dart', '对象引用'),
-          ('module:p1/研发', 'aoci:code:lib/b.dart', '模块归类'),
+          ('memory:m1', 'object:code:lib/a.dart', '对象引用'),
+          ('module:p1/研发', 'object:code:lib/b.dart', '模块归类'),
         ],
       );
       expect(memoryGraphNodeLevel(graph, 'memory:m1'), 2);
       expect(memoryGraphNodeLevel(graph, 'entity:session_store.dart'), 3);
-      expect(memoryGraphNodeLevel(graph, 'aoci:code:lib/a.dart'), 3);
-      expect(memoryGraphNodeLevel(graph, 'aoci:code:lib/b.dart'), 2);
+      expect(memoryGraphNodeLevel(graph, 'object:code:lib/a.dart'), 3);
+      expect(memoryGraphNodeLevel(graph, 'object:code:lib/b.dart'), 2);
     });
 
     test('链走不通时按节点类型兜底', () {
-      final AssistantMemoryGraphSnapshot graph =
-          graphOf(<AssistantMemoryGraphNode>[
-            moduleNode,
-            memoryNode,
-            entityNode,
-            objectNode,
-            const AssistantMemoryGraphNode(
-              id: 'aoci:orphan',
-              title: '孤立对象',
-              kind: 'aoci-database',
-            ),
-          ], const <(String, String, String)>[]);
+      final AssistantMemoryGraphSnapshot graph = graphOf(
+        <AssistantMemoryGraphNode>[
+          moduleNode,
+          memoryNode,
+          entityNode,
+          objectNode,
+          const AssistantMemoryGraphNode(
+            id: 'object:orphan',
+            title: '孤立对象',
+            kind: 'code-symbol',
+          ),
+        ],
+        const <(String, String, String)>[],
+      );
       expect(memoryGraphNodeLevel(graph, 'module:p1/研发'), 1);
       expect(memoryGraphNodeLevel(graph, 'memory:m1'), 2);
       expect(memoryGraphNodeLevel(graph, 'entity:session_store.dart'), 3);
-      expect(memoryGraphNodeLevel(graph, 'aoci:orphan'), 2);
+      expect(memoryGraphNodeLevel(graph, 'object:orphan'), 2);
     });
 
     test('自环、成环与不在快照里的节点不会让层级计算打转', () {
@@ -1886,8 +1817,6 @@ Future<void> _pumpGraph(
   AiProviderConfig? config,
   _GraphService? service,
   ValueChanged<String>? onOpenConversation,
-  AssistantAociGraphData? Function(AssistantAociScope scope)? aociGraph,
-  AssistantAociGovernance? Function(String root)? aociGovernance,
 }) async {
   tester.view.physicalSize = ui.Size(width, width >= 920 ? 750 : 590);
   tester.view.devicePixelRatio = 1;
@@ -1903,14 +1832,6 @@ Future<void> _pumpGraph(
         assistantServiceProvider.overrideWithValue(
           service ?? _GraphService(projectRoot),
         ),
-        if (aociGraph != null)
-          assistantAociGraphProvider.overrideWith(
-            (Ref ref, AssistantAociScope scope) async => aociGraph(scope),
-          ),
-        if (aociGovernance != null)
-          assistantAociGovernanceProvider.overrideWith(
-            (Ref ref, String root) async => aociGovernance(root),
-          ),
         assistantSettingsProvider.overrideWith(
           (_) => config == null
               ? const Stream<AssistantSettingsSnapshot>.empty()
@@ -1949,33 +1870,17 @@ class _CurrentConversation extends AssistantCurrentConversation {
   String? build() => 'workbench-conversation';
 }
 
-/// 等到某段文案出现：真实文件接入在整库并发运行时可能慢于固定轮数。
-Future<void> _waitForText(WidgetTester tester, String fragment) async {
-  for (int round = 0; round < 60; round++) {
-    if (find.textContaining(fragment).evaluate().isNotEmpty) return;
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
-    await tester.pump();
-  }
-}
-
-/// 自动接入与跟随会话都在真实的异步读取里完成。
-///
-/// 文件读取需要真实事件循环，状态更新需要 pump，两者交替推进直到读取完成。
-Future<void> _waitAttached(WidgetTester tester) async {
-  for (int round = 0; round < 20; round++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
-    await tester.pump();
-  }
+Future<void> _searchFile(WidgetTester tester) async {
+  await tester.enterText(find.byType(TextField), 'session_store');
+  await tester.pump(const Duration(milliseconds: 310));
   await tester.pumpAndSettle();
 }
 
+Future<void> _waitAttached(WidgetTester tester) => tester.pumpAndSettle();
+
 class _GraphService extends Fake implements AssistantService {
-  _GraphService(this.projectRoot, {AssistantAociRuntime? aociRuntime})
-    : aoci = aociRuntime ?? AssistantAociRuntime(_Settings());
+  _GraphService(this.projectRoot, {_Runtime? runtime})
+    : codebase = runtime ?? _Runtime();
 
   final String projectRoot;
 
@@ -2057,7 +1962,7 @@ class _GraphService extends Fake implements AssistantService {
   }
 
   @override
-  final AssistantAociRuntime aoci;
+  final CodebaseRuntime codebase;
 
   @override
   Stream<String> get memoryChanges => const Stream<String>.empty();
@@ -2155,13 +2060,6 @@ class _GraphService extends Fake implements AssistantService {
   }
 }
 
-/// 托管绑定给出的空索引：已接入、还没有对象。
-AociGraphSnapshot _emptyIndex() => const AociGraphSnapshot(
-  rootPath: 'C:/work/repo',
-  project: 'repo',
-  entries: <AociGraphEntry>[],
-);
-
 /// 真实应用库的图谱形态：只有 senbonix 的 37 个模块行，没有任何记忆条目。
 AssistantMemoryGraphSnapshot _moduleOnlySnapshot() =>
     AssistantMemoryGraphSnapshot.fromRecords(
@@ -2177,56 +2075,62 @@ AssistantMemoryGraphSnapshot _moduleOnlySnapshot() =>
       records: const <AssistantMemoryRecord>[],
     );
 
-class _Settings extends Fake implements SecureStoragePort {
+class _Runtime extends Fake implements CodebaseRuntime {
+  bool fail = false;
+  final project = _Project();
   @override
-  Future<String?> read(String key) async => null;
+  Future<CodebaseProject?> open(String directory) async {
+    if (fail) throw const FormatException('引擎不可用');
+    return project;
+  }
 }
 
-/// 已绑定 AOCI 的存储：页面据此进入「已接入」状态，进程不可用由状态读取报错体现。
-class _BoundSettings extends Fake implements SecureStoragePort {
-  _BoundSettings(this.root);
-
-  final String root;
-
+class _Project extends Fake implements CodebaseProject {
   @override
-  Future<String?> read(String key) async => jsonEncode(<String, String>{
-    'root': p.normalize(p.absolute(root)),
-    'executable': p.join(root, 'missing-aoci.exe'),
-  });
-
+  String get root => 'C:/work/repo';
+  bool released = false;
+  Completer<Map<String, dynamic>>? search;
   @override
-  Future<void> write(String key, String value) async {}
-
+  void release() => released = true;
   @override
-  Future<void> delete(String key) async {}
+  Future<void> refresh() async {}
+  @override
+  Future<Map<String, dynamic>> query(
+    String name, [
+    Map<String, dynamic> args = const {},
+  ]) async {
+    const path = 'lib/persist/session_store.dart';
+    if (name == 'index_status') return {'nodes': 6, 'edges': 5};
+    if (name == 'detect_changes') {
+      return {'changed_files': [path]};
+    }
+    if (name == 'search_graph') {
+      return search == null ? {'groups': []} : await search!.future;
+    }
+    if ((args['query'] as String).contains('n:File')) {
+      return {
+        'rows': [
+          [path],
+          ['lib/persist/recovery_log.dart'],
+        ],
+      };
+    }
+    return {
+      'rows': [
+        ['repo.openSession', 'openSession', path, 3, '["Function"]'],
+      ],
+    };
+  }
 }
 
-/// 在 dshtmp 下写出一套最小的 AOCI Volumes v1 索引：根清单 + meta 卷 + code 卷。
-(Directory, Directory) _writeAociFixture() {
+(Directory, Directory) _writeCodeFixture() {
   final Directory scratch = Directory(p.normalize(p.absolute('../../dshtmp')))
     ..createSync(recursive: true);
   final Directory fixture = scratch.createTempSync('memory_graph_');
   addTearDown(() => fixture.deleteSync(recursive: true));
-  File(p.join(fixture.path, 'aoci.txt')).writeAsStringSync(
-    '''#AOCI-ROOT-MANIFEST: 1
-#Format-Version: cognition-volumes/v1
-#Locale: zh-CN
-#Project: NoteMark 示例项目
-#Volume: id=meta kind=meta path=aoci.meta.txt format=meta-v1 depends=- state=enabled
-#Volume: id=code kind=code path=aoci.code.txt format=object-fras-v2 depends=meta state=enabled
-''',
-  );
-  File(
-    p.join(fixture.path, 'aoci.meta.txt'),
-  ).writeAsStringSync('#AOCI-META-VOLUME: 1\n');
-  File(p.join(fixture.path, 'aoci.code.txt')).writeAsStringSync(
-    '''#AOCI-CODE-VOLUME: 1
-
-===/<repository>/lib/persist/===
-session_store.dart[PG8M]: F:在本地保存和恢复工作台会话。 | R:code:lib/persist/recovery_log.dart | A:openSession,commitSession | S:恢复时先验证事务日志，再替换工作台状态。
-recovery_log.dart[RG7T]: F:记录恢复工作台所需的事务。 | R:- | A:replay | S:-
-''',
-  );
+  File(p.join(fixture.path, 'lib', 'persist', 'session_store.dart'))
+    ..createSync(recursive: true)
+    ..writeAsStringSync('void openSession() {}');
   return (scratch, fixture);
 }
 

@@ -131,15 +131,22 @@ install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
 
-# AOCI 认知引擎随应用发布：用户无需自行下载即可初始化项目认知。
-# 引擎固定取仓库内的 third_party/aoci，配置阶段直接算成绝对路径，旧构建目录里
-# 残留的其它路径不会再被沿用。
-get_filename_component(NOTEMARK_AOCI_EXE
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/aoci/aoci.exe" ABSOLUTE)
-if(EXISTS "${NOTEMARK_AOCI_EXE}")
-  install(FILES "${NOTEMARK_AOCI_EXE}"
-    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}/notemark_aoci"
-    COMPONENT Runtime)
-else()
-  message(WARNING "AOCI engine is missing, project cognition setup will stay manual: ${NOTEMARK_AOCI_EXE}")
+# 项目认知随应用离线分发，解包不执行上游的安装脚本。
+set(CBM_ARCHIVE "${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/codebase-memory/codebase-memory-mcp-windows-amd64.zip")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CBM_ARCHIVE}")
+file(SHA256 "${CBM_ARCHIVE}" CBM_DIGEST)
+if(NOT CBM_DIGEST STREQUAL "4e4e0f16b45233af5c757a1fcbe3c3b16e9056375b1fbe2ce020b6de75dedcc0")
+  message(FATAL_ERROR "Codebase Memory archive checksum mismatch")
 endif()
+set(CBM_DIR "${CMAKE_CURRENT_BINARY_DIR}/codebase-memory")
+file(MAKE_DIRECTORY "${CBM_DIR}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar xf "${CBM_ARCHIVE}"
+  WORKING_DIRECTORY "${CBM_DIR}" RESULT_VARIABLE CBM_EXTRACT_RESULT)
+if(NOT CBM_EXTRACT_RESULT EQUAL 0)
+  message(FATAL_ERROR "Codebase Memory extraction failed")
+endif()
+install(FILES "${CBM_DIR}/codebase-memory-mcp.exe" "${CBM_DIR}/LICENSE"
+  "${CBM_DIR}/THIRD_PARTY_NOTICES.md"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}/notemark_codebase" COMPONENT Runtime)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../assets/skills/codebase-memory/SKILL.md"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}/notemark_codebase/skills/codebase-memory" COMPONENT Runtime)

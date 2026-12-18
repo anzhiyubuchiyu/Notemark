@@ -564,7 +564,7 @@ export class SessionHost {
       // 重试策略由 SessionHost.retrySettings 下发：agent 层 5 次、provider 层 2 次。
       retry: this.retrySettings,
       // 会话级压缩预算：Notemark 会话通常远小于编码任务，保留窗口按对话规模收敛。
-      // 所有会话（含挂了 AOCI / MCP / 技能的普通会话）使用同一套压缩策略。
+      // 所有会话使用同一套压缩策略。
       compaction: { enabled: true, reserveTokens: 8192, keepRecentTokens: 1000 },
       // 提示缓存预热：同一会话的上下文在两次请求之间保持不变时重发一次请求，
       // 让供应商侧的 prompt cache 不过期，降低长会话的重复输入计费。
@@ -712,17 +712,14 @@ export class SessionHost {
     if (runtime.revokedTools?.has(event.toolName)) {
       return { block: true, reason: '此工具的权限已撤销。' };
     }
-    // 无参数调用多为状态查询或幂等维护（如 aoci_maintain 每次取下一批候选），
+    // 无参数调用多为状态查询，
     // 重复出现不代表死循环；查询/等待类 action 与等待类工具同理（如 wait_agent
     // 反复等待同一目标），都不参与累计拦截。
     const args = event.input;
     const hasArguments = args !== undefined && args !== null
       && (typeof args !== 'object' || Object.keys(args).length > 0);
     const action = args && typeof args === 'object' ? String(args.action ?? '') : '';
-    // include_instructions 只控制返回的说明，不指定批次。带 batch_id 等参数仍按签名计数。
-    const claimNextBatch = event.toolName === 'aoci_maintain'
-      && typeof args?.include_instructions === 'boolean' && Object.keys(args).length === 1;
-    if (!hasArguments || claimNextBatch || REPEAT_EXEMPT_TOOLS.has(event.toolName)
+    if (!hasArguments || REPEAT_EXEMPT_TOOLS.has(event.toolName)
       || REPEAT_EXEMPT_ACTIONS.has(action)) {
       return;
     }

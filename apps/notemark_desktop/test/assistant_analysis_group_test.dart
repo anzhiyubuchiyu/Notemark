@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -729,6 +731,42 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets('Windows 共享时间线向系统提供跨段选区，不含折叠分析内容', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        AssistantTimelineView(
+          entries: [
+            AssistantTimelineEntry.text('第一段正文。'),
+            _thinking('中间的思考内容。'),
+            AssistantTimelineEntry.text('第二段正文。'),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final start = tester.getTopLeft(find.textContaining('第一段正文'));
+    final end = tester.getBottomRight(find.textContaining('第二段正文'));
+    final drag = await tester.startGesture(
+      start + const Offset(4, 8),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await drag.moveTo(start + const Offset(40, 8));
+    await tester.pump();
+    await drag.moveTo(end - const Offset(4, 8));
+    await drag.up();
+    await tester.pumpAndSettle();
+    final field = find.semantics
+        .byPredicate(
+          (n) =>
+              n.flagsCollection.isTextField &&
+              n.flagsCollection.isFocused == ui.Tristate.isTrue,
+        )
+        .evaluate()
+        .single;
+    expect(field.textSelection!.textInside(field.value), '第一段正文。\n第二段正文。');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('折叠的分析块不参与选区：跨分析块拖选只选中正文', (WidgetTester tester) async {
     String? copied;

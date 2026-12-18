@@ -11,6 +11,8 @@ import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:notemark_richtext/notemark_richtext.dart';
 import 'package:notemark_richtext/src/widgets/table_layout.dart';
 
+import 'windows_selection.dart';
+
 /// 1×1 PNG，用于内嵌图片预览测试。
 const String _pngBytes =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -1842,6 +1844,49 @@ void main() {
       reason: '部分字符选中时不铺整格底色，单字选区才看得出来',
     );
   });
+
+  testWidgets('Windows Markdown 代码块、表格拖选和表内键盘选区与复制一致', (tester) async {
+    final clipboard = _mockClipboard();
+    await tester.pumpWidget(
+      _preview(
+        '```\nvoid main() {}\n```\n\n| 甲乙 | 丙丁 |\n|---|---|\n| 戊己 | 庚辛 |',
+      ),
+    );
+    await tester.pumpAndSettle();
+    final code = tester.getRect(find.text(_codeText));
+    await _dragSelect(
+      tester,
+      from: code.centerLeft + const Offset(2, 0),
+      to: code.centerLeft + const Offset(34, 0),
+    );
+    expect(clipboard(), isNull);
+    final codeText = focusedSelectionText();
+    expect(codeText, isNotEmpty);
+    await _copySelection(tester);
+    expect(clipboard(), codeText);
+    final start =
+        tester.getRect(find.text('甲乙')).centerLeft + const Offset(2, 0);
+    final end =
+        tester.getRect(find.text('庚辛')).centerLeft + const Offset(12, 0);
+    await _dragSelect(tester, from: start, to: end);
+    final cells = focusedSelectionText();
+    expect(cells, contains('\t'));
+    expect(cells, contains('\n'));
+    await _copySelection(tester);
+    expect(clipboard(), cells);
+    await tester.tapAt(start, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(focusedSelectionText(), isNull);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(focusedSelectionText(), '甲');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.insert);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(clipboard(), '甲');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('代码块内拖选部分字符按字符复制，不复制整块', (WidgetTester tester) async {
     final String? Function() clipboard = _mockClipboard();

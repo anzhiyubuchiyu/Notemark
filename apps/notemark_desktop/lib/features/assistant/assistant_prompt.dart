@@ -72,7 +72,7 @@ String buildAssistantSystemPrompt({
     else if (canUseJobs)
       '非交互长命令用后台任务，结合退出码和输出判断结果。'
     else if (canUseTerminal)
-      '交互命令用持久终端。用户接管后只读，不代输密码、验证码或密钥。',
+      '交互命令用持久终端。terminal_send 只确认输入，需另行确认命令结果。用户接管后只读，暂停相关操作等用户指示。不代输密码、验证码或密钥。',
     if (canDelegate)
       subAgentDelegationInstructionFor(
         canPersist:
@@ -133,7 +133,7 @@ const _bodyEditors = {
 
 const String writeSafetyInstruction =
     '改正文前用对应读取工具的 editor 核对目标，逐篇传回最新 snapshot_token。'
-    '优先局部修改，冲突先重读，无法读取或核实版本则不改。';
+    '优先局部修改，冲突先重读，无法读取或核实版本则不修改。';
 
 /// 轮次准备和运行期间均只收回授权，不放大已分配的任务权限。
 AiProviderConfig restrictAssistantPermissions(
@@ -144,8 +144,9 @@ AiProviderConfig restrictAssistantPermissions(
   final old = current.dataPermissions;
   final data = next.dataPermissions;
   final lowerMode =
+      next.mode.isReadOnly ||
       PiWorkerGateway.builtinToolsFor(next).length <
-      PiWorkerGateway.builtinToolsFor(current).length;
+          PiWorkerGateway.builtinToolsFor(current).length;
   return current.copyWith(
     mode: lowerMode ? next.mode : current.mode,
     allowWrites: current.allowWrites && next.allowWrites,
@@ -179,6 +180,7 @@ class AssistantLivePrompt {
     _config = restrictAssistantPermissions(_config, next);
     _names.removeWhere(
       (name) =>
+          _config.disabledToolNames.contains(name) ||
           desktopToolSpecsByName[name]?.unavailableReason(_config) != null,
     );
     return text;
@@ -192,7 +194,7 @@ List<String> builtinFileInstructions(List<String> builtinTools) => <String>[
     'FileState 标记最近写入者，self 为本轮，agent 为其他运行，human 为用户保存，unknown 未核实。'
         '勿将文件状态或冲突元数据写入文件或回复。',
   if (builtinTools.contains('write') || builtinTools.contains('edit'))
-    '遇 FileConflict 先重读，保留他人改动，除非用户明确要求覆盖。',
+    '遇到 FileConflict 先重读，保留他人改动，除非用户明确要求覆盖。',
   if (builtinTools.contains('write')) fileWriteInstruction,
   if (builtinTools.contains('edit')) fileEditInstruction,
   if (builtinTools.contains('find')) fileFindInstruction,

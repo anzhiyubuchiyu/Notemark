@@ -26,10 +26,9 @@ import 'assistant_user_question_dialog.dart';
 import 'assistant_team_coordinator.dart';
 import 'assistant_team_service.dart';
 import 'assistant_time_context.dart';
-import 'assistant_aoci_runtime.dart';
+import 'codebase_runtime.dart';
 import 'assistant_run_activity.dart';
 import 'assistant_prompt.dart';
-import 'aoci_overview_delivery.dart';
 import 'memory_module_init.dart';
 import 'project_rules.dart';
 
@@ -42,6 +41,7 @@ class AssistantService {
     this.preferences,
     this.uiToolBridge,
     Stream<TerminalSessionEnded>? terminalEvents,
+    Stream<TerminalControlChange>? terminalControlChanges,
     Stream<JobSettled>? jobEvents,
     this.jobObserved,
     Future<void> Function(String spaceId, String conversationId)?
@@ -49,8 +49,10 @@ class AssistantService {
     this.onRunningChanged,
     WakeLockService? wakeLock,
     String? piGlobalAgentDir,
+    CodebaseRuntime? codebaseRuntime,
   }) : _wakeLock = wakeLock ?? WakeLockService(),
        _piGlobalAgentDirOverride = piGlobalAgentDir {
+    codebase = codebaseRuntime ?? CodebaseRuntime();
     _closeAgentTerminals = closeAgentTerminals;
     _teamService = AssistantTeamService(
       paths: paths,
@@ -60,6 +62,9 @@ class AssistantService {
     _teamService.onDispatch = _onTeamDispatch;
     _teamCoordinator = AssistantTeamCoordinator(run: _runTeamAuto);
     _terminalEvents = terminalEvents?.listen(_onTerminalEnded);
+    _terminalControlChanges = terminalControlChanges?.listen(
+      _onTerminalControlChange,
+    );
     _jobEvents = jobEvents?.listen(_onJobEnded);
     _subAgentChanges = subAgentRegistry.summaryChanges.listen(
       _onSubAgentChanged,
@@ -96,6 +101,10 @@ class AssistantService {
 
   /// 后台终端结束事件的订阅；只在桌面组合注入。
   StreamSubscription<TerminalSessionEnded>? _terminalEvents;
+  StreamSubscription<TerminalControlChange>? _terminalControlChanges;
+
+  /// 停止生成后，终端结束不再开轮，直到用户再次发送。
+  final Set<String> _mutedTerminalWakes = {};
 
   /// 后台任务结算事件订阅；只在桌面组合注入。
   StreamSubscription<JobSettled>? _jobEvents;
@@ -113,7 +122,8 @@ class AssistantService {
   /// 正确标注来源，并跳过模型已观测过终态的 job。
   final Map<String, List<_PendingWake>> _terminalWakePending =
       <String, List<_PendingWake>>{};
-  final Set<String> _drainingTerminalWake = <String>{};
+  // 每次唤醒独立登记，停止后迟到的操作不能启动或注销后续轮次。
+  final Map<String, Object> _drainingTerminalWake = {};
 
   final Map<String, Map<String, AssistantActiveTurn>> _activeTurns =
       <String, Map<String, AssistantActiveTurn>>{};
@@ -215,7 +225,7 @@ class AssistantService {
 
   /// 每个会话当前轮次的实际工作目录。
   ///
-  /// 项目会话与 AOCI 会话的 cwd 可能不同于全局工作目录；引导投递、取消与
+  /// 项目会话的 cwd 可能不同于全局工作目录；引导投递、取消与
   /// 收尾取回必须沿用本轮目录，不能重新从全局配置推导。
   final Map<String, String> _runWorkspaces = <String, String>{};
 
@@ -440,6 +450,7 @@ class AssistantService {
           'description': _skillSourceDescription(
             skill.path,
             descriptions[_skillPathKey(skill.path)] ?? skill.description,
+            builtIn: skill.builtIn,
             workspaceRoots: workspaceRoots,
             config: config,
           ),
@@ -483,14 +494,17 @@ class AssistantService {
   String _skillSourceDescription(
     String path,
     String description, {
+    required bool builtIn,
     required List<String> workspaceRoots,
     AiProviderConfig? config,
   }) {
-    final String source = _skillSourceLabel(
-      path,
-      workspaceRoots: workspaceRoots,
-      config: config,
-    );
+    final String source = builtIn
+        ? '内置'
+        : _skillSourceLabel(
+            path,
+            workspaceRoots: workspaceRoots,
+            config: config,
+          );
     if (source.isEmpty) return description;
     return description.isEmpty ? source : '$source · $description';
   }
@@ -691,11 +705,14 @@ class AssistantService {
     final List<Future<void>> subscriptions = <Future<void>>[
       if (_terminalEvents case final StreamSubscription<dynamic> events)
         events.cancel(),
+      if (_terminalControlChanges case final changes?) changes.cancel(),
       if (_jobEvents case final StreamSubscription<dynamic> jobs) jobs.cancel(),
       if (_subAgentChanges case final StreamSubscription<String> changes)
         changes.cancel(),
     ];
     _terminalEvents = null;
+    _terminalControlChanges = null;
+    _mutedTerminalWakes.clear();
     _jobEvents = null;
     _subAgentChanges = null;
     final List<Future<void>> steerDeliveries = <Future<void>>[
@@ -753,7 +770,7 @@ class AssistantService {
         (PiWorkerGateway gateway) => gateway.close().catchError((Object _) {}),
       ),
     );
-    aoci.dispose();
+    unawaited(codebase.dispose());
     _agentNoticeQueue.clear();
     _agentNoticeInFlight.clear();
     _recentAgentNotices.clear();
@@ -963,24 +980,24 @@ class AssistantService {
     return directory.existsSync() ? directory.path : _builtinWorkspace(spaceId);
   }
 
-  /// 本轮 Agent 的工作目录：自动识别的 AOCI 仓库根优先，其次是会话项目目录，
-  /// 最后回退全局工作目录。
-  ///
-  /// 项目根取会话记录的工作目录（与记忆图谱、AOCI 接入共用同一份项目归属），
-  /// 目录不存在时再退回项目登记里的根目录；这样 Agent 与它归纳/维护的项目
-  /// 始终在同一个目录里，不会跑到别的项目去读文件。
+  /// 会话工作目录优先，其次取登记的项目根，最后使用全局工作目录。
   Future<String> _turnWorkspaceFor({
     required String spaceId,
     required String conversationWorkspace,
     required String projectId,
-    required AssistantAociProject? aociProject,
     required AiProviderConfig config,
   }) async {
-    if (aociProject != null) return aociProject.root;
-    final List<String> candidates = <String>[
+    return _resolveWorkspace(spaceId, config, [
       conversationWorkspace.trim(),
       await _projectRootFor(spaceId, projectId),
-    ];
+    ]);
+  }
+
+  String _resolveWorkspace(
+    String spaceId,
+    AiProviderConfig config,
+    List<String> candidates,
+  ) {
     for (final String candidate in candidates) {
       if (candidate.isEmpty) continue;
       final String resolved = p.normalize(p.absolute(candidate));
@@ -1076,7 +1093,7 @@ class AssistantService {
       workspaceRoots ?? await _workspaceSkillRoots(workspace),
       active,
     );
-    final catalog = await const AssistantSkillCatalog().discover(
+    final catalog = await skillCatalog.discover(
       roots,
       disabledPaths: active.disabledSkillPaths,
     );
@@ -1103,12 +1120,13 @@ class AssistantService {
     }.toList(growable: false),
   );
 
+  AssistantSkillCatalog get skillCatalog => AssistantSkillCatalog(
+    builtInFiles: {CodebaseRuntime.skillName: codebase.skillFile},
+  );
+
   Future<AssistantSkillDiscoveryResult> discoverSkills({
     Set<String> disabledPaths = const <String>{},
-  }) => const AssistantSkillCatalog().discover(
-    skillRoots,
-    disabledPaths: disabledPaths,
-  );
+  }) => skillCatalog.discover(skillRoots, disabledPaths: disabledPaths);
 
   /// 读取某个供应商档案保存的密钥；`providerId` 为档案稳定 id。
   Future<String> loadProviderApiKey(String providerId) async =>
@@ -1316,12 +1334,11 @@ class AssistantService {
     bool continueGoal = false,
     String? projectId,
     AssistantRunCancellation? cancellation,
-    Future<Map<String, dynamic>> Function(Map<String, dynamic>)?
-    onAociElicitation,
   }) {
     final AssistantRunCancellation token =
         cancellation ?? AssistantRunCancellation();
     // 用户发起新一轮：清除截断标记并作废等待中的目标续轮，让用户输入先执行。
+    _mutedTerminalWakes.remove(_pendingKey(spaceId, conversationId));
     _truncatedTurns.remove(_pendingKey(spaceId, conversationId));
     _dropGoalRound(_pendingKey(spaceId, conversationId));
     return _trackTurn(
@@ -1337,7 +1354,6 @@ class AssistantService {
         continueGoal: continueGoal,
         cancellation: token,
         projectId: projectId,
-        onAociElicitation: onAociElicitation,
       ),
     );
   }
@@ -1385,6 +1401,7 @@ class AssistantService {
   /// 删除会话与用户点「停止」都走这里：停止后该会话不再写入新轮次，运行态
   /// 集合里也不残留已不存在的会话；子代理会话由调用方逐个传入。
   Future<void> stopConversation(String spaceId, String conversationId) async {
+    _mutedTerminalWakes.add(_pendingKey(spaceId, conversationId));
     final String drainKey = _drainKey(spaceId, conversationId);
     _suppressedDrainConversations.add(drainKey);
     final AssistantTurnRunner? runner = _turnRunners.take(
@@ -1835,7 +1852,7 @@ class AssistantService {
 
   static const String _runtimeMemoryInstruction =
       '只保存具有长期价值且用户明确表达的事实、偏好、约定或决定。'
-      '不存对话原文、临时进度、旧记忆或推测。涉及 AOCI 时只记用户决定或异议，不复制项目正文。';
+      '不存对话原文、临时进度、旧记忆、源码副本或推测。';
 
   /// 可用模块清单注入：写记忆时模块只能挂到本项目已初始化的路径上。
   static String _memoryModuleInstruction(List<String> paths) {
@@ -2516,7 +2533,6 @@ class AssistantService {
   }) async {
     // 项目与记忆、Agent 工作目录共用同一标识：普通会话按工作目录登记项目，
     // 让记忆图谱的项目下拉与 Agent 左侧的工作目录看到同一份项目。
-    // AOCI 会话已由 openAociWorkflow 显式建立项目，这里不覆盖。
     final String resolvedProjectId = projectId.isNotEmpty
         ? projectId
         : await ensureWorkspaceProject(spaceId, workspaceDirectory);
@@ -2581,29 +2597,12 @@ class AssistantService {
     return id;
   }
 
-  late final AssistantAociRuntime aoci = AssistantAociRuntime(secureStorage);
-
-  /// 会话工作目录与项目根对应的 AOCI 绑定。
-  ///
-  /// workspace 优先，项目根兜底；有效根清单自动接入，不写任何存储。尚未
-  /// 初始化但经用户显式确认的仓库仍可返回 indexed=false，供本次初始化使用。
-  Future<({AssistantAociProject project, bool indexed})?>
-  _aociProjectForDirectory(
-    String workspaceDirectory, {
-    String projectRoot = '',
-  }) async {
-    final AssistantAociProject? project = await aoci.detect(
-      workspaceDirectory: workspaceDirectory,
-      projectRoot: projectRoot,
-    );
-    if (project == null) return null;
-    return (project: project, indexed: await aoci.hasValidIndex(project.root));
-  }
+  late final CodebaseRuntime codebase;
 
   /// 修改会话所属工作目录。
   ///
   /// 未关联项目与工作目录型项目随目录一起更新，保证 Agent 左侧分组
-  /// 与记忆图谱项目归属一致；AOCI 等显式项目不受影响。
+  /// 与记忆图谱项目归属一致；显式项目不受影响。
   Future<void> setConversationWorkspace(
     String spaceId,
     String conversationId,
@@ -2636,7 +2635,6 @@ class AssistantService {
         ),
       );
     });
-    // 工作目录变了：静默按新目录重新检测 AOCI 索引。
     _notifyConversations(spaceId);
   }
 
@@ -2707,8 +2705,7 @@ class AssistantService {
           repo.appendMessage(conversationId, message, nowMs: nowMs),
     );
     if (message.role == AssistantRole.tool) {
-      if ((message.toolName == 'worklist_write' ||
-              message.toolName == 'todo_write') &&
+      if (message.toolName == 'worklist_write' &&
           !_worklistChanged.isClosed) {
         _worklistChanged.add((spaceId, conversationId));
       }
@@ -2892,6 +2889,7 @@ class AssistantService {
     _agentNoticeQueue.remove(pendingKey);
     _agentNoticeInFlight.remove(pendingKey);
     _terminalWakePending.remove(pendingKey);
+    _mutedTerminalWakes.remove(pendingKey);
     _queueErrors.remove(pendingKey);
     _resumeQueueRequested.remove(pendingKey);
     // 先删会话再清团队：记忆级联靠 team_members 反查团队成员会话，
@@ -2978,7 +2976,6 @@ class AssistantService {
       spaceId: spaceId,
       conversationWorkspace: conversation?.workspaceDirectory.trim() ?? '',
       projectId: conversation?.projectId ?? '',
-      aociProject: await _aociBindingOf(conversation),
       config: config,
     );
     final AssistantPiSessionRef session = await _piSessionFor(
@@ -3018,14 +3015,6 @@ class AssistantService {
     }
   }
 
-  /// 会话目录自动识别到的 AOCI 项目；没有有效索引或显式初始化授权时返回 null。
-  Future<AssistantAociProject?> _aociBindingOf(
-    AssistantConversation? conversation,
-  ) {
-    final String workspace = conversation?.workspaceDirectory.trim() ?? '';
-    return aoci.matchWorkspace(workspace);
-  }
-
   /// 在会话里留下一条能力变更提示。
   ///
   /// 以 [AssistantRole.system] 落库（[AssistantMessage.isCapabilityNotice]）：
@@ -3039,17 +3028,16 @@ class AssistantService {
     final String text = change.notice.trim();
     if (text.isEmpty) return;
     final int now = DateTime.now().millisecondsSinceEpoch;
-    await append(
-      spaceId,
-      conversationId,
-      AssistantMessage(
-        role: AssistantRole.system,
-        content: text,
-        createdMs: now,
-        isCapabilityNotice: true,
-      ),
-      nowMs: now,
+    final AssistantMessage message = AssistantMessage(
+      role: AssistantRole.system,
+      content: text,
+      createdMs: now,
+      isCapabilityNotice: true,
     );
+    await append(spaceId, conversationId, message, nowMs: now);
+    // 本轮仍在生成：提示作为时间线条目插在当前时刻，落点就是能力变更发生的位置，
+    // 而不是被推到整轮输出之后才出现。
+    activeTurn(spaceId, conversationId)?.recordInsertedMessage(message);
   }
 
   /// 在会话里留下压缩回执。
@@ -3063,17 +3051,16 @@ class AssistantService {
   ) async {
     if (!compaction.compacted) return;
     final int now = DateTime.now().millisecondsSinceEpoch;
-    await append(
-      spaceId,
-      conversationId,
-      AssistantMessage(
-        role: AssistantRole.system,
-        content: compaction.receipt,
-        createdMs: now,
-        isCompactionNotice: true,
-      ),
-      nowMs: now,
+    final AssistantMessage message = AssistantMessage(
+      role: AssistantRole.system,
+      content: compaction.receipt,
+      createdMs: now,
+      isCompactionNotice: true,
     );
+    await append(spaceId, conversationId, message, nowMs: now);
+    // 运行中自动压缩发生在两次输出之间：把回执插进流式时间线的当前时刻，
+    // 运行中即可看到压缩发生在哪一段之后，而不是等停止后重建历史才归位。
+    activeTurn(spaceId, conversationId)?.recordInsertedMessage(message);
   }
 
   /// 在会话里留下本轮失败原因。
@@ -3549,6 +3536,8 @@ class AssistantService {
   Future<void> _refreshToolPermissions(AiProviderConfig config) async {
     _savedPermissions = config;
     final blocked = [
+      for (final name in config.disabledToolNames)
+        if (name.startsWith('codebase_')) name,
       for (final spec in desktopToolSpecs)
         if (spec.unavailableReason(config) != null) spec.name,
     ];
@@ -3581,14 +3570,10 @@ class AssistantService {
   List<AssistantTool> _requestTools(
     AiProviderConfig config,
     _McpSession session,
-    AssistantAociProject? project,
   ) => [
     ...availableDesktopTools(config),
     for (final tool in session.tools)
       if (!config.disabledToolNames.contains(tool.name)) tool,
-    if (project != null &&
-        !config.disabledToolNames.contains(AssistantAociProject.cliToolName))
-      AssistantAociRuntime.cliTool,
   ];
 
   String _bindPrompt({
@@ -3615,7 +3600,7 @@ class AssistantService {
     final prompt = AssistantLivePrompt(config, tools, (current, names) {
       final remember = names.contains('remember_memory');
       final readMemory = _canInjectMemory(current);
-      final hasDirectMcpTools = mcp.routes.keys.any(names.contains);
+      final hasDirectMcpTools = mcp.tools.any((t) => names.contains(t.name));
       return buildAssistantSystemPrompt(
         basePrompt: base,
         runtimeContext: runtimeContext,
@@ -3639,7 +3624,13 @@ class AssistantService {
           if (mcp.failures.isNotEmpty)
             '以下 MCP 不可用，影响任务或用户询问时说明。\n'
                 '${mcp.failures.map((failure) => '- $failure').join('\n')}',
-          if (hasDirectMcpTools) ...mcp.serverInstructions,
+          if (hasDirectMcpTools)
+            CodebaseProject.guidance(
+              names,
+              hasSkill: session.skills.any(
+                (s) => s.builtIn && s.name == CodebaseRuntime.skillName,
+              ),
+            ),
         ]),
       );
     });
@@ -3818,7 +3809,7 @@ class AssistantService {
   /// 稳定的运行时事实：平台、工作目录名与当天日期。
   ///
   /// 时间只精确到天：系统提示每轮重发，秒级时间会破坏供应商的提示缓存。
-  /// 工作目录只给名称、不写绝对路径：AOCI 会话的系统提示不暴露仓库路径。
+  /// 系统提示中只提供工作目录名。
   String _runtimeContextInstruction(String workspace) {
     final DateTime now = DateTime.now();
     String two(int value) => value.toString().padLeft(2, '0');
@@ -3899,7 +3890,7 @@ class AssistantService {
     String? forkFrom,
     AssistantSubAgentKind kind = AssistantSubAgentKind.subAgent,
   }) async {
-    config = _toolConfig(config);
+    config = restrictAssistantPermissions(config, _toolConfig(config));
     final String id = runId ?? _newSubAgentId();
     final String resolvedProjectId =
         projectId ?? _activeTurns[spaceId]?[parentTurnId]?.projectId ?? '';
@@ -3924,6 +3915,11 @@ class AssistantService {
     _McpSession? mcp;
     try {
       final String subConversationId = subAgentSessionId(conversationId, id);
+      final projectRoot = await _projectRootFor(spaceId, resolvedProjectId);
+      final subAgentWorkspace = _resolveWorkspace(spaceId, config, [
+        projectRoot,
+      ]);
+      config = config.copyWith(workspaceDirectory: subAgentWorkspace);
       // 子代理使用父配置创建独立 Pi 会话；权限模式与写入开关沿用父代理。
       final AssistantChatGateway gateway = await _createGateway(
         config,
@@ -3931,20 +3927,7 @@ class AssistantService {
         subConversationId,
         projectId: resolvedProjectId,
       );
-      final String baseSubAgentWorkspace = _workspaceFor(spaceId, config);
-      final String projectRoot = await _projectRootFor(
-        spaceId,
-        resolvedProjectId,
-      );
-      final ({AssistantAociProject project, bool indexed})? aociSession =
-          await _aociProjectForDirectory(
-            baseSubAgentWorkspace,
-            projectRoot: projectRoot,
-          );
-      final AssistantAociProject? boundAociProject = aociSession?.project;
-      final String subAgentWorkspace =
-          boundAociProject?.root ?? baseSubAgentWorkspace;
-      mcp = await _openMcpSession(project: boundAociProject);
+      mcp = await _openMcpSession(projectRoot);
       final _McpSession toolSession = mcp;
       // 继承上下文只作为子任务首次建立 Pi 会话时的种子，不写父会话；
       // 清空上下文之后的历史与已折叠的摘要按同一规则规范化。
@@ -4031,11 +4014,7 @@ class AssistantService {
         gateway: gateway,
       );
       config = restrictAssistantPermissions(config, _toolConfig(config));
-      final parentRequestTools = _requestTools(
-        config,
-        toolSession,
-        boundAociProject,
-      );
+      final parentRequestTools = _requestTools(config, toolSession);
       final Set<String> parentTools = <String>{
         for (final AssistantTool tool in parentRequestTools) tool.name,
       };
@@ -4063,6 +4042,7 @@ class AssistantService {
         dataPermissions: config.dataPermissions,
         currentConfig: () =>
             _liveToolConfig(spaceId, subConversationId, config),
+        skillCatalog: skillCatalog,
         skillRoots: session.skillRoots,
         disabledToolNames: config.disabledToolNames,
         disabledSkillPaths: config.disabledSkillPaths,
@@ -4084,18 +4064,10 @@ class AssistantService {
               attachmentIds: attachmentIds,
               kind: kind,
             ),
+        confirmationPrompter: (call) =>
+            _confirmFor(spaceId, conversationId, call),
         uiToolBridge: uiToolBridge,
-        mcpCaller: (AssistantToolCall call) async {
-          if (boundAociProject != null &&
-              call.name == AssistantAociProject.cliToolName) {
-            return aoci.call(
-              boundAociProject,
-              call,
-              cancellation: runCancellation,
-            );
-          }
-          return toolSession.call(call);
-        },
+        mcpCaller: toolSession.call,
       );
       final AssistantSubAgentRuntime runtime = AssistantSubAgentRuntime(
         parentGateway: gateway,
@@ -4957,7 +4929,8 @@ class AssistantService {
   bool _goalRoundBlockedByHost(String spaceId, String conversationId) {
     final String key = _pendingKey(spaceId, conversationId);
     if (_wakeBusy(spaceId, conversationId)) return true;
-    if (_drainingQueue.contains(key) || _drainingTerminalWake.contains(key)) {
+    if (_drainingQueue.contains(key) ||
+        _drainingTerminalWake.containsKey(key)) {
       return true;
     }
     // 团队续跑检查可能正准备唤醒一个 idle 成员：它还没登记成运行，但已经
@@ -5737,6 +5710,7 @@ class AssistantService {
   /// 避免按钮按下却没有效果。
   void resumeQueue(String spaceId, String conversationId) {
     final String key = _pendingKey(spaceId, conversationId);
+    _mutedTerminalWakes.remove(key);
     _suppressedDrainConversations.remove(_drainKey(spaceId, conversationId));
     _queueErrors.remove(key);
     if (_conversationBusy(spaceId, conversationId)) {
@@ -5818,6 +5792,7 @@ class AssistantService {
     required String text,
     bool persist = true,
     bool wake = false,
+    bool fromTerminal = false,
     String? jobId,
     String? senderId,
   }) async {
@@ -5840,19 +5815,22 @@ class AssistantService {
     // 唤醒判忙要算上「页面已发起、运行器已登记」的窗口，避免与用户轮次交叉。
     final bool busy = _wakeBusy(spaceId, conversationId);
     if (wake) {
+      final pending = _PendingWake(
+        agentName,
+        trimmed,
+        jobId: jobId,
+        persist: persist,
+        fromTerminal: fromTerminal,
+      );
       if (busy) {
         // 本轮结束时会话变空闲，再从队列里取出来开一轮。
-        _enqueueWake(key, <_PendingWake>[
-          _PendingWake(agentName, trimmed, jobId: jobId, persist: persist),
-        ]);
+        _enqueueWake(key, [pending]);
         return true;
       }
       final bool started = await _startTerminalWake(
         spaceId,
         conversationId,
-        <_PendingWake>[
-          _PendingWake(agentName, trimmed, jobId: jobId, persist: persist),
-        ],
+        [pending],
       );
       if (started) {
         return true;
@@ -5912,7 +5890,9 @@ class AssistantService {
   /// 唤醒判忙：除了当前活跃轮次，还要把「页面已发起、运行器已登记」的轮次和
   /// 正在开场后台唤醒的时间窗口算作忙，避免唤醒与用户轮次交叉启动。
   bool _wakeBusy(String spaceId, String conversationId) {
-    if (_drainingTerminalWake.contains(_pendingKey(spaceId, conversationId))) {
+    if (_drainingTerminalWake.containsKey(
+      _pendingKey(spaceId, conversationId),
+    )) {
       return true;
     }
     if (_turnRunners.isRunning(spaceId, conversationId)) {
@@ -5939,9 +5919,29 @@ class AssistantService {
     callback(conversationId, running);
   }
 
+  /// 控制权变化仅注入进行中的对话，不唤醒空闲模型或传递屏幕。
+  void _onTerminalControlChange(TerminalControlChange change) {
+    if (_disposed || !_wakeBusy(change.spaceId, change.conversationId)) return;
+    final access = change.detached ? '已断开 AI 关联，无法再读写' : '已由用户接管，仅可查看';
+    unawaited(
+      postAgentNotice(
+        spaceId: change.spaceId,
+        conversationId: change.conversationId,
+        agentName: '后台终端',
+        text: '终端 ${change.id} $access。暂停相关操作，等用户指示，不要另开终端重复执行。',
+        persist: false,
+      ),
+    );
+  }
+
   /// 后台终端结束：转成代理消息，空闲时唤醒一轮、忙碌时等本轮结束再唤醒。
   Future<void> _onTerminalEnded(TerminalSessionEnded ended) async {
-    if (_disposed || !ended.notifiesOwner) return;
+    final key = _pendingKey(ended.ownerSpaceId, ended.ownerConversationId);
+    if (_disposed ||
+        !ended.notifiesOwner ||
+        _mutedTerminalWakes.contains(key)) {
+      return;
+    }
     try {
       await postAgentNotice(
         spaceId: ended.ownerSpaceId,
@@ -5949,6 +5949,7 @@ class AssistantService {
         agentName: '后台终端',
         text: _terminalNoticeText(ended),
         wake: true,
+        fromTerminal: true,
       );
     } catch (error) {
       debugPrint('后台终端结束通知投递失败（已忽略）：$error');
@@ -6032,7 +6033,7 @@ class AssistantService {
       _enqueueWake(key, pendings);
       return true;
     }
-    if (_drainingTerminalWake.contains(key)) {
+    if (_drainingTerminalWake.containsKey(key)) {
       _enqueueWake(key, pendings);
       return true;
     }
@@ -6046,7 +6047,9 @@ class AssistantService {
     if (deliver.isEmpty) {
       return true;
     }
-    _drainingTerminalWake.add(key);
+    final ticket = Object();
+    _drainingTerminalWake[key] = ticket;
+    bool current() => !_disposed && _drainingTerminalWake[key] == ticket;
     var appended = false;
     try {
       // 会话已不存在时没有可唤醒的轮次：直接结束，不让它撞外键约束。
@@ -6057,7 +6060,13 @@ class AssistantService {
         spaceId,
         conversationId,
       );
+      final previous = await messages(spaceId, conversationId);
+      if (!current()) return true;
       final int nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (_mutedTerminalWakes.contains(key)) {
+        deliver.removeWhere((item) => item.fromTerminal);
+        if (deliver.isEmpty) return true;
+      }
       // 通知本身就是这一轮的输入：直接用事件正文，不额外拼接冗余提示词。
       final String header = deliver.first.header;
       final String content = deliver
@@ -6072,7 +6081,7 @@ class AssistantService {
       );
       // 已留痕的汇报只参与本轮模型输入，混合唤醒批次中其余通知仍正常展示。
       final visible = deliver.where((item) => item.persist).toList();
-      final history = [...await messages(spaceId, conversationId), notice];
+      final history = [...previous, notice];
       if (visible.isNotEmpty) {
         final display = visible.length == deliver.length
             ? notice
@@ -6081,6 +6090,8 @@ class AssistantService {
                 content: visible.map((item) => item.text).join('\n\n'),
               );
         await append(spaceId, conversationId, display, nowMs: nowMs);
+        // 停止会话会撤销唤醒，已落库的通知保留，不能再启动模型。
+        if (!current()) return true;
         appended = true;
         activeTurn(spaceId, conversationId)?.recordInsertedMessage(display);
       }
@@ -6104,10 +6115,10 @@ class AssistantService {
     } catch (error) {
       debugPrint('宿主唤醒失败（已忽略）：$error');
       // 通知已落库时不再重复写一条系统留痕；模型没跑起来，事件仍留在历史里。
-      return appended;
+      return appended || !current();
     } finally {
-      _drainingTerminalWake.remove(key);
-      if (!_disposed) {
+      if (current()) {
+        _drainingTerminalWake.remove(key);
         unawaited(_drainTerminalWake(spaceId, conversationId));
       }
     }
@@ -6118,7 +6129,7 @@ class AssistantService {
     if (_disposed) return;
     final String key = _pendingKey(spaceId, conversationId);
     if (_conversationBusy(spaceId, conversationId) ||
-        _drainingTerminalWake.contains(key)) {
+        _drainingTerminalWake.containsKey(key)) {
       return;
     }
     final List<_PendingWake>? pendings = _terminalWakePending.remove(key);
@@ -6373,8 +6384,6 @@ class AssistantService {
     AssistantRunCancellation? cancellation,
     String? projectId,
     String? modulePath,
-    Future<Map<String, dynamic>> Function(Map<String, dynamic>)?
-    onAociElicitation,
   }) async* {
     final AssistantConversation? conversation = await findConversation(
       spaceId,
@@ -6383,22 +6392,13 @@ class AssistantService {
     final String scopedProjectId = conversation?.projectId.isNotEmpty == true
         ? conversation!.projectId
         : projectId ?? '';
-    // 每轮先看会话工作目录，再看项目根；有效 AOCI 根清单自动接入，不写存储。
     final String sessionWorkspace =
         conversation?.workspaceDirectory.trim() ?? '';
-    final String projectRoot = await _projectRootFor(spaceId, scopedProjectId);
-    final ({AssistantAociProject project, bool indexed})? aociSession =
-        await _aociProjectForDirectory(
-          sessionWorkspace,
-          projectRoot: projectRoot,
-        );
-    final AssistantAociProject? aociProject = aociSession?.project;
     final AiProviderConfig turnConfig = config.copyWith(
       workspaceDirectory: await _turnWorkspaceFor(
         spaceId: spaceId,
         conversationWorkspace: sessionWorkspace,
         projectId: scopedProjectId,
-        aociProject: aociProject,
         config: config,
       ),
     );
@@ -6443,8 +6443,6 @@ class AssistantService {
         history: history,
         cancellation: cancellation,
         turn: turn,
-        aociProject: aociProject,
-        onAociElicitation: onAociElicitation,
       );
     } catch (error) {
       runError = error;
@@ -6455,9 +6453,13 @@ class AssistantService {
       _runWorkspaces.remove(_pendingKey(spaceId, conversationId));
       _reportRunning(spaceId, conversationId);
       _notifyMemory(spaceId);
-      if (aociProject != null) aoci.notifyChanged();
       await _wakeLock.release();
       final bool stopped = cancellation?.isCancelled == true;
+      if (stopped) {
+        final key = _pendingKey(spaceId, conversationId);
+        _mutedTerminalWakes.add(key);
+        _terminalWakePending[key]?.removeWhere((item) => item.fromTerminal);
+      }
       // 引导回显由 Pi 落库，这里只把还没进入会话的引导取回来转成排队项：
       // 本轮已经没有下一步骤边界，用户这一次投递不能停在待发送区。
       await _reclaimPendingSteers(spaceId, conversationId, resume: !stopped);
@@ -6500,9 +6502,6 @@ class AssistantService {
     required AiProviderConfig config,
     required List<AssistantMessage> history,
     AssistantRunCancellation? cancellation,
-    AssistantAociProject? aociProject,
-    Future<Map<String, dynamic>> Function(Map<String, dynamic>)?
-    onAociElicitation,
   }) async* {
     final AssistantChatGateway gateway = await _createGateway(
       config,
@@ -6591,8 +6590,7 @@ class AssistantService {
       );
       final String leadMemberId = _leadMemberIdFor(leadTeam, conversationId);
       mcp = await _openMcpSession(
-        project: aociProject,
-        onElicitation: onAociElicitation,
+        await _projectRootFor(spaceId, turn.projectId),
       );
       final _McpSession toolSession = mcp;
       final runtimeWorkspace = _workspaceFor(spaceId, config);
@@ -6610,7 +6608,7 @@ class AssistantService {
       );
       // 加载项目规则、技能和外部工具期间可能已撤权；工具、提示词与执行器使用同一快照。
       config = restrictAssistantPermissions(config, _toolConfig(config));
-      final requestTools = _requestTools(config, toolSession, aociProject);
+      final requestTools = _requestTools(config, toolSession);
       final Set<String> requestToolNames = <String>{
         for (final AssistantTool tool in requestTools) tool.name,
       };
@@ -6675,6 +6673,7 @@ class AssistantService {
           mode: config.mode,
           instructionsWriter: saveInstructions,
           uiToolBridge: uiToolBridge,
+          skillCatalog: skillCatalog,
           skillRoots: session.skillRoots,
           disabledToolNames: config.disabledToolNames,
           disabledSkillPaths: config.disabledSkillPaths,
@@ -6702,7 +6701,7 @@ class AssistantService {
               ) => startSubAgent(
                 spaceId: spaceId,
                 conversationId: conversationId,
-                config: config,
+                config: _liveToolConfig(spaceId, conversationId, config),
                 task: task,
                 allowedTools: tools,
                 attachmentIds: attachmentIds,
@@ -6719,13 +6718,7 @@ class AssistantService {
               ),
           confirmationPrompter: (AssistantToolCall call) =>
               _confirmFor(spaceId, conversationId, call),
-          mcpCaller: (AssistantToolCall call) async {
-            if (aociProject != null &&
-                call.name == AssistantAociProject.cliToolName) {
-              return aoci.call(aociProject, call, cancellation: cancellation);
-            }
-            return toolSession.call(call);
-          },
+          mcpCaller: toolSession.call,
         ),
       );
       final systemPrompt = _bindPrompt(
@@ -7620,28 +7613,22 @@ class AssistantService {
     // 成员就是子代理：运行状态由运行记录本身表达（registerStart 后即为运行中），
     // 名册不再单独维护一份状态，避免两本账对不上时界面显示错误。
     _McpSession? mcp;
-    AssistantAociProject? aociProject;
     var succeeded = false;
     try {
-      final String baseTeamWorkspace = _workspaceFor(request.spaceId, config);
       final String projectRoot = await _projectRootFor(
         request.spaceId,
         team.projectId,
       );
-      final ({AssistantAociProject project, bool indexed})? aociSession =
-          await _aociProjectForDirectory(
-            baseTeamWorkspace,
-            projectRoot: projectRoot,
-          );
-      aociProject = aociSession?.project;
-      final String teamWorkspace = aociProject?.root ?? baseTeamWorkspace;
-      mcp = await _openMcpSession(project: aociProject);
+      final teamWorkspace = _resolveWorkspace(request.spaceId, config, [
+        projectRoot,
+      ]);
+      config = config.copyWith(workspaceDirectory: teamWorkspace);
+      mcp = await _openMcpSession(projectRoot);
       final _McpSession toolSession = mcp;
       List<AssistantTool> memberTools() => [
-        for (final tool in _requestTools(config, toolSession, aociProject))
+        for (final tool in _requestTools(config, toolSession))
           if (member.isLead ||
-              !AssistantSubAgentRuntime.isNonDelegatable(tool.name) ||
-              AssistantSubAgentRuntime.isTeamMemberTool(tool.name))
+              AssistantSubAgentRuntime.canDelegate(tool.name, teamMember: true))
             tool,
       ];
       if (!member.isLead) {
@@ -7698,7 +7685,6 @@ class AssistantService {
         workspaceDirectory: teamWorkspace,
         team: team,
         member: member,
-        aociProject: aociProject,
         mcp: toolSession,
         toolNames: toolNames,
         cancellation: cancellation,
@@ -7976,7 +7962,6 @@ class AssistantService {
     required String workspaceDirectory,
     required AssistantTeam team,
     required AssistantTeamMember member,
-    required AssistantAociProject? aociProject,
     required _McpSession mcp,
     required Set<String> toolNames,
     AssistantRunCancellation? cancellation,
@@ -8060,7 +8045,11 @@ class AssistantService {
                 startSubAgent(
                   spaceId: spaceId,
                   conversationId: team.leadConversationId,
-                  config: config,
+                  config: _liveToolConfig(
+                    spaceId,
+                    member.conversationId,
+                    config,
+                  ),
                   task: task,
                   allowedTools: tools,
                   attachmentIds: attachmentIds,
@@ -8088,13 +8077,8 @@ class AssistantService {
                 )
           : null,
       waitCancellation: member.isLead ? cancellation : null,
-      mcpCaller: (AssistantToolCall call) async {
-        if (aociProject != null &&
-            call.name == AssistantAociProject.cliToolName) {
-          return aoci.call(aociProject, call, cancellation: cancellation);
-        }
-        return mcp.call(call);
-      },
+      mcpCaller: mcp.call,
+      skillCatalog: skillCatalog,
       skillRoots: skillRoots,
       // 团队成员不等待其它 agent：等待能力只属于主 agent（lead）。
       disabledToolNames: member.isLead
@@ -8411,126 +8395,18 @@ class AssistantService {
 
   /// 本次会话要连接的 MCP 服务清单。
   ///
-  /// AOCI 项目会话在项目认知服务之外，同样带上用户自己配置的服务；项目认知
-  /// 只是其中一路能力，不能因为它存在就把用户启用的 MCP 整体替换掉。用户配置
-  /// 里与项目认知同 id 的项会被排除，避免同一服务被当成项目认知处理。
-  static List<AssistantMcpServer> mergeMcpServers({
-    required AssistantAociProject? project,
-    required List<AssistantMcpServer> configured,
-  }) => <AssistantMcpServer>[
-    if (project != null) project.server,
-    for (final AssistantMcpServer item in configured)
-      if (!(project != null && item.id == AssistantAociProject.serverId)) item,
-  ];
-
-  /// 打开已启用的 MCP 服务器，汇总可注入模型的工具。
-  ///
-  /// 两条路径并存：
-  ///   - AOCI 项目认知服务由宿主直连：它需要要约（elicitation）表单与专属协议校验，
-  ///     Pi 的 MCP 扩展不处理 elicitation，因此这一路继续走 [AssistantMcpClient]；
-  ///   - 用户自己配置的服务交给 Pi 的 MCP 扩展：连接、鉴权、工具注册与执行都在 Pi 侧，
-  ///     工具名是 `mcp__<服务>__<工具>`，不进宿主的工具表。
-  /// 两条路径的服务不会同名，因此不需要去重。
-  Future<_McpSession> _openMcpSession({
-    AssistantAociProject? project,
-    AssistantMcpElicitationHandler? onElicitation,
-  }) async {
-    if (project != null) await aoci.validateProject(project);
-    final List<AssistantMcpServer> servers = mergeMcpServers(
-      project: project,
-      configured: await loadMcpServers(),
-    );
-    final Map<String, AssistantMcpClient> clients =
-        <String, AssistantMcpClient>{};
-    final List<AssistantTool> tools = <AssistantTool>[];
-    final Map<String, _McpRoute> routes = <String, _McpRoute>{};
-    final List<String> failures = <String>[];
-    final List<String> instructions = <String>[];
-    for (final AssistantMcpServer server in servers) {
-      // 项目认知服务的 id 固定，据此区分它和用户自己配置的服务。
-      final bool isProjectServer =
-          project != null && server.id == AssistantAociProject.serverId;
-      // 用户配置的服务按服务级开关判断；AOCI 项目服务由项目会话自身决定连接。
-      if (!isProjectServer && !server.fullAccess) {
-        // 未启用的服务不连接；静默跳过会让模型完全看不到它，用户在会话里问
-        // 「有几个 MCP」也得不到任何线索，只能自己翻文件。
-        failures.add('${server.name}：未启用');
-        continue;
-      }
-      // 用户配置的服务由 Pi 的 MCP 扩展连接与执行：宿主只给出连接配置与可达方式。
-      if (!isProjectServer) {
-        continue;
-      }
-      final AssistantMcpTransport transport =
-          isProjectServer && onElicitation != null
-          ? AssistantMcpStdioTransport(
-              command: server.command,
-              arguments: server.arguments,
-              environment: server.environment,
-              timeout: const Duration(minutes: 5),
-              onElicitation: onElicitation,
-            )
-          : mcpTransportFactory(server);
-      final AssistantMcpClient client = AssistantMcpClient(
-        transport: transport,
-        fullAccess: server.fullAccess,
-      );
-      try {
-        final AssistantMcpServerInfo info = await client.initialize();
-        if (isProjectServer && info.name != 'aoci-code') {
-          throw const AssistantChatException('所选程序未响应 AOCI MCP 协议。');
-        }
-        // 宿主直连服务的使用说明随系统提示词下发。
-        final String serverInstructions = info.instructions.trim();
-        if (serverInstructions.isNotEmpty) {
-          instructions.add(
-            '以下为 MCP 服务「${server.name}」的使用说明，请按其指引使用该服务：\n'
-            '$serverInstructions',
-          );
-        }
-        final List<AssistantMcpTool> listed = await client.listTools();
-        for (final AssistantMcpTool tool in listed) {
-          if (isProjectServer &&
-              (!AssistantAociProject.isTool(tool.name) ||
-                  tool.name == AssistantAociProject.cliToolName)) {
-            continue;
-          }
-          client.authorize(tool.name);
-          // 项目认知工具保持原名；用户配置的服务统一加前缀，避免不同服务同工具名互撞。
-          final String exposed = isProjectServer
-              ? tool.name
-              : 'mcp.${server.id}__${tool.name}';
-          tools.add(
-            AssistantTool(
-              name: exposed,
-              description: tool.description,
-              parameters: tool.inputSchema,
-            ),
-          );
-          routes[exposed] = _McpRoute(server.id, tool.name);
-        }
-        clients[server.id] = client;
-      } catch (error) {
-        await client.close();
-        if (isProjectServer) {
-          throw AssistantChatException('AOCI MCP 连接失败。$error');
-        }
-        // 普通服务连接失败不再静默：记录下来随本轮提示词告诉模型与日志，
-        // 否则工具会凭空消失、用户和模型都不知道原因。
-        failures.add('${server.name}：$error');
-      }
+  /// 内置查询只绑定明确登记的项目，不索引全局回退目录。
+  Future<_McpSession> _openMcpSession(String root) async {
+    final failures = [
+      for (final server in await loadMcpServers())
+        if (!server.fullAccess) '${server.name}：未启用',
+    ];
+    try {
+      return _McpSession(await codebase.open(root), failures);
+    } on Object {
+      failures.add('项目认知不可用，请检查内置引擎或已有后台进程的版本。可继续使用源码工具。');
+      return _McpSession(null, failures);
     }
-    if (failures.isNotEmpty) {
-      debugPrint('MCP 服务不可用：${failures.join('；')}');
-    }
-    return _McpSession(
-      clients: clients,
-      tools: tools,
-      routes: routes,
-      failures: failures,
-      serverInstructions: instructions,
-      overviewDelivery: project == null ? null : AociOverviewDelivery(),
-    );
   }
 
   /// Pi 全局 `mcp.json` 里的服务，只读转成与自建条目同形的配置。
@@ -8684,15 +8560,12 @@ class AssistantService {
 
   /// 部署下发给 Pi 原生 MCP 扩展的服务配置。
   ///
-  /// 全局服务与项目级服务都由宿主解析：全局清单存在安全存储里，项目级服务
-  /// （AOCI 项目认知）由项目会话携带；worker 与 Pi 不读项目目录下的 mcp.json。
-  /// 只有启用的服务下发；工具可达方式由服务自身的 [AssistantMcpServer.exposure]
-  /// 决定（直接声明 / 按需检索 / 仅脚本可调）。AOCI 项目服务不走这里（它由宿主直连）。
+  /// 用户配置的 MCP 由 Pi 连接，项目认知由宿主管理。
   List<AssistantMcpServerConfig> _piMcpServers(
     List<AssistantMcpServer> servers,
   ) => <AssistantMcpServerConfig>[
     for (final AssistantMcpServer server in servers)
-      if (server.id != AssistantAociProject.serverId && server.fullAccess)
+      if (server.fullAccess)
         if (server.transport == AssistantMcpTransportKind.stdio
             ? server.command.trim().isNotEmpty
             : server.baseUrl.trim().isNotEmpty)
@@ -8829,7 +8702,14 @@ class _AgentNotice {
 
 /// 待唤醒投递的一条后台通知：携带原始来源 header 与可选 jobId。
 class _PendingWake {
-  const _PendingWake(this.header, this.text, {this.jobId, this.persist = true});
+  const _PendingWake(
+    this.header,
+    this.text, {
+    this.jobId,
+    this.persist = true,
+    this.fromTerminal = false,
+  });
+  final bool fromTerminal;
   final String header;
   final String text;
   final bool persist;
@@ -8921,6 +8801,7 @@ final Provider<AssistantService> assistantServiceProvider =
         preferences: dependencies.assistantPreferences,
         uiToolBridge: DesktopAssistantUiToolBridge(ref),
         terminalEvents: terminals.ended,
+        terminalControlChanges: terminals.controlChanges,
         jobEvents: jobs.settled,
         jobObserved: (String id) => jobs.isObservedByModel(id),
         closeAgentTerminals: terminals.closeAgentTerminalsForConversation,
@@ -8971,70 +8852,17 @@ class _HeldQuestion {
   final Completer<List<AssistantQuestionAnswer>> completer;
 }
 
-class _McpRoute {
-  const _McpRoute(this.serverId, this.toolName);
-
-  final String serverId;
-  final String toolName;
-}
-
-/// 一次会话内已连接的 MCP 服务与暴露给模型的工具。
 class _McpSession {
-  _McpSession({
-    required this.clients,
-    required this.tools,
-    required this.routes,
-    this.overviewDelivery,
-    this.failures = const <String>[],
-    this.serverInstructions = const <String>[],
-  });
-
-  final AociOverviewDelivery? overviewDelivery;
-  final Map<String, AssistantMcpClient> clients;
-  final List<AssistantTool> tools;
-  final Map<String, _McpRoute> routes;
-
-  /// 本轮没能连上的服务（「服务名：原因」）；随本轮提示词告知模型。
+  _McpSession(this.project, this.failures);
+  final CodebaseProject? project;
   final List<String> failures;
-
-  /// 各服务在 initialize 里给出的使用说明；宿主直连路径自行下发。
-  final List<String> serverInstructions;
-
+  List<AssistantTool> get tools => project?.tools ?? const [];
   Future<String> call(AssistantToolCall call) async {
-    final _McpRoute? route = routes[call.name];
-    if (route == null) {
-      return 'MCP 工具不存在：${call.name}';
-    }
-    final AssistantMcpClient? client = clients[route.serverId];
-    if (client == null) {
-      return 'MCP 服务未连接：${route.serverId}';
-    }
-    try {
-      final AociOverviewDelivery? delivery = call.name == 'aoci_overview'
-          ? overviewDelivery
-          : null;
-      final Map<String, dynamic> arguments =
-          delivery?.argumentsFor(call.arguments) ?? call.arguments;
-      final Map<String, dynamic> result = await client.callTool(
-        route.toolName,
-        arguments,
-      );
-      delivery?.observe(arguments, result);
-      return jsonEncode(result);
-    } on AssistantChatException catch (error) {
-      return 'MCP 调用失败：${error.message}';
-    }
+    if (!tools.any((t) => t.name == call.name)) return '项目工具不可用';
+    return project!.call(call);
   }
 
   Future<void> close() async {
-    for (final AssistantMcpClient client in clients.values) {
-      try {
-        await client.close();
-      } on Object catch (error) {
-        // 单个连接关闭失败不能让其余服务留在进程里。
-        debugPrint('MCP 连接关闭失败（已忽略）：$error');
-      }
-    }
-    clients.clear();
+    project?.release();
   }
 }

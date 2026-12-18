@@ -130,6 +130,26 @@ void main() {
     expect(hasSelection(tester), isFalse, reason: '选区外的按下要收起选区');
   });
 
+  testWidgets('右键（次级按键）按下不收起选区', (WidgetTester tester) async {
+    await tester.pumpWidget(build(count: 6));
+    await tester.pumpAndSettle();
+    await selectFirstTwoLines(tester);
+    expect(hasSelection(tester), isTrue);
+
+    // 右键只用来弹「复制 / 全选」菜单，菜单作用于当前选区：即使落点在紧贴字形框
+    // 之外（行距、行尾这些视觉上仍算选中的位置），也不能把选区收起，否则右键后
+    // 的复制只能拿到空内容。
+    final Rect first = tester.getRect(find.text('第0段文字内容，用于拖选滚动测试'));
+    NotemarkPointerSignal.instance.dispatchDown(
+      PointerDownEvent(
+        position: Offset(first.left + 2, first.bottom + 120),
+        buttons: kSecondaryButton,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(hasSelection(tester), isTrue, reason: '右键在任何落点都不应收起选区');
+  });
+
   testWidgets('指针按在选中文字上不收选区', (WidgetTester tester) async {
     await tester.pumpWidget(build(count: 6));
     await tester.pumpAndSettle();

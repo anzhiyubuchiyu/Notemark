@@ -10,10 +10,10 @@ import '../database/database.dart';
 /// 消息归属通过 `learning_records.payload.module` 维护。
 ///
 /// 模块行 payload 为 [AssistantMemoryModule.toJson]，其中 `objectRefs` 是该模块
-/// 归类的 AOCI 对象 id 列表（模块侧导航关系）。
+/// 归类的文件引用列表（模块侧导航关系）。
 ///
-/// 模块行按项目归档：`payload.projectId` 为空的是重命名前遗留的未归属行。
-/// 改名、合并、删除与扁平化只在模块所属项目内改消息归属；未归属项目的旧模块
+/// 模块行按项目归档：`payload.projectId` 为空的模块未归属任何项目。
+/// 改名、合并、删除与扁平化只在模块所属项目内改消息归属；未归属项目的模块
 /// 行沿用全局语义。
 class SqliteAssistantMemoryModuleStore {
   SqliteAssistantMemoryModuleStore(this._database);
@@ -208,7 +208,7 @@ class SqliteAssistantMemoryModuleStore {
     final List<String> cleaned = <String>[];
     for (final String raw in objectRefs) {
       final String id = raw.trim();
-      if (id.isEmpty || cleaned.contains(id)) continue;
+      if (!isProjectFileRef(id) || cleaned.contains(id)) continue;
       cleaned.add(id);
     }
     return List<String>.unmodifiable(cleaned);

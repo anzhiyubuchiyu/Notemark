@@ -294,16 +294,16 @@ void main() {
     );
     addTearDown(client.close);
     await client.initialize();
-    client.authorize('aoci_maintain');
+    client.authorize('request_approval');
     final Map<String, dynamic> result = await client.callTool(
-      'aoci_maintain',
+      'request_approval',
       <String, dynamic>{'scenario': 'approve'},
     );
     expect(result['status'], 'host_dialog_unavailable');
     expect(result['clientCapabilities'], isEmpty);
 
     final Map<String, dynamic> unexpected = await client.callTool(
-      'aoci_maintain',
+      'request_approval',
       <String, dynamic>{'scenario': 'unadvertised'},
     );
     final Map<String, dynamic> response =
@@ -336,9 +336,9 @@ void main() {
     );
     addTearDown(client.close);
     await client.initialize();
-    client.authorize('aoci_maintain');
+    client.authorize('request_approval');
     final Map<String, dynamic> result = await client.callTool(
-      'aoci_maintain',
+      'request_approval',
       <String, dynamic>{'scenario': 'approve'},
     );
     expect(result['clientCapabilities'], <String, dynamic>{
@@ -346,7 +346,7 @@ void main() {
     });
     expect(result['elicitationResponse'], <String, dynamic>{
       'jsonrpc': '2.0',
-      'id': 'aoci-form',
+      'id': 'review-form',
       'result': <String, dynamic>{
         'action': 'accept',
         'content': <String, dynamic>{'decision': 'approve', 'note': '已核对摘要'},
@@ -370,9 +370,9 @@ void main() {
     );
     addTearDown(client.close);
     await client.initialize();
-    client.authorize('aoci_maintain');
+    client.authorize('request_approval');
     final Map<String, dynamic> result = await client.callTool(
-      'aoci_maintain',
+      'request_approval',
       <String, dynamic>{'scenario': 'reject'},
     );
     expect(result['elicitationResponse'], <String, dynamic>{
@@ -399,9 +399,9 @@ void main() {
       );
       addTearDown(client.close);
       await client.initialize();
-      client.authorize('aoci_maintain');
+      client.authorize('request_approval');
       final Map<String, dynamic> result = await client.callTool(
-        'aoci_maintain',
+        'request_approval',
         <String, dynamic>{'scenario': action},
       );
       expect(
@@ -425,10 +425,10 @@ void main() {
     );
     addTearDown(client.close);
     await client.initialize();
-    client.authorize('aoci_maintain');
+    client.authorize('request_approval');
     for (final String scenario in <String>['url', 'malformed']) {
       final Map<String, dynamic> response = await client.callTool(
-        'aoci_maintain',
+        'request_approval',
         <String, dynamic>{'scenario': scenario},
       );
       final Map<String, dynamic> envelope =

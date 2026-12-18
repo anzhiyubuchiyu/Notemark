@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 /// 终端的启动参数：可执行程序、参数与环境变量。
@@ -109,7 +110,8 @@ abstract interface class TerminalBackend {
 
   bool get isRunning;
 
-  void writeBytes(List<int> data);
+  /// 返回本次接收的字节数。管道后端只能确认写入队列已接收。
+  int writeBytes(List<int> data);
 
   void resize(int columns, int lines);
 
@@ -437,8 +439,7 @@ class ConPtyTerminalBackend implements TerminalBackend {
   bool _finished = false;
   bool _pumping = false;
   bool _buffersReleased = false;
-  bool _ioHandlesClosed = false;
-  bool _processHandlesClosed = false;
+  Future<void>? _handleRelease;
 
   // 轮询与退出检查共用的固定缓冲：不再每个 tick 向进程堆申请内存。
   Pointer<Uint32>? _availablePtr;
@@ -838,32 +839,38 @@ class ConPtyTerminalBackend implements TerminalBackend {
     _pumpTimer?.cancel();
     _pumpTimer = null;
     _releaseBuffers();
-    _releaseIoHandles();
     if (!_controller.isClosed) {
       _controller.close();
     }
-    // ClosePseudoConsole 会等待控制台宿主退出，放到下一拍执行，避免阻塞当前回调。
-    Timer(Duration.zero, _releaseProcessHandles);
+    unawaited(_releaseHandles());
   }
 
-  void _releaseIoHandles() {
-    if (_ioHandlesClosed) {
-      return;
-    }
-    _ioHandlesClosed = true;
-    _closeHandle(_inputHandle);
-    _closeHandle(_outputHandle);
-  }
+  Future<void> _releaseHandles() => _handleRelease ??= _closeHandles(
+    _threadHandle,
+    _processHandle,
+    _outputHandle,
+    _pseudoConsole,
+    _inputHandle,
+  );
 
-  void _releaseProcessHandles() {
-    if (_processHandlesClosed) {
-      return;
+  // 旧版 Windows 会同步等待控制台宿主退出。先关闭输出读端解除写阻塞，
+  // 保留输入管道到伪终端关闭完成，避免与刚启动的控制台争用关闭流程。
+  static Future<void> _closeHandles(
+    int thread,
+    int process,
+    int output,
+    int console,
+    int input,
+  ) => Isolate.run(() {
+    _closeHandle(thread);
+    _closeHandle(process);
+    _closeHandle(output);
+    try {
+      _closePseudoConsole(console);
+    } finally {
+      _closeHandle(input);
     }
-    _processHandlesClosed = true;
-    _closeHandle(_threadHandle);
-    _closeHandle(_processHandle);
-    _closePseudoConsole(_pseudoConsole);
-  }
+  });
 
   @override
   Stream<Uint8List> get output => _controller.stream;
@@ -872,42 +879,34 @@ class ConPtyTerminalBackend implements TerminalBackend {
   int? get exitCode => _exitCode;
 
   @override
-  bool get isRunning => _exitCode == null && !_disposed;
+  bool get isRunning =>
+      _exitCode == null && _pendingExit == null && !_disposed;
 
   @override
-  void writeBytes(List<int> data) {
-    if (_disposed ||
-        data.isEmpty ||
-        _exitCode != null ||
-        _pendingExit != null) {
-      return;
-    }
+  int writeBytes(List<int> data) {
+    if (!isRunning || data.isEmpty) return 0;
     final int heap = _getProcessHeap().address;
     final Pointer<Uint8> buffer = _heapAlloc(
       heap,
       _heapZeroMemory,
       data.length,
     ).cast<Uint8>();
-    if (buffer.address == 0) {
-      return;
-    }
-    final Pointer<Uint8> written = _heapAlloc(
-      heap,
-      _heapZeroMemory,
-      4,
-    ).cast<Uint8>();
+    if (buffer.address == 0) return 0;
+    final written = _heapAlloc(heap, _heapZeroMemory, 4).cast<Uint32>();
     try {
+      if (written.address == 0) return 0;
       buffer.asTypedList(data.length).setAll(0, data);
-      _writeFile(
+      final ok = _writeFile(
         _inputHandle,
         buffer,
         data.length,
-        written.cast<Uint32>(),
+        written,
         Pointer<Void>.fromAddress(0),
       );
+      return ok == 0 ? 0 : written.value;
     } finally {
       _heapFree(heap, 0, buffer.cast<Void>());
-      _heapFree(heap, 0, written.cast<Void>());
+      if (written.address != 0) _heapFree(heap, 0, written.cast<Void>());
     }
   }
 
@@ -951,7 +950,10 @@ class ConPtyTerminalBackend implements TerminalBackend {
 
   @override
   Future<int?> stop() async {
-    if (_disposed) return _exitCode;
+    if (_disposed) {
+      await _handleRelease;
+      return _exitCode;
+    }
     _drain();
     _finished = true;
     _disposed = true;
@@ -961,16 +963,12 @@ class ConPtyTerminalBackend implements TerminalBackend {
     if (_exitCode == null && _pendingExit == null) {
       _terminateProcess(_processHandle, 0);
     }
-    // 关掉输入/输出管道让子进程先结束，再收回句柄。
-    _releaseIoHandles();
     final int code = _exitCode ?? _pendingExit ?? 0;
     _exitCode = code;
     if (!_controller.isClosed) {
       _controller.close();
     }
-    // ClosePseudoConsole 会等待控制台宿主退出，放到事件循环下一拍执行，
-    // 关闭会话时不阻塞界面；进程句柄随伪终端一起释放。
-    Timer(const Duration(milliseconds: 1), _releaseProcessHandles);
+    await _releaseHandles();
     return code;
   }
 
@@ -1072,14 +1070,14 @@ class PipedTerminalBackend implements TerminalBackend {
   bool get isRunning => _exitCode == null && !_disposed;
 
   @override
-  void writeBytes(List<int> data) {
-    if (_disposed || data.isEmpty || _exitCode != null) {
-      return;
-    }
+  int writeBytes(List<int> data) {
+    if (!isRunning || data.isEmpty) return 0;
     try {
       _process.stdin.add(data);
+      return data.length;
     } catch (_) {
-      // 子进程已退出时写入会抛异常：忽略，退出状态会另行上报。
+      // 子进程可能已经退出，退出状态会另行上报。
+      return 0;
     }
   }
 

@@ -153,13 +153,13 @@ const callbacks = recorder => recorder.calls.filter(c => c.method === 'tool').ma
 
 test('全量模式直接声明业务工具，按需模式只推迟已分组工具，分组变化立即生效', async t => {
   const { payload, requests, run } = await scenario(t);
-  payload.request.tools.push(notes, tool('aoci_cli'), tool('sub_agent'), tool('team.snapshot'));
+  payload.request.tools.push(notes, tool('codebase_search_graph'), tool('sub_agent'), tool('team.snapshot'));
   await run('全量');
-  assert.deepEqual(tools(requests[0]).sort(), ['aoci_cli', 'read', 'read_notes', 'skill', 'sub_agent', 'team_snapshot']);
+  assert.deepEqual(tools(requests[0]).sort(), ['codebase_search_graph', 'read', 'read_notes', 'skill', 'sub_agent', 'team_snapshot']);
   assert.doesNotMatch(messages(requests[0]), /NoteMark 按需工具组/);
   payload.toolSearch = true;
   await run('按需');
-  assert.deepEqual(tools(requests[1]).sort(), ['aoci_cli', 'load_tool_group', 'read', 'skill', 'sub_agent', 'team_snapshot', 'tool_search']);
+  assert.deepEqual(tools(requests[1]).sort(), ['codebase_search_graph', 'load_tool_group', 'read', 'skill', 'sub_agent', 'team_snapshot', 'tool_search']);
   assert.match(messages(requests[1]), /NoteMark 按需工具组：笔记。/);
   payload.request.tools[1] = { ...notes, discoveryGroup: '文档' };
   await run('更新分组');

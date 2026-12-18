@@ -12,16 +12,9 @@ void main() {
     name: 'ask_user_question',
     argumentsJson:
         '{"questions":['
-        '{"question":"选择报告格式","options":["简版","完整版"]},'
-        '{"question":"需要页眉吗？","header":"版式","options":["需要","不需要"]}'
+        '{"id":"fmt","question":"选择报告格式","options":[{"label":"简版"},{"label":"完整版"}]},'
+        '{"id":"hdr","question":"需要页眉吗？","header":"版式","options":[{"label":"需要"},{"label":"不需要"}]}'
         ']}',
-  );
-
-  /// 旧参数形式的单问：question/options 仍然可用。
-  const legacyCall = AssistantToolCall(
-    id: 'question-2',
-    name: 'ask_user_question',
-    argumentsJson: '{"question":"选择报告格式","options":["简版","完整版"]}',
   );
 
   test('主代理提问一次提交多个问题的回答', () async {
@@ -51,7 +44,6 @@ void main() {
     expect((answerList[0] as Map<String, dynamic>)['answered'], isTrue);
     expect((answerList[1] as Map<String, dynamic>)['answer'], '');
     expect((answerList[1] as Map<String, dynamic>)['answered'], isFalse);
-    expect(result.containsKey('answer'), isFalse, reason: '多问时不给顶层单值');
 
     answers = <AssistantQuestionAnswer>[
       AssistantQuestionAnswer.empty,
@@ -60,19 +52,6 @@ void main() {
     final cancelled =
         jsonDecode(await executor.execute(multiCall)) as Map<String, dynamic>;
     expect(cancelled['answered'], isFalse);
-  });
-
-  test('旧参数单问照常工作，并保留顶层 answer', () async {
-    final executor = DesktopToolExecutor(
-      paths: NotemarkV2PathsImpl('unused'),
-      spaceId: 'unused',
-      userQuestionPrompter: (List<AssistantQuestionPrompt> questions) async =>
-          const <AssistantQuestionAnswer>[AssistantQuestionAnswer(text: '简版')],
-    );
-    final result =
-        jsonDecode(await executor.execute(legacyCall)) as Map<String, dynamic>;
-    expect(result['answered'], isTrue);
-    expect(result['answer'], '简版');
   });
 
   test('DSH 形状的问题：id、{label,description} 选项与 multi_select', () async {

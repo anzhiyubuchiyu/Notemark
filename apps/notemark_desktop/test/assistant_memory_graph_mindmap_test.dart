@@ -68,8 +68,8 @@ AssistantMemoryGraphSnapshot _sample() {
       _node('memory:orphan', 'fact', title: '没有归属的记忆', projectId: projectId),
       _node('entity:code:lib/a.dart', 'entity', title: 'lib/a.dart'),
       _node(
-        'aoci:code:lib/b.dart',
-        'aoci-code',
+        'object:code:lib/b.dart',
+        'code-file',
         title: 'lib/b.dart',
         projectId: projectId,
       ),
@@ -90,7 +90,7 @@ AssistantMemoryGraphSnapshot _sample() {
       AssistantMemoryGraphEdge('entity:code:lib/a.dart', 'memory:one', '提及'),
       AssistantMemoryGraphEdge(
         'module:project/会话恢复',
-        'aoci:code:lib/b.dart',
+        'object:code:lib/b.dart',
         '模块归类',
       ),
     ],
@@ -223,7 +223,7 @@ AssistantMemoryGraphSnapshot _withExtraRelation() {
       ...base.edges,
       const AssistantMemoryGraphEdge(
         'memory:one',
-        'aoci:code:lib/b.dart',
+        'object:code:lib/b.dart',
         '对象引用',
       ),
     ],
@@ -307,7 +307,7 @@ void main() {
       'entity:code:lib/a.dart',
     )!;
     final MemoryGraphMindMapNode object = layout.nodeOf(
-      'aoci:code:lib/b.dart',
+      'object:code:lib/b.dart',
     )!;
 
     expect(root.depth, 0);
@@ -353,7 +353,7 @@ void main() {
     expect(folded.nodeOf('module:project/会话恢复/提交'), isNull);
     expect(folded.nodeOf('memory:one'), isNull);
     expect(folded.nodeOf('entity:code:lib/a.dart'), isNull);
-    expect(folded.nodeOf('aoci:code:lib/b.dart'), isNull);
+    expect(folded.nodeOf('object:code:lib/b.dart'), isNull);
     expect(
       folded.edges
           .where(
@@ -872,7 +872,7 @@ void main() {
       );
       // 树线不随开关变化：记忆与认知对象始终挂在原来的父节点下。
       expect(_nodeFinder('memory:one'), findsOneWidget);
-      expect(_nodeFinder('aoci:code:lib/b.dart'), findsOneWidget);
+      expect(_nodeFinder('object:code:lib/b.dart'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();

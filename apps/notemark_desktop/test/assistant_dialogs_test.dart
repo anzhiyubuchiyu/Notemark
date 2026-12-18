@@ -13,6 +13,7 @@ import 'package:notemark_desktop/features/assistant/assistant_memory_settings_di
 import 'package:notemark_desktop/features/assistant/assistant_settings_dialogs.dart';
 import 'package:notemark_desktop/features/assistant/assistant_page.dart';
 import 'package:notemark_desktop/features/assistant/assistant_service.dart';
+import 'package:notemark_desktop/features/assistant/codebase_runtime.dart';
 import 'package:path/path.dart' as p;
 
 class _MemorySecureStorage implements SecureStoragePort {
@@ -64,7 +65,10 @@ class _ReplyGateway implements AssistantChatGateway {
 
 /// MCP 连接测试不拉起真实子进程，用空工具清单确认添加与启用链路。
 class _FakeMcpService extends AssistantService {
-  _FakeMcpService({required super.paths, required super.secureStorage});
+  _FakeMcpService({required super.paths, required super.secureStorage})
+    : super(
+        codebaseRuntime: CodebaseRuntime(bundleDirectory: p.absolute('assets')),
+      );
 
   @override
   Future<List<AssistantMcpTool>> testMcpServer(
@@ -111,18 +115,18 @@ void main() {
     expect(find.text('尚未配置 MCP 服务'), findsOneWidget);
     expect(find.text('添加 MCP'), findsOneWidget);
     expect(
-      find.byKey(const ValueKey<String>('mcp-aoci-reserved')),
+      find.byKey(const ValueKey<String>('mcp-codebase-reserved')),
       findsOneWidget,
     );
-    expect(find.text('AOCI 项目认知'), findsOneWidget);
-    expect(find.text('自动识别'), findsOneWidget);
+    expect(find.text('项目认知 · Codebase Memory'), findsOneWidget);
+    expect(find.text('内置'), findsOneWidget);
     expect(find.text('管理仓库'), findsNothing);
     expect(find.text('登记仓库'), findsNothing);
     final Finder scroll = find.byType(ListView);
     expect(scroll, findsOneWidget);
     for (final Finder item in <Finder>[
       find.text('MCP 服务'),
-      find.text('AOCI 项目认知'),
+      find.text('项目认知 · Codebase Memory'),
       find.text('尚未配置 MCP 服务'),
     ]) {
       expect(
@@ -299,11 +303,7 @@ void main() {
     await tester.tap(find.text('按需检索').last);
     await tester.pumpAndSettle();
 
-    expect(
-      find.text('duckduckgo：按需检索'),
-      findsOneWidget,
-      reason: '反馈文案不丢',
-    );
+    expect(find.text('duckduckgo：按需检索'), findsOneWidget, reason: '反馈文案不丢');
     expect(
       find.byType(NotemarkBanner),
       findsNothing,
@@ -433,7 +433,7 @@ void main() {
     expect(find.textContaining('按需检索'), findsWidgets);
   });
 
-  testWidgets('内置函数显示权限限制、保留个人勾选并能按旧操作名定位', (tester) async {
+  testWidgets('内置函数显示权限限制、保留个人勾选并能按操作名定位', (tester) async {
     final service = _service();
     const config = AiProviderConfig(
       providerId: 'custom',
@@ -464,7 +464,7 @@ void main() {
     await render(
       config.copyWith(dataPermissions: AssistantDataPermissions.readsOnly),
     );
-    await tester.enterText(find.byType(TextField), 'replace_all');
+    await tester.enterText(find.byType(TextField), 'replace_text');
     await tester.pumpAndSettle();
     final row = find.byKey(const ValueKey('tool-edit_note'));
     final checkbox = find.descendant(of: row, matching: find.byType(Checkbox));
@@ -485,6 +485,59 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('capability-save')));
     expect(saved?.disabledToolNames, {'edit_note'});
     expect(saved?.dataPermissions, AssistantDataPermissions.all);
+  });
+
+  testWidgets('内置 codebase-memory 始终启用、可预览且不能移除', (tester) async {
+    final service = _service();
+    final path = File(service.codebase.skillFile).resolveSymbolicLinksSync();
+    final config = service.defaultConfig().copyWith(disabledSkillPaths: {path});
+    AiProviderConfig? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AssistantCapabilitySettingsView(
+            config: config,
+            service: service,
+            skills: true,
+            onSaved: (value) => saved = value,
+            onCancel: () {},
+          ),
+        ),
+      ),
+    );
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 120 && finder.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(finder, findsOneWidget);
+    }
+
+    final row = find.byKey(ValueKey<String>('skill-$path'));
+    await waitFor(row);
+    expect(find.text('codebase-memory'), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('内置')), findsOneWidget);
+    expect(
+      find.descendant(of: row, matching: find.byType(Checkbox)),
+      findsNothing,
+    );
+    final preview = find.descendant(of: row, matching: find.byType(IconButton));
+    expect(preview, findsOneWidget);
+    await tester.ensureVisible(preview);
+    await tester.tap(preview);
+    await waitFor(find.byType(AppSelectableText));
+    expect(
+      tester.widget<AppSelectableText>(find.byType(AppSelectableText)).data,
+      contains('codebase_query_graph'),
+    );
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    expect(saved!.disabledSkillPaths, isEmpty);
+    expect(saved!.skillRoots, isEmpty);
   });
 
   testWidgets('技能设置识别并展示自定义文件夹中的 SKILL.md', (WidgetTester tester) async {

@@ -1,6 +1,6 @@
 import 'package:notemark_ai/notemark_ai.dart';
 
-import 'aoci_graph_source.dart';
+import 'codebase_graph.dart';
 
 enum AssistantGraphLens { all, memory, cognition }
 
@@ -8,7 +8,7 @@ enum AssistantGraphLens { all, memory, cognition }
 class AssistantMemoryGraphProjection {
   factory AssistantMemoryGraphProjection({
     required AssistantMemoryGraphSnapshot memory,
-    AociGraphSnapshot? cognition,
+    CodeSnapshot? cognition,
   }) {
     final Map<String, AssistantMemoryGraphNode> nodes =
         <String, AssistantMemoryGraphNode>{
@@ -36,38 +36,26 @@ class AssistantMemoryGraphProjection {
       }
     }
 
-    final entries = <String, AociGraphEntry>{};
-    for (final AociGraphEntry entry
-        in cognition?.entries ?? const <AociGraphEntry>[]) {
-      final String id = 'aoci:${entry.id}';
+    final entries = <String, CodeEntry>{};
+    for (final entry in cognition?.entries ?? const <CodeEntry>[]) {
+      final id = 'object:${entry.id}';
       entries[id] = entry;
       nodes[id] = AssistantMemoryGraphNode(
         id: id,
         title: entry.title,
-        kind: switch (entry.kind) {
-          AociObjectKind.code => 'aoci-code',
-          AociObjectKind.database => 'aoci-database',
-        },
+        kind: entry.symbol ? 'code-symbol' : 'code-file',
         module: entry.id,
       );
     }
-
-    final unresolved = <String, List<String>>{};
-    for (final MapEntry<String, AociGraphEntry> item in entries.entries) {
-      final missing = <String>{};
-      for (final String reference in item.value.relations) {
-        final String target = 'aoci:$reference';
-        if (!entries.containsKey(target)) {
-          missing.add(reference);
-        } else if (target != item.key) {
-          addEdge(AssistantMemoryGraphEdge(item.key, target, 'AOCI 强关系'));
-        }
-      }
-      if (missing.isNotEmpty) {
-        unresolved[item.key] = List<String>.unmodifiable(missing);
-      }
+    for (final link in cognition?.links ?? const <CodeRelation>[]) {
+      addEdge(
+        AssistantMemoryGraphEdge(
+          'object:${link.from}',
+          'object:${link.to}',
+          link.label,
+        ),
+      );
     }
-
     final relations = <String, List<AssistantMemoryGraphEdge>>{};
     for (final AssistantMemoryGraphEdge edge in edges.values) {
       (relations[edge.from] ??= <AssistantMemoryGraphEdge>[]).add(edge);
@@ -85,13 +73,11 @@ class AssistantMemoryGraphProjection {
         projectNames: Map<String, String>.unmodifiable(memory.projectNames),
       ),
       Map<String, AssistantMemoryGraphNode>.unmodifiable(nodes),
-      Map<String, AociGraphEntry>.unmodifiable(entries),
+      Map<String, CodeEntry>.unmodifiable(entries),
       <String, List<AssistantMemoryGraphEdge>>{
-        for (final MapEntry<String, List<AssistantMemoryGraphEdge>> item
-            in relations.entries)
+        for (final item in relations.entries)
           item.key: List<AssistantMemoryGraphEdge>.unmodifiable(item.value),
       },
-      unresolved,
     );
   }
 
@@ -100,21 +86,16 @@ class AssistantMemoryGraphProjection {
     this.byId,
     this.entriesByNodeId,
     this._relationsByNodeId,
-    this._unresolvedByNodeId,
   );
 
   final AssistantMemoryGraphSnapshot graph;
   final Map<String, AssistantMemoryGraphNode> byId;
-  final Map<String, AociGraphEntry> entriesByNodeId;
+  final Map<String, CodeEntry> entriesByNodeId;
   final Map<String, List<AssistantMemoryGraphEdge>> _relationsByNodeId;
-  final Map<String, List<String>> _unresolvedByNodeId;
 
   /// 所有进入和离开该节点的图谱边，保留原方向。
   List<AssistantMemoryGraphEdge> relationsOf(String id) =>
       _relationsByNodeId[id] ?? const <AssistantMemoryGraphEdge>[];
-
-  List<String> unresolvedOf(String id) =>
-      _unresolvedByNodeId[id] ?? const <String>[];
 
   /// 查阅指定视角的目录，可按节点证据进行不区分大小写的搜索。
   List<AssistantMemoryGraphNode> browse({
@@ -184,7 +165,7 @@ class AssistantMemoryGraphProjection {
 
   bool _matches(AssistantMemoryGraphNode node, String term) {
     final AssistantMemoryRecord? record = node.record;
-    final AociGraphEntry? entry = entriesByNodeId[node.id];
+    final CodeEntry? entry = entriesByNodeId[node.id];
     return <String>[
       node.title,
       node.module,
@@ -198,14 +179,7 @@ class AssistantMemoryGraphProjection {
         ...record.entities,
         ...record.objectRefs,
       ],
-      if (entry != null) ...<String>[
-        entry.volumePath,
-        entry.tag,
-        entry.purpose,
-        ...entry.relations,
-        entry.access,
-        entry.constraint,
-      ],
+      if (entry != null) ...<String>[entry.path, entry.type, entry.id],
     ].any((String field) => field.toLowerCase().contains(term));
   }
 }

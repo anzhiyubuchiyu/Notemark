@@ -241,6 +241,7 @@ class _AssistantActivitySidebarState
 
   /// 关闭一条由 AGENT 打开的后台终端；失败时以提示条说明原因。
   Future<void> _stopTerminal(TerminalSession session) async {
+    if (!session.agentControlled) return;
     try {
       await ref
           .read(terminalSessionsProvider.notifier)
@@ -289,6 +290,7 @@ class _AssistantActivitySidebarState
           for (final TerminalSession session
               in ref.watch(terminalSessionsProvider).sessions)
             if (session.isAgentOwned &&
+                session.ownerSpaceId == widget.spaceId &&
                 session.ownerConversationId == widget.conversationId &&
                 session.status != TerminalSessionStatus.exited)
               session,
@@ -478,7 +480,7 @@ class _AssistantActivitySidebarState
                             onStop: () => unawaited(_stopCommand(command)),
                           ),
                       ],
-                      // AGENT 打开的后台终端：跨工具调用保留，可在这里关闭。
+                      // 用户接管后只提供断开关联，进程由用户在终端页管理。
                       if (backgroundTerminals.isNotEmpty) ...<Widget>[
                         const _GroupLabel(label: '后台终端'),
                         for (final TerminalSession session

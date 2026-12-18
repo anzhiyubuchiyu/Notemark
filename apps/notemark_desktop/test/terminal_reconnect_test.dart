@@ -36,7 +36,7 @@ class _FakeBackend implements TerminalBackend {
   bool get isRunning => _exitCode == null && !disposed && !stopped;
 
   @override
-  void writeBytes(List<int> data) {}
+  int writeBytes(List<int> data) => data.length;
 
   @override
   void resize(int columns, int lines) {}
@@ -144,6 +144,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 60));
     expect(spawned, hasLength(1), reason: '退避到点后应重新拉起 ssh');
     expect(spawned.single.executable, 'ssh.exe');
+    expect(session.exitCode, isNull, reason: '新连接不能带有旧进程退出码');
     expect(session.status, TerminalSessionStatus.running);
     expect(session.reconnectState.phase, TerminalReconnectPhase.idle);
     session.dispose();
@@ -168,7 +169,7 @@ void main() {
     expect(session.allowClipboardWrite, isFalse);
     expect(session.userControlled, isTrue);
     expect(session.acceptsUserInput, isTrue);
-    expect(session.sendAgentInput('test'), isFalse);
+    expect(session.sendAgentInput('test'), TerminalInputResult.rejected);
     expect(session.screen.mouseTracking, isFalse);
     expect(session.screen.reportFocus, isFalse);
     expect(session.screen.bracketedPaste, isFalse);
@@ -176,6 +177,34 @@ void main() {
     session.screen.write('new'.codeUnits);
     expect(session.screenTail(), 'oldnew');
     session.dispose();
+  });
+
+  testWidgets('用户接管后手动重连并再次退出，清除旧终态且不恢复 AI 输入', (tester) async {
+    final first = _FakeBackend(exitOnClose: 0);
+    final second = _FakeBackend(exitOnClose: 0);
+    final session = _sshSession(
+      clock: () => 0,
+      origin: TerminalOrigin.agent,
+      starter: (_, _, _) async => second,
+    );
+    addTearDown(session.dispose);
+    await session.start(backend: first);
+    expect(session.acceptsAgentInput, isTrue);
+    session.markUserControl();
+    first.drop();
+    await tester.pump();
+    expect(session.hasEnded, isTrue);
+    await session.reconnectNow();
+    expect(session.acceptsUserInput, isTrue);
+    expect(session.acceptsAgentInput, isFalse);
+    expect(session.exitCode, isNull);
+    expect(session.endedAtMs, isNull);
+    expect(session.endReason, isNull);
+    second.drop();
+    await tester.pump();
+    expect(session.endReason, TerminalEndReason.exited);
+    expect(session.exitCode, 0);
+    expect(session.userControlled, isTrue);
   });
 
   testWidgets('连续失败到上限后停在重连失败态，可手动重连', (WidgetTester tester) async {

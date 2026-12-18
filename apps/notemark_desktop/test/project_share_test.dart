@@ -26,7 +26,7 @@ class _NoopGateway implements AssistantChatGateway {
   Future<void> close() async {}
 }
 
-/// 项目在 Agent 工作目录、记忆图谱与 AOCI 之间共用同一份清单。
+/// 项目在 Agent 工作目录、记忆图谱与 项目认知 之间共用同一份清单。
 void main() {
   NotemarkV2PathsImpl createSpace() {
     final Directory root = Directory.systemTemp.createTempSync(
@@ -114,11 +114,11 @@ void main() {
     expect(other.nodes, isEmpty);
   });
 
-  test('AOCI 项目与工作目录项目同源同名', () async {
+  test('项目认知 项目与工作目录项目同源同名', () async {
     final NotemarkV2PathsImpl paths = createSpace();
     final AssistantService service = createService(paths);
     const String root = r'C:\repo\示例项目';
-    // AOCI 绑定使用与工作目录相同的项目 id 与显示名规则。
+    // 项目认知 绑定使用与工作目录相同的项目 id 与显示名规则。
     final String id = service.workspaceProjectId(root);
     await service.saveProject(
       's1',

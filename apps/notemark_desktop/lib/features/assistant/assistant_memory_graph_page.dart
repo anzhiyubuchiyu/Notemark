@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,11 +6,8 @@ import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_application/notemark_application.dart';
 import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
-import 'package:path/path.dart' as p;
 
-import 'aoci_graph_source.dart';
-import 'assistant_aoci_graph.dart';
-import 'assistant_aoci_runtime.dart';
+import 'codebase_graph.dart';
 import 'assistant_memory_graph_2d.dart';
 import 'assistant_memory_graph_details.dart';
 import 'assistant_memory_graph_dialog.dart';
@@ -23,10 +19,7 @@ import 'assistant_navigation_pane.dart';
 import 'assistant_service.dart';
 import 'memory_module_init.dart';
 
-typedef _CognitionBinding = ({AociGraphSnapshot index, String? projectId});
-
-/// 项目目录里的 AOCI Volumes v1 根清单文件名。
-const String _cognitionIndexName = 'aoci.txt';
+typedef _CognitionBinding = ({CodeSnapshot index, String projectId});
 
 /// 兜底项目的显示名：没有项目归属的记忆与模块都归到「未关联项目」。
 const String _unattributedProjectName = '未关联项目';
@@ -90,7 +83,18 @@ class _AssistantMemoryGraphPageState
   bool _showRelations = true;
   bool _loading = true;
   bool _reading = false;
-  bool _openingAoci = false;
+  CodeGraph? _graph;
+  Object? _exploration;
+  Timer? _debounce;
+
+  void _detach() {
+    _debounce?.cancel();
+    _exploration = null;
+    _graph?.project.release();
+    _graph = null;
+    _search.clear();
+  }
+
   bool _dirty = false;
   bool _openingModuleAgent = false;
 
@@ -132,9 +136,9 @@ class _AssistantMemoryGraphPageState
   /// 切换项目范围：图谱内容、来源轴与选中项都按新项目重算。
   ///
   /// 「项目认知」数据、来源轴选择与选中对象都属于上一个项目，切换时一并清空：
-  /// 新项目没有 AOCI 索引时来源轴必须停在「记忆」，有索引时也仍默认「记忆」。
   void _applyProject(String projectId) {
     setState(() {
+      _detach();
       _projectId = projectId;
       _selectedId = null;
       _cognition = null;
@@ -160,6 +164,7 @@ class _AssistantMemoryGraphPageState
 
   @override
   void dispose() {
+    _detach();
     _subscription?.cancel();
     _search.dispose();
     super.dispose();
@@ -178,6 +183,7 @@ class _AssistantMemoryGraphPageState
         final String? spaceId = ref.read(activeSpaceProvider)?.id;
         if (_spaceId != spaceId) {
           setState(() {
+            _detach();
             _spaceId = spaceId;
             final String? routedProject = _routedProjectId();
             _projectId = routedProject ?? ProjectDescriptor.defaultId;
@@ -224,6 +230,15 @@ class _AssistantMemoryGraphPageState
             _dirty = true;
             continue;
           }
+          final oldRoot = _projects
+              .where((p) => p.id == _projectId)
+              .firstOrNull
+              ?.rootPath;
+          final newRoot = projects
+              .where((p) => p.id == _projectId)
+              .firstOrNull
+              ?.rootPath;
+          if (oldRoot != null && oldRoot != newRoot) _applyProject(_projectId);
           setState(() {
             _snapshot = data;
             _projects = projects;
@@ -231,7 +246,7 @@ class _AssistantMemoryGraphPageState
             _loading = false;
             _error = null;
           });
-          // 项目清单到齐后，项目筛选跟随 AGENT 当前会话，并自动接入该目录的索引。
+          // 项目清单到齐后，只接入当前选中的已登记目录。
           _ensureProjectFallback();
           if (mounted) unawaited(_attachCognition());
         } catch (error) {
@@ -257,52 +272,6 @@ class _AssistantMemoryGraphPageState
     return _projectId.isEmpty || source.projectId == _projectId ? source : null;
   }
 
-  /// 打开 AOCI 项目会话：已接入与未接入 AOCI 的项目共用这一条路径。
-  ///
-  /// 先经项目设置对话框确认仓库与 AOCI 引擎（已绑定时预填），再建立会话并
-  /// 用 [AssistantAociTask] 对应的提示词预填：初始化索引或重建索引。
-  Future<void> _openAociAgent(AssistantAociTask task) async {
-    final String? spaceId = _spaceId;
-    final ValueChanged<String>? open = widget.onOpenConversation;
-    if (spaceId == null || open == null || _openingAoci) return;
-    final String selectedId = _projectId;
-    setState(() => _openingAoci = true);
-    try {
-      final workflow = await openAociWorkflow(
-        context: context,
-        ref: ref,
-        spaceId: spaceId,
-        projectId: selectedId,
-        project: _projects.where((item) => item.id == selectedId).firstOrNull,
-        task: task,
-      );
-      if (!mounted || workflow == null || _spaceId != spaceId) return;
-      setState(() {
-        _projectId = workflow.project.id;
-        _projects = <ProjectDescriptor>[
-          for (final ProjectDescriptor item in _projects)
-            if (item.id != workflow.project.id) item,
-          workflow.project,
-        ];
-        _selectedId = null;
-        _cognition = null;
-        _lens = AssistantGraphLens.cognition;
-      });
-      open(workflow.conversation.id);
-    } catch (error) {
-      if (mounted && _spaceId == spaceId) {
-        setState(() => _error = '打开 AOCI 会话失败。$error');
-      }
-    } finally {
-      if (mounted) setState(() => _openingAoci = false);
-    }
-  }
-
-  /// 自动接入项目目录里的 AOCI 索引。
-  ///
-  /// 索引位置由 AGENT 选定的目录决定（目录下的 `aoci.txt`），不提供手动选文件：
-  /// 目录不变就一直接入，关闭再打开也自动恢复。已绑定 AOCI 项目的项目由托管
-  /// 状态提供索引与治理状态，这里不重复读取，避免覆盖托管状态。
   Future<void> _attachCognition({bool force = false}) async {
     final String? spaceId = _spaceId;
     final String projectId = _projectId;
@@ -317,7 +286,6 @@ class _AssistantMemoryGraphPageState
       }
       return;
     }
-    if (!force && _cognition?.projectId == projectId) return;
     final String root =
         _projects
             .where((ProjectDescriptor project) => project.id == projectId)
@@ -325,13 +293,8 @@ class _AssistantMemoryGraphPageState
             ?.rootPath
             .trim() ??
         '';
-    if (root.isEmpty) {
-      if (mounted && (_cognition != null || _cognitionError != null)) {
-        setState(() {
-          _cognition = null;
-          _cognitionError = null;
-        });
-      }
+    if (root.isEmpty ||
+        (!force && (_cognitionRequest != null || _graph != null))) {
       return;
     }
     final Object request = Object();
@@ -342,37 +305,37 @@ class _AssistantMemoryGraphPageState
     bool isCurrent() =>
         mounted &&
         identical(request, _cognitionRequest) &&
+        _projectId == projectId &&
         ref.read(activeSpaceProvider)?.id == spaceId;
     try {
-      final File manifest = File(
-        p.normalize(p.join(root, _cognitionIndexName)),
-      );
-      if (!manifest.existsSync()) {
-        if (isCurrent()) setState(() => _cognition = null);
-        return;
+      var graph = _graph;
+      if (graph == null) {
+        final client = await ref
+            .read(assistantServiceProvider)
+            .codebase
+            .open(root);
+        if (client == null) throw const FormatException('没有可用目录');
+        if (!isCurrent()) {
+          client.release();
+          return;
+        }
+        graph = _graph = CodeGraph(client);
+      } else if (force) {
+        await graph.project.refresh();
       }
-      final AociGraphSnapshot index = await AociGraphSource.read(manifest.path);
-      if (!isCurrent()) return;
-      setState(() => _cognition = (index: index, projectId: projectId));
-    } on FormatException catch (error) {
+      final snapshot = await graph.load();
       if (isCurrent()) {
         setState(() {
-          _cognition = null;
-          _cognitionError = error.message;
+          _cognition = (index: snapshot, projectId: projectId);
+          if (_lens == AssistantGraphLens.cognition) _selectedId = null;
         });
       }
-    } on FileSystemException catch (error) {
+    } on Object {
       if (isCurrent()) {
         setState(() {
-          _cognition = null;
-          _cognitionError = '索引文件无法读取。${error.message}';
-        });
-      }
-    } catch (error) {
-      if (isCurrent()) {
-        setState(() {
-          _cognition = null;
-          _cognitionError = '无法读取目录里的 AOCI 索引。$error';
+          _graph?.project.release();
+          _graph = null;
+          _cognitionError = '项目认知不可用，请检查目录和引擎版本，在更多菜单中刷新索引。';
         });
       }
     } finally {
@@ -382,15 +345,32 @@ class _AssistantMemoryGraphPageState
     }
   }
 
-  /// 当前项目是否已有可用的 AOCI 索引。
-  ///
-  /// 「目录里自动接入的索引」与「托管绑定给出的索引」任一路存在即可：
-  /// 两条来源都代表当前项目有索引，模块归纳都该先读索引再归纳。
-  bool _hasCognitionIndex(String? projectId, AociGraphSnapshot? managedIndex) {
-    if (projectId == null) return false;
-    if (managedIndex != null) return true;
-    final _CognitionBinding? cognition = _cognition;
-    return cognition != null && cognition.projectId == projectId;
+  Future<void> _explore({
+    CodeEntry? focus,
+    String search = '',
+    bool changes = false,
+  }) async {
+    final graph = _graph;
+    if (graph == null || _cognitionRequest != null) return;
+    final request = _exploration = Object();
+    try {
+      final result = await graph.explore(
+        focus: focus,
+        search: search,
+        changes: changes,
+      );
+      if (!mounted || _exploration != request) return;
+      setState(() {
+        _cognition = (index: result, projectId: _projectId);
+        _cognitionError = null;
+        _selectedId = focus == null ? null : 'object:${focus.id}';
+        _lens = AssistantGraphLens.cognition;
+      });
+    } on Object {
+      if (mounted && _exploration == request) {
+        setState(() => _cognitionError = '未能查询项目，请检查索引或 Git 状态。');
+      }
+    }
   }
 
   /// 打开一个模型节点会话：归纳与写入都由 Agent 完成。
@@ -412,21 +392,7 @@ class _AssistantMemoryGraphPageState
     final ProjectDescriptor? project = _projects
         .where((ProjectDescriptor item) => item.id == projectId)
         .firstOrNull;
-    // 目录索引已经接入时不再读取托管状态，避免重复扫描同一仓库。
-    final AociGraphSnapshot? managedIndex = _visibleCognition != null
-        ? null
-        : ref
-              .read(
-                assistantAociGraphProvider((
-                  spaceId: spaceId,
-                  projectId: projectId,
-                  root: project?.rootPath ?? '',
-                )),
-              )
-              .asData
-              ?.value
-              ?.index;
-    final bool hasIndex = _hasCognitionIndex(projectId, managedIndex);
+    final hasIndex = _visibleCognition != null;
     setState(() {
       _openingModuleAgent = true;
       _error = null;
@@ -513,6 +479,20 @@ class _AssistantMemoryGraphPageState
   }
 
   void _focus(AssistantMemoryGraphNode node) {
+    _debounce?.cancel();
+    _exploration = null;
+    final entry = _projection.entriesByNodeId[node.id];
+    if (entry != null) {
+      _search.clear();
+      unawaited(_explore(focus: entry));
+    }
+    if (entry == null && node.id.startsWith('object:code:') && _graph != null) {
+      final path = node.id.substring('object:code:'.length);
+      if (_graph!.contains(path)) {
+        unawaited(_explore(focus: CodeEntry('code:$path', path, path)));
+        return;
+      }
+    }
     setState(() {
       _selectedId = node.id;
       // 选中的对象来自另一条来源轴时来源轴跟着切，目录与就地选择保持一致。
@@ -526,6 +506,21 @@ class _AssistantMemoryGraphPageState
     AssistantMemoryGraphProjection projection,
     AssistantGraphLens lens,
   ) async {
+    if (lens == AssistantGraphLens.cognition) {
+      final term = await showNotemarkDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('搜索项目'),
+          content: TextField(
+            autofocus: true,
+            decoration: const InputDecoration(hintText: '输入路径或符号，按回车搜索'),
+            onSubmitted: (s) => Navigator.pop(context, s),
+          ),
+        ),
+      );
+      if (mounted && term != null) await _explore(search: term.trim());
+      return;
+    }
     String query = _search.text;
     final AssistantMemoryGraphNode? result =
         await showNotemarkDialog<AssistantMemoryGraphNode>(
@@ -634,61 +629,8 @@ class _AssistantMemoryGraphPageState
     final String projectId = _projectId;
     final bool attributedProject =
         projectId.isNotEmpty && projectId != ProjectDescriptor.defaultId;
-    final String aociRoot =
-        _projects
-            .where((ProjectDescriptor item) => item.id == projectId)
-            .firstOrNull
-            ?.rootPath
-            .trim() ??
-        '';
-    final AssistantAociScope? aociScope = currentSpace && attributedProject
-        ? (spaceId: space.id, projectId: projectId, root: aociRoot)
-        : null;
-    final _CognitionBinding? fromFolder = currentSpace
-        ? _visibleCognition
-        : null;
-    // 目录探测完成前不启动托管扫描；目录索引存在时它始终是当前来源。
-    final AsyncValue<AssistantAociGraphData?>? managed =
-        aociScope == null || fromFolder != null || _cognitionRequest != null
-        ? null
-        : ref.watch(assistantAociGraphProvider(aociScope));
-    final AssistantAociGraphData? managedData = managed?.asData?.value;
-    final AociGraphSnapshot? managedIndex = managedData?.index;
-    // 当前项目是否已有索引：目录自动接入与托管绑定两条来源合一。
-    final bool hasCognitionIndex = _hasCognitionIndex(
-      projectId.isEmpty ? null : projectId,
-      managedIndex,
-    );
-    final _CognitionBinding? source =
-        fromFolder ??
-        (managedIndex == null
-            ? null
-            : (
-                index: managedIndex,
-                projectId: projectId.isEmpty ? null : projectId,
-              ));
-    final String? managedStatus = managed?.hasError == true
-        ? '状态不可用 · ${managed?.error}'
-        : managedData?.status;
-    // 目录直读只拿到条目，治理结论要向 AOCI 引擎问：有索引时两条来源共用
-    // 同一份官方治理事实，来源条上的状态不再分成两种口径。
-    final String folderRoot = fromFolder?.index.rootPath.trim() ?? '';
-    final AsyncValue<AssistantAociGovernance?>? folderGovernance =
-        fromFolder != null && folderRoot.isNotEmpty
-        ? ref.watch(assistantAociGovernanceProvider(folderRoot))
-        : null;
-    final String? folderStatus = folderGovernance?.hasError == true
-        ? '状态不可用 · ${folderGovernance?.error}'
-        : folderGovernance?.asData?.value == null
-        ? null
-        : aociGovernanceStatus(
-            baselineExists: folderGovernance!.asData!.value!.baselineExists,
-            aligned: folderGovernance.asData!.value!.aligned,
-            hasEntries: fromFolder!.index.entries.isNotEmpty,
-          );
-    final String? sourceStatus = fromFolder != null
-        ? (folderStatus ?? '正在读取状态')
-        : managedStatus;
+    final source = currentSpace ? _visibleCognition : null;
+    final hasCognitionIndex = source != null;
     final String selectedProject = _projectId;
     // 项目项只取已登记项目（含按工作目录补出的项目）。
     // 记忆里的裸项目标识不单独成项——它们由所属会话归到真实项目下。
@@ -717,8 +659,11 @@ class _AssistantMemoryGraphPageState
     final bool focused = selected != null;
     // 标题：没有选中项时是全图总览，选中后显示该节点在归属链上的层级。
     final String heading = selected == null
-        ? '关系总览'
-        : memoryGraphLevelText(projection.graph, selected.id);
+        ? lens == AssistantGraphLens.cognition
+              ? source!.index.summary
+              : '关系总览'
+        : projection.entriesByNodeId[selected.id]?.path ??
+              memoryGraphLevelText(projection.graph, selected.id);
     final AssistantMemoryGraphSnapshot canvas = projection.canvas(
       candidates: items,
       focusId: selected?.id,
@@ -747,15 +692,27 @@ class _AssistantMemoryGraphPageState
                     children: <Widget>[
                       // 标题只渲染层级文案；层级语义不做悬停说明，避免整行成为悬停热区。
                       Expanded(
-                        child: Text(heading, style: theme.textTheme.titleSmall),
+                        child: Text(
+                          heading,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall,
+                        ),
                       ),
                       // 聚焦后只保留这一个回全图的入口：清空选中项，右侧证据
                       // 侧栏与图上选中态一起消失，页面回到「关系总览」。
-                      if (focused)
+                      if (focused || lens == AssistantGraphLens.cognition)
                         TextButton(
-                          onPressed: () => setState(() {
-                            _selectedId = null;
-                          }),
+                          onPressed: () {
+                            _debounce?.cancel();
+                            setState(() {
+                              _selectedId = null;
+                              _search.clear();
+                            });
+                            if (lens == AssistantGraphLens.cognition) {
+                              unawaited(_explore());
+                            }
+                          },
                           child: const Text('查看总览'),
                         ),
                       if (selected != null && !dockInspector)
@@ -824,66 +781,71 @@ class _AssistantMemoryGraphPageState
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Padding(
-                key: _titleBarKey,
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
-                  AppSpacing.xs,
-                  AppSpacing.md,
-                  AppSpacing.xs,
-                ),
-                child: Row(
-                  children: <Widget>[
-                    // 中段控件在窄窗口放不下时只在自身横向滚动，绝不让标题栏换行。
-                    Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            _projectSelector(theme, projectLabels),
-                            const SizedBox(width: AppSpacing.md),
-                            _viewModeSelector(theme, lens, viewMode),
-                            const SizedBox(width: AppSpacing.md),
-                            // 呈现方式与数据来源是两组维度：细分隔线在视觉上分组，
-                            // 避免四组控件因同色边框拼成一条难以辨认的长条。
-                            Container(
-                              width: 1,
-                              height: AppSpacing.lg,
-                              color: theme.colorScheme.outlineVariant,
+              // 进度条叠在标题栏底边，不参与布局，避免出现/消失时把下方视图顶下去。
+              Stack(
+                children: <Widget>[
+                  Padding(
+                    key: _titleBarKey,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.md,
+                      AppSpacing.xs,
+                      AppSpacing.md,
+                      AppSpacing.xs,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        // 中段控件在窄窗口放不下时只在自身横向滚动，绝不让标题栏换行。
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                _projectSelector(theme, projectLabels),
+                                const SizedBox(width: AppSpacing.md),
+                                _lensSelector(theme, source, lens),
+                                const SizedBox(width: AppSpacing.md),
+                                // 呈现方式与数据来源是两组维度：细分隔线在视觉上分组，
+                                // 避免四组控件因同色边框拼成一条难以辨认的长条。
+                                Container(
+                                  width: 1,
+                                  height: AppSpacing.lg,
+                                  color: theme.colorScheme.outlineVariant,
+                                ),
+                                const SizedBox(width: AppSpacing.md),
+                                _viewModeSelector(theme, lens, viewMode),
+                              ],
                             ),
-                            const SizedBox(width: AppSpacing.md),
-                            _lensSelector(theme, source, lens),
-                          ],
+                          ),
                         ),
+                        if (!wide) ...<Widget>[
+                          const SizedBox(width: AppSpacing.xs),
+                          _iconAction(
+                            '搜索图谱',
+                            'search',
+                            () => unawaited(_searchGraph(projection, lens)),
+                          ),
+                        ],
+                        const SizedBox(width: AppSpacing.xs),
+                        _overflowMenu(
+                          source: source,
+                          hasIndex: hasCognitionIndex,
+                          canManage: currentSpace && attributedProject,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_cognitionRequest != null)
+                    const Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: LinearProgressIndicator(
+                        minHeight: 2,
+                        semanticsLabel: '正在建立项目索引',
                       ),
                     ),
-                    if (!wide) ...<Widget>[
-                      const SizedBox(width: AppSpacing.xs),
-                      _iconAction(
-                        '搜索图谱',
-                        'search',
-                        () => unawaited(_searchGraph(projection, lens)),
-                      ),
-                    ],
-                    const SizedBox(width: AppSpacing.xs),
-                    _overflowMenu(
-                      aociScope,
-                      source: source,
-                      projectLabels: projectLabels,
-                      fromFolder: fromFolder != null,
-                      status: source == null ? null : sourceStatus,
-                      managedStatus: managedStatus,
-                      aociEnabled:
-                          currentSpace &&
-                          !_openingAoci &&
-                          widget.onOpenConversation != null &&
-                          _projectId != ProjectDescriptor.defaultId,
-                      hasIndex: hasCognitionIndex,
-                      canManage: currentSpace && attributedProject,
-                    ),
-                  ],
-                ),
+                ],
               ),
               if (message != null)
                 Padding(
@@ -928,8 +890,11 @@ class _AssistantMemoryGraphPageState
                                   const SizedBox(height: AppSpacing.sm),
                                   TextField(
                                     controller: _search,
-                                    decoration: const InputDecoration(
-                                      hintText: '搜索对象',
+                                    decoration: InputDecoration(
+                                      hintText:
+                                          lens == AssistantGraphLens.cognition
+                                          ? '搜索路径或符号'
+                                          : '搜索对象',
                                       prefixIconConstraints:
                                           BoxConstraints.tightFor(
                                             width: 32,
@@ -939,8 +904,29 @@ class _AssistantMemoryGraphPageState
                                         child: LucideIcon('search', size: 14),
                                       ),
                                     ),
-                                    onChanged: (_) => setState(() {}),
+                                    onChanged: (term) {
+                                      setState(() {});
+                                      if (lens ==
+                                          AssistantGraphLens.cognition) {
+                                        _debounce?.cancel();
+                                        _exploration = null;
+                                        _debounce = Timer(
+                                          const Duration(milliseconds: 300),
+                                          () => unawaited(
+                                            _explore(search: term.trim()),
+                                          ),
+                                        );
+                                      }
+                                    },
                                     onSubmitted: (String text) {
+                                      if (lens ==
+                                          AssistantGraphLens.cognition) {
+                                        _debounce?.cancel();
+                                        unawaited(
+                                          _explore(search: text.trim()),
+                                        );
+                                        return;
+                                      }
                                       final AssistantMemoryGraphNode? first =
                                           projection
                                               .browse(query: text, lens: lens)
@@ -1128,45 +1114,14 @@ class _AssistantMemoryGraphPageState
         final AssistantGraphLens next = value.single;
         if (next == AssistantGraphLens.cognition && !available) return;
         setState(() {
+          _exploration = null;
+          _debounce?.cancel();
+          _search.clear();
           _lens = next;
           _selectedId = null;
         });
       },
     );
-  }
-
-  /// 来源状态的事实串（进「更多」菜单的信息项）：接入时为项目/范围/状态，
-  /// 未接入时为「未接入」。
-  String _aociFacts(
-    _CognitionBinding? source,
-    Map<String, String> projectLabels, {
-    required String? status,
-  }) {
-    if (source == null) return '未接入';
-    final String? bound = source.projectId;
-    final String scope = bound == null
-        ? '未绑定项目'
-        : projectLabels[bound] ?? bound;
-    final String project = source.index.project.trim();
-    return <String>[
-      if (project.isNotEmpty && project != scope) project,
-      scope,
-      status ?? '状态读取中',
-    ].join(' · ');
-  }
-
-  /// 来源状态的悬停说明。
-  String _aociHint(_CognitionBinding? source, {required String? status}) {
-    if (source == null) {
-      return '当前项目没有接入 AOCI 索引；「项目认知」不可选，记忆仍可查看。';
-    }
-    final String? bound = source.projectId;
-    return <String>[
-      _governanceHint(status),
-      '索引由 AOCI 项目管理，状态取自官方治理结果。',
-      source.index.rootPath,
-      if (bound == null) '索引未与项目关联，只作为独立对象浏览。',
-    ].where((String line) => line.isNotEmpty).join('\n');
   }
 
   /// 模型节点操作的可用性与悬停说明（菜单项的禁用/启用与 tooltip 共用）。
@@ -1192,33 +1147,24 @@ class _AssistantMemoryGraphPageState
         : blockers.isNotEmpty
         ? '模型节点操作：${blockers.join('；')}'
         : hasIndex
-        ? '模型节点操作：初始化＝用本项目记忆与 AOCI 索引归纳模块清单；'
+        ? '模型节点操作：初始化＝用本项目记忆与代码索引归纳模块清单；'
               '重建＝重新归纳并覆盖本项目现有模块；记忆记录不受影响'
         : '模型节点操作：初始化＝用本项目记忆归纳模块清单；'
               '重建＝重新归纳并覆盖本项目现有模块；'
-              '该项目没有接入 AOCI 索引，模块不会归类到项目认知对象';
+              '该项目未接入代码索引';
     return (enabled: enabled, tooltip: tooltip);
   }
 
-  /// 顶部右侧「更多」菜单：关系连线、AOCI 状态与索引/模块/管理等
-  /// 操作都收在这里，主行只保留标题、项目、视图、来源与搜索，始终一行。
-  Widget _overflowMenu(
-    AssistantAociScope? scope, {
+  Widget _overflowMenu({
     required _CognitionBinding? source,
-    required Map<String, String> projectLabels,
-    required bool fromFolder,
-    required String? status,
-    required String? managedStatus,
-    required bool aociEnabled,
     required bool hasIndex,
     required bool canManage,
   }) {
     final ThemeData theme = Theme.of(context);
-    final String facts = _aociFacts(source, projectLabels, status: status);
-    final String statusLine = managedStatus != null && source == null
-        ? 'AOCI 索引：未接入 · $managedStatus'
-        : 'AOCI 索引：$facts';
-    final String statusHint = _aociHint(source, status: status);
+    final statusLine = _cognitionRequest != null
+        ? '正在建立项目索引'
+        : source?.index.summary ?? '项目认知未接入';
+    final statusHint = _graph?.project.root ?? '请选择项目目录';
     final ({bool enabled, String tooltip}) module = _moduleActionState(
       hasIndex: hasIndex,
     );
@@ -1228,25 +1174,18 @@ class _AssistantMemoryGraphPageState
           setState(() => _showRelations = !_showRelations);
         case 'manage':
           unawaited(_manage());
-        case 'aoci-init':
-          unawaited(_openAociAgent(AssistantAociTask.initialize));
-        case 'aoci-rebuild':
-          unawaited(_openAociAgent(AssistantAociTask.rebuild));
+        case 'changes':
+          _debounce?.cancel();
+          _search.clear();
+          unawaited(_explore(changes: true));
         case 'module-init':
           unawaited(_openModuleAgent(reinitializing: false));
         case 'module-rebuild':
           unawaited(_openModuleAgent(reinitializing: true));
-        case 'refresh-aoci':
-          if (fromFolder) {
-            final String root = source?.index.rootPath.trim() ?? '';
-            if (root.isNotEmpty) {
-              ref.invalidate(assistantAociGovernanceProvider(root));
-            }
-            unawaited(_attachCognition(force: true));
-          } else if (scope != null) {
-            ref.invalidate(assistantAociGraphProvider(scope));
-          }
-        case 'reread-index':
+        case 'refresh':
+          _exploration = null;
+          _debounce?.cancel();
+          _search.clear();
           unawaited(_attachCognition(force: true));
       }
     }
@@ -1285,14 +1224,14 @@ class _AssistantMemoryGraphPageState
           ),
           const PopupMenuDivider(),
           PopupMenuItem<String>(
-            value: 'aoci-init',
-            enabled: aociEnabled,
-            child: const Text('初始化索引'),
+            value: 'refresh',
+            enabled: canManage && _cognitionRequest == null,
+            child: const Text('刷新项目索引'),
           ),
           PopupMenuItem<String>(
-            value: 'aoci-rebuild',
-            enabled: aociEnabled,
-            child: const Text('重建索引'),
+            value: 'changes',
+            enabled: source != null,
+            child: const Text('查看变更文件'),
           ),
           PopupMenuItem<String>(
             value: 'module-init',
@@ -1303,17 +1242,6 @@ class _AssistantMemoryGraphPageState
             value: 'module-rebuild',
             enabled: module.enabled,
             child: const Text('重建模块清单'),
-          ),
-          const PopupMenuDivider(),
-          if (scope != null)
-            const PopupMenuItem<String>(
-              value: 'refresh-aoci',
-              child: Text('刷新 AOCI 项目状态'),
-            ),
-          PopupMenuItem<String>(
-            value: 'reread-index',
-            enabled: _cognitionRequest == null && _projectId.isNotEmpty,
-            child: const Text('重新读取目录索引'),
           ),
         ],
         child: SizedBox(
@@ -1405,23 +1333,6 @@ class _AssistantMemoryGraphPageState
 ///
 /// 项目认知来源只呈现空间关系画布，平铺点线视图与思维导图只在记忆来源可选。
 enum _GraphViewMode { flat, spatial, mindmap }
-
-/// 治理状态的人话解释：悬停在来源状态上时给出。
-String _governanceHint(String? status) {
-  if (status == null) return '';
-  if (status.startsWith('状态不可用')) {
-    return '官方治理状态读取失败，可稍后刷新 AOCI 项目状态。';
-  }
-  return switch (status) {
-    '待维护' => '索引有内容但官方治理未对齐，可运行「更多 → 重建索引」。',
-    '治理对齐' => '官方治理已对齐。',
-    '待建立基线' => '还没扫描基线。',
-    '等待初始化' => '索引文件还没生成。',
-    '等待模型创作' => '索引还没有内容，等模型写入对象。',
-    '正在读取状态' => '正在读取官方治理状态。',
-    _ => '',
-  };
-}
 
 /// 标题栏分段的样式：未选中项铺成一条浅色轨道，选中项是浮在轨道上的实心块，
 /// 白底页面上也能一眼看出当前档位；圆角与项目下拉框一致。

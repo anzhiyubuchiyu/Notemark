@@ -17,7 +17,7 @@ void main() {
     expect(settings.uiFontSize, AppSettings.defaultUiFontSize);
   });
 
-  test('旧 JSON 里的保存模式字段被忽略，不再作为设置项写出', () {
+  test('未知的保存模式字段被忽略，不写出设置项', () {
     final AppSettings restored = AppSettings.fromJson(<String, dynamic>{
       'saveMode': 'manual',
       'autoSaveIntervalMs': 900,
@@ -45,17 +45,6 @@ void main() {
     final AppSettings restored = AppSettings.fromJson(json);
     expect(restored.bodyFontSize, 18);
     expect(restored.uiFontSize, 17);
-  });
-
-  test('旧版 JSON 只有 editorFontSize 时读入为正文字号', () {
-    final AppSettings restored = AppSettings.fromJson(<String, dynamic>{
-      'themePreference': 'dark',
-      'editorFontSize': 18,
-      'autoSaveIntervalMs': 1200,
-    });
-    expect(restored.bodyFontSize, 18);
-    expect(restored.uiFontSize, AppSettings.defaultUiFontSize);
-    expect(restored.themePreference, ThemePreference.dark);
   });
 
   test('缺少字号字段时使用默认值', () {

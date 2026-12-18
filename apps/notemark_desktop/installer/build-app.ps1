@@ -78,6 +78,18 @@ function Assert-NotemarkReleaseArtifacts {
         throw "发布产物缺少 Pi worker：$worker"
     }
     Assert-NotemarkWorkerHasRuntimeAssets -WorkerPath $worker
+    foreach ($name in 'codebase-memory-mcp.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'skills\codebase-memory\SKILL.md') {
+        if (-not (Test-Path -LiteralPath (Join-Path $ReleaseDir "notemark_codebase\$name") -PathType Leaf)) {
+            throw "缺少项目认知发布文件 $name"
+        }
+    }
+    # 两种打包方式都会递归收集发布目录，不能混入增量构建遗留的辅助程序。
+    $helpers = Get-ChildItem -LiteralPath $ReleaseDir -Directory -Force -Filter 'notemark_*'
+    foreach ($helper in $helpers) {
+        if ($helper.Name -notin 'notemark_pi_worker', 'notemark_codebase') {
+            throw "发布目录存在未登记的辅助程序目录 $($helper.Name)，请先核对 Release 目录。"
+        }
+    }
 }
 
 function Invoke-NotemarkReleaseBuild {

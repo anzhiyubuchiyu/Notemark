@@ -26,6 +26,21 @@ void main() {
     expect(commandToolStatus('', ''), '');
   });
 
+  test('终端只确认输入已发送，拒绝和缺少回执时不会显示成功', () {
+    const status = '工具完成：terminal_send';
+    expect(
+      commandToolStatus(status, '{"ok":true,"input_sent":true}'),
+      '输入已发送 · 命令结果未确认',
+    );
+    expect(commandToolStatus(status, '{"ok":false}'), '输入未发送');
+    expect(
+      commandToolStatus(status, '{"ok":false,"input_partial":true}'),
+      '输入仅部分发送 · 请先检查终端',
+    );
+    expect(commandToolStatus(status, ''), '输入结果未确认');
+    expect(commandToolStatus('工具失败：terminal_send', ''), '工具失败：terminal_send');
+  });
+
   test('退出码解析只认命令退出提示', () {
     expect(commandExitCode('a\nCommand exited with code 127\nb'), 127);
     expect(commandExitCode('Command exited with code abc'), isNull);

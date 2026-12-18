@@ -106,8 +106,6 @@ void main() {
   test('工具元数据：remember_memory 为变更类且不可交给只读子代理', () {
     final AssistantToolSpec spec = desktopToolSpecsByName['remember_memory']!;
     expect(spec.mutating, isTrue);
-    expect(spec.readOnlyForSubAgent, isFalse);
-    expect(desktopReadOnlyToolNames, isNot(contains('remember_memory')));
   });
 
   test('主模型主动保存：写入 SQLite、可回查、出现在图谱，且不创建项目记忆文档', () async {

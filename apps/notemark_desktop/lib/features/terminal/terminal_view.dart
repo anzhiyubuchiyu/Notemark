@@ -50,6 +50,7 @@ class _TerminalViewState extends State<TerminalView>
   static const double _padding = 10;
 
   final ScrollController _scroll = ScrollController();
+  final _horizontal = ScrollController(keepScrollOffset: false);
   final FocusNode _imeFocus = FocusNode(debugLabel: 'terminal-ime');
   GlobalKey<TerminalImeClientState> _imeKey =
       GlobalKey<TerminalImeClientState>();
@@ -179,6 +180,7 @@ class _TerminalViewState extends State<TerminalView>
     _cursorOn.dispose();
     _glyphs?.dispose();
     _scroll.dispose();
+    _horizontal.dispose();
     _imeFocus.dispose();
     super.dispose();
   }
@@ -359,8 +361,10 @@ class _TerminalViewState extends State<TerminalView>
     _resizeTarget = null;
   }
 
+  // 只读查看保持 PTY 尺寸，防止改变正在运行的程序的折行或全屏布局。
   void _scheduleResize(int columns, int lines) {
     if (!_reportedVisible ||
+        widget.session.agentControlled ||
         (columns == widget.session.columns && lines == widget.session.lines)) {
       _cancelResize();
       return;
@@ -370,7 +374,9 @@ class _TerminalViewState extends State<TerminalView>
     _resizeTarget = (columns, lines);
     _resizeTimer = Timer(const Duration(milliseconds: 120), () {
       _resizeTarget = null;
-      if (!mounted || !_reportedVisible) return;
+      if (!mounted || !_reportedVisible || widget.session.agentControlled) {
+        return;
+      }
       _selection = null;
       _resetPointer();
       widget.session.resize(columns, lines);
@@ -742,6 +748,39 @@ class _TerminalViewState extends State<TerminalView>
     });
   }
 
+  // 狭小的只读视口跟随最后的输出和光标，不滚到下面预留的空行。
+  int _visibleLineCount(double height) {
+    final first = _screen.scrollbackLength;
+    var end = first + _screen.lines;
+    if (widget.session.agentControlled && height < _screen.lines * _rowHeight) {
+      final cursor = first + _screen.cursorRow;
+      while (end > cursor + 1 && _screen.lineAt(end - 1).isBlank) {
+        end--;
+      }
+    }
+    return end;
+  }
+
+  Widget _scrollableGrid({required double width, required Widget child}) {
+    final gridWidth = _screen.columns * _cellWidth;
+    if (widget.session.agentControlled && gridWidth > width) {
+      child = NotemarkScrollbar(
+        controller: _horizontal,
+        thumbVisibility: true,
+        child: SingleChildScrollView(
+          controller: _horizontal,
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(width: gridWidth, child: child),
+        ),
+      );
+    }
+    return NotemarkScrollbar(
+      controller: _scroll,
+      notificationPredicate: (notice) => notice.metrics.axis == Axis.vertical,
+      child: child,
+    );
+  }
+
   Widget _buildOverlay(Size size, _GlyphCache cache, Color highlight) {
     _Preedit? layout;
     if (_interactive && _focused) {
@@ -831,7 +870,7 @@ class _TerminalViewState extends State<TerminalView>
       _glyphs = _GlyphCache(mono, scaler, palette);
     }
     final cache = _glyphs!;
-    return TerminalImeClient(
+    final surface = TerminalImeClient(
       key: _imeKey,
       focusNode: _imeFocus,
       enabled: _interactive,
@@ -852,56 +891,63 @@ class _TerminalViewState extends State<TerminalView>
                 (size.width / _cellWidth).floor().clamp(20, 400),
                 (size.height / _rowHeight).floor().clamp(5, 200),
               );
-              return MouseRegion(
-                key: _surfaceKey,
-                cursor: _hovered != null
-                    ? SystemMouseCursors.click
-                    : SystemMouseCursors.text,
-                onExit: (_) {
-                  if (_hovered != null) setState(() => _hovered = null);
-                },
-                child: Listener(
-                  behavior: HitTestBehavior.opaque,
-                  onPointerDown: _onDown,
-                  onPointerMove: _onMove,
-                  onPointerUp: _onUp,
-                  onPointerCancel: _onUp,
-                  onPointerHover: _onHover,
-                  onPointerSignal: _onWheel,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      IgnorePointer(
-                        ignoring: _tracksMouse,
-                        child: ListView.builder(
-                          controller: _scroll,
-                          padding: EdgeInsets.zero,
-                          itemExtent: _rowHeight,
-                          itemCount: _screen.scrollbackLength + _screen.lines,
-                          itemBuilder: (context, index) {
-                            final line = _screen.lineAt(index);
-                            return Semantics(
-                              label: line.text,
-                              child: CustomPaint(
-                                painter: _RowPainter(line, cache, _hovered),
-                              ),
-                            );
-                          },
+              // 显式滚动条放在选区监听之外：指针落在滚动条轨道或拇指上时，
+              // 它的前景绘制会先吃掉命中测试，下层负责终端选区的 Listener
+              // 收不到按下与拖动事件，拖滚动条就不会顺带拖出选区。传入同一个
+              // 控制器同时关掉桌面端自动滚动条，每个方向只提供一条。
+              return _scrollableGrid(
+                width: size.width,
+                child: MouseRegion(
+                  key: _surfaceKey,
+                  cursor: _hovered != null
+                      ? SystemMouseCursors.click
+                      : SystemMouseCursors.text,
+                  onExit: (_) {
+                    if (_hovered != null) setState(() => _hovered = null);
+                  },
+                  child: Listener(
+                    behavior: HitTestBehavior.opaque,
+                    onPointerDown: _onDown,
+                    onPointerMove: _onMove,
+                    onPointerUp: _onUp,
+                    onPointerCancel: _onUp,
+                    onPointerHover: _onHover,
+                    onPointerSignal: _onWheel,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        IgnorePointer(
+                          ignoring: _tracksMouse,
+                          child: ListView.builder(
+                            controller: _scroll,
+                            padding: EdgeInsets.zero,
+                            itemExtent: _rowHeight,
+                            itemCount: _visibleLineCount(size.height),
+                            itemBuilder: (context, index) {
+                              final line = _screen.lineAt(index);
+                              return Semantics(
+                                label: line.text,
+                                child: CustomPaint(
+                                  painter: _RowPainter(line, cache, _hovered),
+                                ),
+                              );
+                            },
+                          ),
                         ),
-                      ),
-                      IgnorePointer(
-                        child: RepaintBoundary(
-                          child: AnimatedBuilder(
-                            animation: _overlayAnimation,
-                            builder: (context, _) => _buildOverlay(
-                              size,
-                              cache,
-                              theme.colorScheme.primary,
+                        IgnorePointer(
+                          child: RepaintBoundary(
+                            child: AnimatedBuilder(
+                              animation: _overlayAnimation,
+                              builder: (context, _) => _buildOverlay(
+                                size,
+                                cache,
+                                theme.colorScheme.primary,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               );
@@ -909,6 +955,11 @@ class _TerminalViewState extends State<TerminalView>
           ),
         ),
       ),
+    );
+    return WindowsTextSelectionBridge.wrap(
+      selectedText: () => _focused ? _selectionText() : null,
+      changes: _imeFocus,
+      child: surface,
     );
   }
 }

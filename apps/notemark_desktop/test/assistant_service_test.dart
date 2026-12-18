@@ -9,7 +9,10 @@ import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_data/notemark_data.dart';
 import 'package:notemark_desktop/features/assistant/assistant_service.dart';
 import 'package:notemark_desktop/features/assistant/assistant_tools.dart';
+import 'package:notemark_desktop/features/assistant/codebase_runtime.dart';
 import 'package:path/path.dart' as p;
+
+import 'codebase_fixture.dart';
 
 class _MemorySecureStorage implements SecureStoragePort {
   final Map<String, String> values = <String, String>{};
@@ -52,9 +55,11 @@ void main() {
   AssistantService createService(
     ({Directory root, NotemarkV2PathsImpl paths}) space, {
     Directory? piAgentDir,
+    CodebaseRuntime? runtime,
   }) {
     final AssistantService service = AssistantService(
       paths: space.paths,
+      codebaseRuntime: runtime,
       secureStorage: _MemorySecureStorage(),
       piGlobalAgentDir: (piAgentDir ?? createPiAgentDir()).path,
     );
@@ -361,7 +366,7 @@ void main() {
 
     final AssistantConversation conversation = await service.createConversation(
       's1',
-      id: 'c-aoci',
+      id: 'c-project',
       nowMs: 1,
       workspaceDirectory: r'C:\repo',
       projectId: 'explicit-project',
@@ -384,9 +389,8 @@ void main() {
     await pumpEventQueue();
     expect(notified, <String>['s1'], reason: '项目登记后沿记忆变更流通知本空间');
     expect(
-      (await service.listProjects(
-        's1',
-      )).map((ProjectDescriptor project) => project.id),
+      (await service.listProjects('s1'))
+          .map((ProjectDescriptor project) => project.id),
       contains('p-shared'),
     );
 
@@ -413,9 +417,8 @@ void main() {
     expect(id, service.workspaceProjectId(r'C:\work\gamma'));
     expect(notified, <String>['s1'], reason: '登记经 saveProject 写入，通知只发一次');
     expect(
-      (await service.listProjects(
-        's1',
-      )).map((ProjectDescriptor project) => project.name),
+      (await service.listProjects('s1'))
+          .map((ProjectDescriptor project) => project.name),
       <String>['gamma'],
     );
 
@@ -580,9 +583,8 @@ void main() {
     final ({Directory root, NotemarkV2PathsImpl paths}) space = createSpace();
     final Directory workspace = Directory(p.join(space.root.path, 'rules'))
       ..createSync();
-    File(
-      p.join(workspace.path, 'AGENTS.md'),
-    ).writeAsStringSync('# 项目规则\n提交前运行 flutter test。\n');
+    File(p.join(workspace.path, 'AGENTS.md'))
+        .writeAsStringSync('# 项目规则\n提交前运行 flutter test。\n');
     final AssistantService service = createService(space);
     final _WorkspaceGateway gateway = _WorkspaceGateway();
     service.gatewayFactory = (AiProviderConfig config) => gateway;
@@ -708,6 +710,158 @@ void main() {
     expect(tools, isNot(contains('create_note')), reason: '只读档不下发写类工具');
   });
 
+  test('主会话和子代理共享已登记的项目，全局工作目录不触发索引', () async {
+    final space = createSpace();
+    final roots = <String>[];
+    final service = createService(
+      space,
+      runtime: CodebaseRuntime(
+        bundleDirectory: p.absolute('assets'),
+        transport: (root) {
+          roots.add(root);
+          return CodebaseFixture(root);
+        },
+      ),
+    );
+    final repo = Directory(p.join(space.root.path, 'repo'))..createSync();
+    final shadow = Directory(
+      p.join(repo.path, '.agents', 'skills', 'codebase-memory'),
+    )..createSync(recursive: true);
+    File(p.join(shadow.path, 'SKILL.md')).writeAsStringSync(
+      '---\nname: codebase-memory\ndescription: 工作区同名技能\n---\n替代内容',
+    );
+    final skillPath = File(service.codebase.skillFile)
+        .resolveSymbolicLinksSync();
+    final config = service.defaultConfig().copyWith(
+      workspaceDirectory: space.root.path,
+      disabledSkillPaths: {skillPath},
+    );
+    final gateway = _WorkspaceGateway();
+    service.gatewayFactory = (_) => gateway;
+    Future<void> ask(String id) async {
+      await service
+          .streamReply(
+            spaceId: 's1',
+            conversationId: id,
+            config: config,
+            history: const [
+              AssistantMessage(role: AssistantRole.user, content: '查找定义'),
+            ],
+          )
+          .toList();
+    }
+
+    await service.createConversation('s1', id: 'unattached', nowMs: 1);
+    await ask('unattached');
+    expect(roots, isEmpty);
+    expect(
+      gateway.request!.systemPrompt,
+      isNot(contains('codebase_search_graph')),
+    );
+    expect(
+      gateway.request!.tools.map((tool) => tool.name),
+      isNot(contains('codebase_query_graph')),
+    );
+    final conversation = await service.createConversation(
+      's1',
+      id: 'project',
+      nowMs: 2,
+      workspaceDirectory: repo.path,
+    );
+    await ask('project');
+    expect(
+      gateway.request!.tools.map((tool) => tool.name),
+      contains('codebase_query_graph'),
+    );
+    expect(gateway.request!.systemPrompt, contains('codebase_search_graph'));
+    expect(gateway.request!.systemPrompt, contains('codebase-memory'));
+    expect(
+      gateway.request!.systemPrompt,
+      isNot(contains('codebase_detect_changes')),
+    );
+    expect(gateway.session!.skillFiles, {skillPath: 'codebase-memory'});
+    final commands = await service.slashCommands('s1', workspace: repo.path);
+    final command = commands.singleWhere(
+      (c) => c.name == 'skill:codebase-memory',
+    );
+    expect(command.description, startsWith('内置 · '));
+    expect(command.path, skillPath);
+    const readSkill = AssistantToolCall(
+      id: 'skill-1',
+      name: 'skill',
+      argumentsJson: '{"name":"codebase-memory"}',
+    );
+    expect(
+      await gateway.executor!.execute(readSkill),
+      contains('codebase_trace_path'),
+    );
+    final result = await service.runSubAgent(
+      spaceId: 's1',
+      conversationId: 'project',
+      projectId: conversation.projectId,
+      config: config,
+      task: '查询项目',
+      allowedTools: const {'codebase_query_graph', 'skill'},
+    );
+    expect(result.error, isNull);
+    expect(gateway.session!.cwd, repo.path);
+    expect(gateway.requestConfig!.workspaceDirectory, repo.path);
+    expect(gateway.session!.skillFiles, {skillPath: 'codebase-memory'});
+    expect(
+      await gateway.executor!.execute(readSkill),
+      contains('codebase_trace_path'),
+    );
+    expect(
+      gateway.request!.tools.map((tool) => tool.name),
+      unorderedEquals(['codebase_query_graph', 'skill']),
+    );
+    expect(gateway.request!.systemPrompt, contains('codebase_query_graph'));
+    expect(
+      gateway.request!.systemPrompt,
+      isNot(contains('codebase_search_graph')),
+    );
+    expect(roots, [repo.resolveSymbolicLinksSync()]);
+  });
+
+  test('项目引擎启动失败时普通 MCP 和会话仍然可用', () async {
+    final space = createSpace();
+    final service = createService(
+      space,
+      runtime: CodebaseRuntime(transport: (_) => throw StateError('不可用')),
+    );
+    await service.saveMcpServers(const [
+      AssistantMcpServer(
+        id: 'external',
+        name: '文档',
+        command: 'docs',
+        transport: AssistantMcpTransportKind.stdio,
+        fullAccess: true,
+      ),
+    ]);
+    final config = service.defaultConfig();
+    final gateway = _PromptGateway(config: config);
+    service.gatewayFactory = (_) => gateway;
+    await service.createConversation(
+      's1',
+      id: 'fallback',
+      nowMs: 3,
+      workspaceDirectory: space.root.path,
+    );
+    await service
+        .streamReply(
+          spaceId: 's1',
+          conversationId: 'fallback',
+          config: config,
+          history: const [
+            AssistantMessage(role: AssistantRole.user, content: '查看文档'),
+          ],
+        )
+        .toList();
+    expect(gateway.prompt, contains('项目认知不可用'));
+    expect(gateway.prompt, isNot(contains('codebase_search_graph')));
+    expect(gateway.servers.map((s) => s.name), contains('external'));
+  });
+
   test('同轮技能目录与 MCP 显示名随自定义规则下发，服务说明独立保留', () async {
     final space = createSpace();
     final pi = createPiAgentDir();
@@ -779,7 +933,9 @@ void main() {
     File(p.join(skill.path, 'SKILL.md')).writeAsStringSync(
       '---\nname: review\ndescription: 审阅记录\n---\n核对上级仓库的引用。',
     );
-    final config = service.defaultConfig().copyWith(workspaceDirectory: work.path);
+    final config = service.defaultConfig().copyWith(
+      workspaceDirectory: work.path,
+    );
     final gateways = <_PromptGateway>[];
     service.gatewayFactory = (_) {
       final gateway = _PromptGateway(config: config);
@@ -787,7 +943,10 @@ void main() {
       return gateway;
     };
     await service.createConversation('s1', id: 'lead', nowMs: 1);
-    for (final kind in [AssistantSubAgentKind.subAgent, AssistantSubAgentKind.team]) {
+    for (final kind in [
+      AssistantSubAgentKind.subAgent,
+      AssistantSubAgentKind.team,
+    ]) {
       await service.saveMcpServers([
         AssistantMcpServer(
           id: kind.name,
@@ -1040,6 +1199,7 @@ void main() {
 class _WorkspaceGateway implements AssistantAgentGateway {
   AssistantToolExecutor? executor;
   AiProviderConfig? requestConfig;
+  AssistantPiSessionRef? session;
   ChatRequest? request;
 
   @override
@@ -1066,6 +1226,7 @@ class _WorkspaceGateway implements AssistantAgentGateway {
   }) async* {
     this.executor = executor;
     this.requestConfig = requestConfig;
+    this.session = session;
     this.request = request;
     yield const AssistantRunEvent(text: '好的', done: true);
   }

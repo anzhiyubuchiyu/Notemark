@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:notemark_richtext/notemark_richtext.dart';
 
+import 'windows_selection.dart';
+
 TableModel _table() => TableModel(
   rows: <List<TableCell>>[
     <TableCell>[
@@ -101,6 +103,32 @@ Future<void> _drag(WidgetTester tester, Offset from, Offset to) async {
 }
 
 void main() {
+  testWidgets('Windows 只暴露跨格完整选区而不是锚点格，单击后清空', (tester) async {
+    final clipboard = _captureClipboard();
+    await tester.pumpWidget(_page(_controller(), readOnly: true));
+    await tester.pumpAndSettle();
+    final first = tester.getRect(_cell(0, 0));
+    final last = tester.getRect(_cell(1, 1));
+    await _drag(
+      tester,
+      first.centerLeft + const Offset(20, 0),
+      last.centerRight - const Offset(16, 0),
+    );
+    expect(clipboard, isEmpty);
+    final text = focusedSelectionText();
+    expect(text, contains('\t'));
+    expect(text, contains('\n'));
+    await _pressCopy(tester);
+    expect(clipboard, [text]);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.insert);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(clipboard, [text, text]);
+    await tester.tap(_cell(0, 0));
+    await tester.pumpAndSettle();
+    expect(focusedSelectionText(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets('合并错误只显示在当前表，删行后不允许继续操作旧选区', (tester) async {
     final controller = NotemarkRichTextController(
       document: RichTextDocument.of([

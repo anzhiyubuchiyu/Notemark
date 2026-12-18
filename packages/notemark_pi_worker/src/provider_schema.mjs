@@ -1,7 +1,7 @@
 /**
  * 模型供应商对 JSON Schema 的支持比本地校验器窄。
  *
- * 部分 MCP 工具（例如 AOCI 的 aoci_update_entry）会用 `oneOf` + `not`
+ * 部分 MCP 工具会用 `oneOf` + `not`
  * 表达互斥字段。Pi 的本地校验器支持它，但 OpenAI 严格 schema 编译器会拒绝
  * `not`，导致整个请求失败。这里只处理最终发往模型的 payload，保留原始工具
  * schema 给本地 validateToolArguments 使用。

@@ -11,7 +11,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' show Row, ResultSet;
 
 import 'active_editor_bridge.dart';
-import 'aoci_graph_source.dart';
+import 'codebase_runtime.dart';
 import 'assistant_ui_tools.dart';
 import 'assistant_user_question_dialog.dart';
 import 'memory_module_init.dart';
@@ -184,8 +184,8 @@ const String teamLeadInstruction =
 
 /// 团队成员的角色与协作规则。
 const String teamMemberInstruction =
-    '你是团队成员。核对目标，认领共享任务，遵守写入范围，不改派任务。'
-    '仅在需要协调时联系队友。无新工作即结束，宿主会投递结果。';
+    '你是团队成员。核对目标，按任务分工和写入范围行动，不改派任务。'
+    '任务板可用时认领任务并更新进度。需要协调时联系队友。无新工作即结束，宿主会投递结果。';
 
 /// 子代理树里的身份上下文：成员自己是谁、根是谁、可以怎么联系。
 ///
@@ -208,7 +208,7 @@ String agentIdentityInstruction({
   } else {
     buffer
       ..write('你是代理“$parent”派发的子代理“$self”，协作树根为“lead”。\n')
-      ..write('只做分内任务，不递归派发、不管理团队、不直接向用户提问。缺信息或权限时向上报告。')
+      ..write('继承主代理本轮权限，只用当前可见工具完成分工。不要再派发、管理团队或直接向用户提问。缺信息或权限时向上报告。')
       ..write('再次唤醒时只报新增结论。');
   }
   if (canMessageAgents) {
@@ -259,6 +259,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
     this.mcpCaller,
     this.instructionsWriter,
     this.uiToolBridge,
+    this.skillCatalog = const AssistantSkillCatalog(),
     this.skillRoots = const <String>[],
     this.disabledToolNames = const <String>{},
     this.disabledSkillPaths = const <String>{},
@@ -358,6 +359,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   final Future<void> Function(String value)? instructionsWriter;
 
   /// 技能发现根目录，需为绝对路径。
+  final AssistantSkillCatalog skillCatalog;
   final List<String> skillRoots;
   final Set<String> disabledToolNames;
   final Set<String> disabledSkillPaths;
@@ -387,7 +389,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   )?
   agentMessenger;
 
-  /// 派发子代理：任务文本、工具授权、随任务附件 id 与可选名称由宿主解析后传给子代理。
+  /// 派发子代理，工具范围来自本轮父代理可见的可派工具。
   ///
   /// [runId] 非空时复用该标识作为这次运行的注册键——常驻团队成员用它把运行
   /// 落在成员记录上，而不是每次派发新建一个子代理。
@@ -405,8 +407,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
 
   /// 当前执行器实际可见的全部父工具名。
   ///
-  /// 子代理默认继承父工具集；这里必须包含宿主直连的 AOCI/MCP 工具，不能只按
-  /// 静态桌面工具目录重算，否则模型不显式传 `allowed_tools` 时会静默丢失它们。
+  /// 子代理从本轮工具集继承可派工具，包含宿主直连的项目查询。
   final Set<String> subAgentToolNames;
 
   /// 等待子代理/团队成员；仅主 agent 执行器提供，子代理与团队执行器为空。
@@ -440,27 +441,30 @@ class DesktopToolExecutor implements AssistantToolExecutor {
 
   Future<String> _execute(AssistantToolCall request) async {
     final spec = desktopToolSpec(request.name);
-    if (spec == null &&
-        !request.name.startsWith('mcp.') &&
-        !request.name.startsWith('aoci_')) {
+    final isCodebase =
+        request.name.startsWith('codebase_') &&
+        CodebaseProject.queries.containsKey(
+          request.name.substring('codebase_'.length),
+        );
+    if (spec == null && !request.name.startsWith('mcp.') && !isCodebase) {
       return '未知工具：${request.name}';
     }
+    final live = currentConfig?.call();
     if (disabledToolNames.contains(request.name) ||
+        live?.disabledToolNames.contains(request.name) == true ||
         spec?.disabledBy(disabledToolNames) == true) {
       return '工具已在 AI 工具设置中禁用。';
     }
-    final live = currentConfig?.call();
     final dataAccess = spec?.dataAccess;
     if (dataAccess != null &&
         (dataPermissions.isClosed(dataAccess) ||
             live?.dataPermissions.isClosed(dataAccess) == true)) {
       return _denied(dataAccess);
     }
-    final isAoci = request.name.startsWith('aoci_');
-    final isMcp = isAoci || request.name.startsWith('mcp.');
+    final isMcp = request.name.startsWith('mcp.');
     PermissionDecision decide(AssistantPermissionMode permissionMode) =>
         permissionGate.decide(
-          toolName: isAoci ? 'mcp.${request.name}' : request.name,
+          toolName: request.name,
           mode: permissionMode,
           allowWrites: allowWrites,
           isMutating: isMcp || (spec?.mutating ?? false),
@@ -524,8 +528,6 @@ class DesktopToolExecutor implements AssistantToolExecutor {
           for (int index = 0; index < questions.length; index++)
             answerAt(index).isNotEmpty,
         ].any((bool value) => value),
-        // 单问时保留顶层 answer，兼容既有调用方的读取方式。
-        if (questions.length == 1) 'answer': answerAt(0).text,
         'answers': <Map<String, dynamic>>[
           for (int index = 0; index < questions.length; index++)
             <String, dynamic>{
@@ -721,8 +723,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
         return jsonEncode(<String, dynamic>{'ok': false, 'error': '$error'});
       }
     }
-    // 宿主直连的 MCP 工具（含 AOCI 的 `aoci_` 直通工具）统一走 mcpCaller。
-    if (isMcp) {
+    if (isMcp || isCodebase) {
       final Future<String> Function(AssistantToolCall call)? caller = mcpCaller;
       if (caller == null) {
         return 'MCP 工具不可用：未配置 MCP 客户端。';
@@ -968,14 +969,11 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   /// 解析 ask_user_question 参数。
   ///
   /// 每题带 `id` 与可选 `header`、`options`、`multi_select`；`options` 的每一项
-  /// 是 `{label, description}` 对象。兼容早期的字符串数组与单条 `question` 形状，
-  /// 让历史会话与旧模板仍然可用。
+  /// 是 `{label, description}` 对象。
   ///
   /// 一批最多 8 个问题：面板可以滚动浏览，单次请求也不会被撑大。
   List<AssistantQuestionPrompt> _questionPromptsOf(Map<String, dynamic> args) {
-    /// 读取一项候选项：对象取 label/description，字符串当作纯标签。
     ({String label, String description}) optionOf(Object? raw) {
-      if (raw is String) return (label: raw, description: '');
       if (raw is Map) {
         return (
           label: '${raw['label'] ?? ''}',
@@ -1023,24 +1021,6 @@ class DesktopToolExecutor implements AssistantToolExecutor {
         );
         if (!prompt.isValid) continue;
         prompts.add(prompt);
-      }
-    }
-    if (prompts.isEmpty) {
-      final String question = (args['question'] as String? ?? '').trim();
-      if (question.isNotEmpty) {
-        final List<({String label, String description})> options = optionsOf(
-          args['options'],
-        );
-        prompts.add(
-          AssistantQuestionPrompt(
-            id: 'q1',
-            question: question,
-            options: <String>[for (final option in options) option.label],
-            optionDescriptions: <String>[
-              for (final option in options) option.description,
-            ],
-          ),
-        );
       }
     }
     return prompts.length > 8 ? prompts.sublist(0, 8) : prompts;

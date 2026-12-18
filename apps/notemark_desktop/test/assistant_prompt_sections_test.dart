@@ -161,7 +161,7 @@ void main() {
     final text = assemble(tools: {'write_notes', 'edit_library_item'});
     expect(writeSafetyInstruction.allMatches(text), hasLength(1));
     expect(text, contains('冲突先重读'));
-    expect(text, contains('无法读取或核实版本则不改'));
+    expect(text, contains('无法读取或核实版本则不修改'));
   });
 
   test('应用删除与工作区文件删除的恢复说明各自对应实际操作', () {
@@ -184,7 +184,7 @@ void main() {
     expect(readOnly, isNot(contains('FileConflict')));
     final editable = builtinFileInstructions(['read', 'edit', 'write'])
         .join('\n');
-    expect(editable, contains('遇 FileConflict 先重读'));
+    expect(editable, contains('遇到 FileConflict 先重读'));
     expect(builtinFileInstructions([]), isEmpty);
   });
 
@@ -221,6 +221,14 @@ void main() {
     expect(teamMemberInstruction, contains('不改派任务'));
     expect(teamMemberInstruction, isNot(contains('team.mode')));
     expect(teamMemberInstruction, isNot(contains('sub_agent')));
+  });
+
+  test('只有终端时提示核实命令结果、接管只读与输入限制', () {
+    final text = assemble(tools: {'terminal_open', 'terminal_send'});
+    expect(text, contains('terminal_send 只确认输入'));
+    expect(text, contains('用户接管后只读'));
+    expect(text, contains('不代输密码、验证码或密钥'));
+    expect(text, isNot(contains('job_start')));
   });
 
   test('后台任务与终端共用一段跨工具策略', () {

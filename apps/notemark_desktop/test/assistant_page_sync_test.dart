@@ -11,7 +11,6 @@ import 'package:notemark_application/notemark_application.dart';
 import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_data/notemark_data.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
-import 'package:notemark_desktop/features/assistant/assistant_aoci_graph.dart';
 import 'package:notemark_desktop/features/assistant/assistant_memory_graph_page.dart';
 import 'package:notemark_desktop/features/assistant/assistant_memory_graph_view.dart';
 import 'package:notemark_desktop/features/assistant/assistant_navigation_pane.dart';
@@ -187,9 +186,6 @@ void main() {
         assistantServiceProvider.overrideWithValue(service),
         assistantSettingsProvider.overrideWith(
           (_) => const Stream<AssistantSettingsSnapshot>.empty(),
-        ),
-        assistantAociGraphProvider.overrideWith(
-          (Ref ref, AssistantAociScope scope) async => null,
         ),
       ],
     );

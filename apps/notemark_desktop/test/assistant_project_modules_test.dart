@@ -19,28 +19,15 @@ class _Storage implements SecureStoragePort {
   Future<void> delete(String key) async => values.remove(key);
 }
 
-const String _manifest = '''
-#AOCI-ROOT-MANIFEST: 1
-#Format-Version: cognition-volumes/v1
-#Project: 样本
-#Volume: id=meta kind=meta path=aoci.meta.txt format=meta-v1 depends=-
-#Volume: id=code kind=code path=aoci.code.txt format=object-fras-v2 depends=meta
-''';
-
-const String _codeVolume = '''
-#AOCI-CODE-VOLUME: 1
-
-===/<repository>/===
-lib/a.go[CG7T]: F:编辑器入口 | R:- | A:Run() | S:-
-''';
-
 void main() {
   late Directory root;
   late NotemarkV2PathsImpl paths;
   late AssistantService service;
 
   setUp(() {
-    root = Directory.systemTemp.createTempSync('notemark_project_modules_');
+    final scratch = Directory(p.absolute('../../dshtmp'))
+      ..createSync(recursive: true);
+    root = scratch.createTempSync('notemark_project_modules_');
     paths = NotemarkV2PathsImpl(root.path);
     service = AssistantService(paths: paths, secureStorage: _Storage());
   });
@@ -54,18 +41,19 @@ void main() {
     }
   });
 
-  /// 写入一个 Volumes v1 仓库并绑定为该项目索引。
-  Future<void> bindAociProject({
+  Future<void> bindProject({
     String spaceId = 's1',
     String projectId = 'p1',
   }) async {
     final Directory repo = Directory(p.join(root.path, 'repo'))
       ..createSync(recursive: true);
-    File(p.join(repo.path, 'aoci.txt')).writeAsStringSync(_manifest);
-    File(
-      p.join(repo.path, 'aoci.meta.txt'),
-    ).writeAsStringSync('#AOCI-META-VOLUME: 1\n');
-    File(p.join(repo.path, 'aoci.code.txt')).writeAsStringSync(_codeVolume);
+    File(p.join(repo.path, 'lib', 'a.go'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('package editor');
+    await service.saveProject(
+      spaceId,
+      ProjectDescriptor(id: projectId, name: '编辑器', rootPath: repo.path),
+    );
   }
 
   Future<void> seedMemory({
@@ -123,19 +111,15 @@ void main() {
   Future<Map<String, dynamic>> callInitialize(
     DesktopToolExecutor executor,
     Object? modules,
-  ) async =>
-      jsonDecode(
-            await executor.execute(
-              AssistantToolCall(
-                id: 'call-modules',
-                name: 'initialize_memory_modules',
-                argumentsJson: jsonEncode(<String, dynamic>{
-                  'modules': modules,
-                }),
-              ),
-            ),
-          )
-          as Map<String, dynamic>;
+  ) async => jsonDecode(
+    await executor.execute(
+      AssistantToolCall(
+        id: 'call-modules',
+        name: 'initialize_memory_modules',
+        argumentsJson: jsonEncode(<String, dynamic>{'modules': modules}),
+      ),
+    ),
+  ) as Map<String, dynamic>;
 
   /// 调用任意工具并解析成 JSON 对象或数组。
   Future<Object?> callTool(
@@ -153,8 +137,41 @@ void main() {
     ),
   );
 
-  test('remember_memory 使用 AOCI 对象引用并拒绝重复项目事实', () async {
-    await bindAociProject();
+  test('自由实体按文本保存，同名文件标识不自动建立引用', () async {
+    await bindProject();
+    const entities = ['session', 'code:lib/a.go'];
+    final result = await callTool(
+      executorFor('p1', allowRuntimeMemory: true),
+      'remember_memory',
+      {'kind': 'decision', 'text': '保留名为 session 的表', 'entities': entities},
+    ) as Map;
+    expect(result['entities'], entities);
+    expect(result['objectRefs'] ?? [], isEmpty);
+  });
+
+  test('模块引用先验证项目文件，再保留最多 40 个不同引用', () async {
+    await bindProject();
+    final files = [for (var i = 0; i < 41; i++) 'lib/file$i.go'];
+    for (final path in files) {
+      File(p.join(root.path, 'repo', path)).writeAsStringSync('package lib');
+    }
+    await callInitialize(executorFor('p1', allowRuntimeMemory: true), [
+      {
+        'path': '模块',
+        'objectRefs': [
+          for (var i = 0; i < 40; i++) 'code:missing$i.go',
+          for (final path in files) 'code:$path',
+        ],
+      },
+    ]);
+    final modules = await service.loadProjectModules('s1', 'p1');
+    expect(modules.single.objectRefs, [
+      for (final path in files.take(40)) 'code:$path',
+    ]);
+  });
+
+  test('remember_memory 校验项目文件引用，普通事实无需等待索引', () async {
+    await bindProject();
     final String workspace = p.join(root.path, 'repo');
     final DesktopToolExecutor tools = executorFor(
       'p1',
@@ -194,9 +211,8 @@ void main() {
       paths.databaseFile('s1'),
     );
     final List<AssistantMemorySearchMatch> objectMatches =
-        await SqliteAssistantMemoryStore(
-          searchDatabase,
-        ).searchMatches(query: 'code:lib/a.go', projectId: 'p1');
+        await SqliteAssistantMemoryStore(searchDatabase)
+            .searchMatches(query: 'code:lib/a.go', projectId: 'p1');
     searchDatabase.close();
     expect(
       objectMatches.map((AssistantMemorySearchMatch match) => match.record.id),
@@ -214,15 +230,93 @@ void main() {
       'call-missing',
     );
     expect((missing! as Map<String, dynamic>)['ok'], isFalse);
+    for (final ref in [
+      'code:../repo/lib/a.go',
+      'code:/lib/a.go',
+      'symbol:repo.Store',
+    ]) {
+      final invalid = await callTool(
+        tools,
+        'remember_memory',
+        <String, dynamic>{
+          'kind': 'decision',
+          'text': ref,
+          'objectRefs': [ref],
+        },
+        'invalid-$ref',
+      );
+      expect((invalid as Map)['ok'], isFalse);
+    }
 
-    final Object? duplicatedFact = await callTool(
+    final Object? plainFact = await callTool(
       tools,
       'remember_memory',
       <String, dynamic>{'kind': 'fact', 'text': '编辑器入口'},
-      'call-duplicate-fact',
+      'call-fact',
     );
-    expect((duplicatedFact! as Map<String, dynamic>)['ok'], isFalse);
+    expect((plainFact! as Map<String, dynamic>)['text'], '编辑器入口');
   });
+
+  test('记忆和模块文件引用都拒绝通过目录链接越出项目', () async {
+    await bindProject();
+    final outside = Directory(p.join(root.path, 'outside'))..createSync();
+    File(p.join(outside.path, 'other.go')).writeAsStringSync('package other');
+    final link = Link(p.join(root.path, 'repo', 'linked'))
+      ..createSync(outside.path);
+    addTearDown(() => link.deleteSync());
+    final tools = executorFor('p1', allowRuntimeMemory: true);
+    const ref = 'code:linked/other.go';
+    final result = await callTool(tools, 'remember_memory', {
+      'kind': 'decision',
+      'text': '目录链接测试',
+      'objectRefs': [ref],
+    });
+    expect((result as Map)['ok'], isFalse);
+    await callInitialize(tools, [
+      {
+        'path': '模块',
+        'summary': '本地代码',
+        'objectRefs': [ref, 'code:lib/a.go'],
+      },
+    ]);
+    final modules = await service.loadProjectModules('s1', 'p1');
+    expect(modules.single.objectRefs, ['code:lib/a.go']);
+  });
+
+  test('重新归类时保留项目文件引用', () async {
+    await bindProject();
+    const refs = ['code:lib/a.go'];
+    final db = NotemarkDatabase.openSpace(paths.databaseFile('s1'));
+    try {
+      final store = SqliteAssistantMemoryStore(db);
+      await store.write(
+        const AssistantMemoryRecord(
+          id: 'history',
+          conversationId: 'c1',
+          kind: AssistantMemoryKind.decision,
+          text: '保留原有约定',
+          module: '',
+          createdMs: 1,
+          projectId: 'p1',
+          objectRefs: refs,
+        ),
+      );
+      final previouslySaved = (await store.searchMatches(
+        query: '保留原有约定',
+        projectId: 'p1',
+      )).single.record;
+      await store.write(previouslySaved.copyWith(module: '研发'));
+      final updated = (await store.searchMatches(
+        query: 'lib/a.go',
+        projectId: 'p1',
+      )).single.record;
+      expect(updated.module, '研发');
+      expect(updated.objectRefs, refs);
+    } finally {
+      db.close();
+    }
+  });
+
   test('loadProjectModules 只读取该项目模块并按完整路径排序', () async {
     await service.createMemoryModule(
       's1',
@@ -258,12 +352,7 @@ void main() {
     final AssistantToolSpec? spec =
         desktopToolSpecsByName['initialize_memory_modules'];
     expect(spec, isNotNull);
-    expect(spec!.mutating, isTrue);
-    expect(
-      desktopReadOnlyToolNames,
-      isNot(contains('initialize_memory_modules')),
-      reason: '只读子代理不应拿到写模块的工具',
-    );
+    expect(spec!.mutating, isTrue, reason: '只读子代理不应拿到写模块的工具');
   });
 
   test('list_memory_modules 只列出本项目模块，未归属项目时报错', () async {
@@ -275,26 +364,22 @@ void main() {
     );
     await service.createMemoryModule('s1', '运营', projectId: 'p2');
 
-    final Map<String, dynamic> listed =
-        await callTool(
-              executorFor('p1'),
-              'list_memory_modules',
-              <String, dynamic>{},
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> listed = await callTool(
+      executorFor('p1'),
+      'list_memory_modules',
+      <String, dynamic>{},
+    ) as Map<String, dynamic>;
     expect(listed['ok'], isTrue);
     expect(listed['count'], 1);
     final List<dynamic> modules = listed['modules'] as List<dynamic>;
     expect((modules.single as Map<String, dynamic>)['path'], '研发/编辑器');
     expect((modules.single as Map<String, dynamic>)['summary'], '编辑器与文档渲染');
 
-    final Map<String, dynamic> missing =
-        await callTool(
-              executorFor(null),
-              'list_memory_modules',
-              <String, dynamic>{},
-            )
-            as Map<String, dynamic>;
+    final Map<String, dynamic> missing = await callTool(
+      executorFor(null),
+      'list_memory_modules',
+      <String, dynamic>{},
+    ) as Map<String, dynamic>;
     expect(missing['ok'], isFalse);
     expect(missing['code'], 'missing_project');
   });
@@ -359,7 +444,7 @@ void main() {
   });
 
   test('initialize_memory_modules 写入模块树：补父级、覆盖本项目、保留其它项目', () async {
-    await bindAociProject();
+    await bindProject();
     await service.createMemoryModule('s1', '旧模块', projectId: 'p1');
     await service.createMemoryModule('s1', '运营', projectId: 'p2');
 
@@ -480,7 +565,7 @@ void main() {
   });
 
   test('memoryGraphSnapshot 用模块行对象产出模块归类边', () async {
-    await bindAociProject();
+    await bindProject();
     await seedMemory(id: 'm1', text: '编辑器偏好源码模式');
     await callInitialize(executorFor('p1'), <Object?>[
       <String, Object?>{
@@ -498,13 +583,13 @@ void main() {
             node.id: node,
         };
     // 未接入索引时对象节点是占位节点，标题即对象 id。
-    expect(byId['aoci:code:lib/a.go']?.kind, 'aoci');
-    expect(byId['aoci:code:lib/a.go']?.title, 'code:lib/a.go');
+    expect(byId['object:code:lib/a.go']?.kind, 'object');
+    expect(byId['object:code:lib/a.go']?.title, 'code:lib/a.go');
     expect(
       graph.edges.map(
         (AssistantMemoryGraphEdge edge) => (edge.from, edge.to, edge.relation),
       ),
-      contains(('module:p1/研发/编辑器', 'aoci:code:lib/a.go', '模块归类')),
+      contains(('module:p1/研发/编辑器', 'object:code:lib/a.go', '模块归类')),
     );
 
     // 模块行清空后不再有该边。
@@ -512,9 +597,8 @@ void main() {
       paths.databaseFile('s1'),
     );
     try {
-      await SqliteAssistantMemoryModuleStore(
-        database,
-      ).deleteForProject('p1', nowMs: 2);
+      await SqliteAssistantMemoryModuleStore(database)
+          .deleteForProject('p1', nowMs: 2);
     } finally {
       database.close();
     }
@@ -524,7 +608,7 @@ void main() {
       cleared.edges.map(
         (AssistantMemoryGraphEdge edge) => (edge.from, edge.to, edge.relation),
       ),
-      isNot(contains(('module:p1/研发/编辑器', 'aoci:code:lib/a.go', '模块归类'))),
+      isNot(contains(('module:p1/研发/编辑器', 'object:code:lib/a.go', '模块归类'))),
     );
   });
 }

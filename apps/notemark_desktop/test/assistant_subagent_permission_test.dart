@@ -215,15 +215,20 @@ void main() {
     );
   });
 
-  test('未显式传 allowed_tools 时继承动态 MCP 与 AOCI 工具', () async {
+  test('派发接口无单独授权字段，子代理自动继承项目查询', () async {
+    final tool = desktopAssistantTools.singleWhere(
+      (t) => t.name == 'sub_agent',
+    );
+    expect(jsonEncode(tool.parameters), isNot(contains('allowed_tools')));
+    expect(tool.description, isNot(contains('allowed_tools')));
     Set<String>? inherited;
     final DesktopToolExecutor executor = DesktopToolExecutor(
       paths: NotemarkV2PathsImpl(Directory.systemTemp.path),
       spaceId: 's1',
       subAgentToolNames: const <String>{
         'read',
-        'aoci_rules',
-        'aoci_cli',
+        'codebase_search_graph',
+        'codebase_query_graph',
         'sub_agent',
         'team.mode',
       },
@@ -244,10 +249,17 @@ void main() {
       const AssistantToolCall(
         id: 'delegate-default',
         name: 'sub_agent',
-        argumentsJson: '{"task":"读取 AOCI 规则"}',
+        argumentsJson: '{"task":"查找项目符号"}',
       ),
     );
-    expect(inherited, containsAll(<String>['read', 'aoci_rules', 'aoci_cli']));
+    expect(
+      inherited,
+      containsAll(<String>[
+        'read',
+        'codebase_search_graph',
+        'codebase_query_graph',
+      ]),
+    );
     expect(inherited, isNot(contains('sub_agent')));
     expect(inherited, isNot(contains('team.mode')));
   });

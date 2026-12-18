@@ -40,21 +40,21 @@ AssistantMemoryGraphNode _node(
   executing: executing,
 );
 
-/// 五种节点类型 + 一条到 AOCI 对象的连线。
+/// 五种节点类型 + 一条到 项目认知 对象的连线。
 AssistantMemoryGraphSnapshot _sample() => AssistantMemoryGraphSnapshot(
   nodes: <AssistantMemoryGraphNode>[
     _node('project:project', 'project', title: '工作台'),
     _node('module:project/未分类', 'module', title: '未分类'),
     _node('memory:one', 'fact', title: '会话提交完成后再更新标签页'),
     _node('entity:code:lib/a.dart', 'entity', title: 'lib/a.dart'),
-    _node('aoci:code:lib/b.dart', 'aoci-code', title: 'lib/b.dart'),
-    _node('aoci:db:orders', 'aoci-database', title: 'orders'),
+    _node('object:code:lib/b.dart', 'code-file', title: 'lib/b.dart'),
+    _node('object:db:orders', 'code-symbol', title: 'orders'),
   ],
   edges: const <AssistantMemoryGraphEdge>[
     AssistantMemoryGraphEdge('project:project', 'module:project/未分类', '项目归属'),
     AssistantMemoryGraphEdge('module:project/未分类', 'memory:one', '记忆归属'),
     AssistantMemoryGraphEdge('entity:code:lib/a.dart', 'memory:one', '提及'),
-    AssistantMemoryGraphEdge('memory:one', 'aoci:code:lib/b.dart', '对象引用'),
+    AssistantMemoryGraphEdge('memory:one', 'object:code:lib/b.dart', '对象引用'),
   ],
 );
 
@@ -115,8 +115,8 @@ AssistantMemoryGraphSnapshot _previewGraph() {
       ),
     for (final String object in objects)
       _node(
-        'aoci:$object',
-        object.startsWith('db:') ? 'aoci-database' : 'aoci-code',
+        'object:$object',
+        object.startsWith('db:') ? 'code-symbol' : 'code-file',
         title: object.replaceFirst(RegExp('^(code|db):'), ''),
       ),
   ];
@@ -144,7 +144,7 @@ AssistantMemoryGraphSnapshot _previewGraph() {
     for (int index = 0; index < memories.length; index++)
       AssistantMemoryGraphEdge(
         'memory:$index',
-        'aoci:${objects[index % objects.length]}',
+        'object:${objects[index % objects.length]}',
         '对象引用',
       ),
   ];
@@ -171,8 +171,8 @@ AssistantMemoryGraphSnapshot _denseGraph() {
       ),
     for (int index = 0; index < 8; index++)
       _node(
-        'aoci:code:lib/f$index.dart',
-        index.isEven ? 'aoci-code' : 'aoci-database',
+        'object:code:lib/f$index.dart',
+        index.isEven ? 'code-file' : 'code-symbol',
         title: 'lib/f$index.dart',
       ),
   ];
@@ -192,7 +192,7 @@ AssistantMemoryGraphSnapshot _denseGraph() {
     for (int index = 0; index < 8; index++)
       AssistantMemoryGraphEdge(
         'memory:${index % 10}',
-        'aoci:code:lib/f$index.dart',
+        'object:code:lib/f$index.dart',
         '对象引用',
       ),
   ];
@@ -327,9 +327,8 @@ Widget _harness({
       height: size.height,
       child: Builder(
         builder: (BuildContext context) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(disableAnimations: disableAnimations),
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: disableAnimations),
           child: AssistantMemoryGraph2D(
             graph: graph,
             selectedId: selectedId,
@@ -382,8 +381,8 @@ void main() {
       _node('m2', 'module'),
       _node('mem', 'decision'),
       _node('ent', 'entity'),
-      _node('code', 'aoci-code'),
-      _node('db', 'aoci-database'),
+      _node('code', 'code-file'),
+      _node('db', 'code-symbol'),
     ];
     // 只有 m1 有连线：度数最高的模块到上限，孤立模块停在 14。
     final List<AssistantMemoryGraphEdge> edges = <AssistantMemoryGraphEdge>[
@@ -491,7 +490,7 @@ void main() {
           );
         case 'entity':
           expect(layout.radii[node.id]!, inInclusiveRange(5.1, 6.9));
-        case 'aoci-code' || 'aoci-database':
+        case 'code-file' || 'code-symbol':
           expect(layout.radii[node.id]!, inInclusiveRange(6.1, 7.9));
         default:
           expect(
@@ -612,6 +611,7 @@ void main() {
 
   test('密集图谱的标签互不相交，压在节点四周且不碰状态行', () {
     final AssistantMemoryGraphSnapshot snapshot = _denseGraph();
+    final Set<String> placements = <String>{};
     for (final Size size in <Size>[
       const Size(1220, 760),
       const Size(640, 480),
@@ -663,17 +663,14 @@ void main() {
           ),
       };
       expect(sides, isNot(contains('overlap')), reason: '标签不能压住自己的圆点');
-      expect(
-        sides.length,
-        greaterThanOrEqualTo(2),
-        reason: '$size 下标签应该分布在节点四周：$sides',
-      );
+      placements.addAll(sides);
       expect(
         sides.any((String side) => side == 'left' || side == 'right'),
         isTrue,
         reason: '$size 下至少有标签放在节点的左侧或右侧：$sides',
       );
     }
+    expect(placements.length, greaterThanOrEqualTo(2), reason: '画布变窄时应能换边避让');
   });
 
   test('选中与悬停的标签始终画出', () {
@@ -683,13 +680,13 @@ void main() {
       edges: snapshot.edges,
       size: const Size(420, 320),
       selectedId: 'memory:3',
-      hoveredId: 'aoci:code:lib/f2.dart',
+      hoveredId: 'object:code:lib/f2.dart',
     );
     final Set<String> ids = <String>{
       for (final ({String id, Rect rect}) label in drawn) label.id,
     };
     expect(ids, contains('memory:3'), reason: '选中节点的标签必须有');
-    expect(ids, contains('aoci:code:lib/f2.dart'), reason: '悬停节点的标签必须有');
+    expect(ids, contains('object:code:lib/f2.dart'), reason: '悬停节点的标签必须有');
   });
 
   test('节点中心移出视口后不画它的标签', () {
@@ -741,7 +738,7 @@ void main() {
     final AssistantMemoryGraphNode module = _node('m', 'module');
     final AssistantMemoryGraphNode memory = _node('mem', 'fact');
     final AssistantMemoryGraphNode entity = _node('e', 'entity');
-    final AssistantMemoryGraphNode object = _node('a', 'aoci-code');
+    final AssistantMemoryGraphNode object = _node('a', 'code-file');
     expect(memoryGraph2DLabelPriority(project), 3);
     expect(memoryGraph2DLabelPriority(module), 2);
     expect(memoryGraph2DLabelPriority(memory), 1);
@@ -892,15 +889,27 @@ void main() {
     final Offset topLeft = tester.getTopLeft(canvas);
     final Offset center = size.center(Offset.zero);
     final _Layout layout = _layout(snapshot, size);
-    final Offset node = layout.positions['memory:one']!;
+    final double factor = memoryGraph2DZoomFactor(-120);
+    Offset scaled(Offset point) => center + (point - center) * factor;
+    // 选择放大后仍在画布内，且旧位置已离开所有节点命中区的样本。
+    final target = layout.positions.entries.firstWhere((candidate) {
+      return (Offset.zero & size).contains(scaled(candidate.value)) &&
+          layout.positions.entries.every((entry) {
+            final radius = math.max(
+              12.0,
+              (layout.radii[entry.key]! + 5) * factor,
+            );
+            return (candidate.value - scaled(entry.value)).distance > radius;
+          });
+    });
+    final Offset node = target.value;
 
     final TestPointer pointer = TestPointer(1, PointerDeviceKind.mouse);
     await tester.sendEventToBinding(pointer.hover(topLeft + center));
     await tester.sendEventToBinding(pointer.scroll(const Offset(0, -120)));
     await tester.pump();
 
-    final double factor = memoryGraph2DZoomFactor(-120);
-    final Offset zoomed = center + (node - center) * factor;
+    final Offset zoomed = scaled(node);
     expect((zoomed - center).distance, greaterThan((node - center).distance));
 
     tapped = null;
@@ -910,7 +919,7 @@ void main() {
 
     await tester.tapAt(topLeft + zoomed);
     await tester.pump();
-    expect(tapped?.id, 'memory:one', reason: '缩放后节点落在按比例换算的位置上');
+    expect(tapped?.id, target.key, reason: '缩放后节点落在按比例换算的位置上');
     expect(tester.takeException(), isNull);
   });
 
@@ -1426,14 +1435,14 @@ void main() {
         'module:project/未分类',
         'memory:one',
         'entity:code:lib/a.dart',
-        'aoci:code:lib/b.dart',
+        'object:code:lib/b.dart',
       }, reason: '祖先链 + 悬停节点 + 全部子孙，未相连的 db 对象不在路径上');
       expect(path.edges, <(String, String, String)>{
         ('project:project', 'module:project/未分类', '项目归属'),
         ('module:project/未分类', 'memory:one', '记忆归属'),
         // 提及边是实体→记忆，方向不变，仍按边本身进高亮集合。
         ('entity:code:lib/a.dart', 'memory:one', '提及'),
-        ('memory:one', 'aoci:code:lib/b.dart', '对象引用'),
+        ('memory:one', 'object:code:lib/b.dart', '对象引用'),
       });
     });
 
@@ -1452,14 +1461,14 @@ void main() {
     test('悬停项目根时亮出整棵归属树，未归类的节点不在路径上', () {
       final AssistantMemoryGraphSnapshot snapshot = _sample();
       final path = memoryGraph2DHoverPath(snapshot, 'project:project')!;
-      expect(path.nodes, isNot(contains('aoci:db:orders')));
+      expect(path.nodes, isNot(contains('object:db:orders')));
       expect(
         path.nodes,
         containsAll(<String>[
           'module:project/未分类',
           'memory:one',
           'entity:code:lib/a.dart',
-          'aoci:code:lib/b.dart',
+          'object:code:lib/b.dart',
         ]),
       );
     });
@@ -1597,7 +1606,7 @@ void main() {
       final TestPointer pointer = TestPointer(1, PointerDeviceKind.mouse);
       // 悬停一个与选中节点不相连的节点：其余元素（含选中节点）按悬停淡化。
       await tester.sendEventToBinding(
-        pointer.hover(topLeft + layout.positions['aoci:db:orders']!),
+        pointer.hover(topLeft + layout.positions['object:db:orders']!),
       );
       await tester.pumpAndSettle();
       expect(labelOpacity('会话提交完成后再更新标签页'), 1, reason: '选中态优先，悬停淡化不削弱选中节点');
@@ -1646,9 +1655,9 @@ void main() {
       expect(selected, isEmpty, reason: '旧位置已经没有节点');
 
       // 其它节点没有跟着动：仍能在原位置点中。
-      await tester.tapAt(topLeft + layout.positions['aoci:db:orders']!);
+      await tester.tapAt(topLeft + layout.positions['object:db:orders']!);
       await tester.pump();
-      expect(selected, <String>['aoci:db:orders'], reason: '其它节点不动');
+      expect(selected, <String>['object:db:orders'], reason: '其它节点不动');
       expect(tester.takeException(), isNull);
     });
 

@@ -43,16 +43,10 @@ packages/notemark_pi_worker/node-runtime/
 apps/notemark_desktop/installer/tools/*.exe
 apps/notemark_desktop/installer/tools/*.chm
 
-# 工具与 IDE 本地缓存
-.arts/
-.codeartsdoer/
-.merkle-snapshot.json
-
 # GitNexus 索引：按仓库本地重建，不进版本控制
 .gitnexus/
 
-# Claude Code 本地设置（仓库级技能与 CLAUDE.md 需要入库）
-.claude/settings.local.json
+# Claude Code 本地设置
 .claude/
 
 # 测试覆盖率
@@ -60,7 +54,6 @@ coverage/
 
 # Node 依赖
 node_modules/
-/.aoci
 
 # 操作系统与编辑器垃圾
 Thumbs.db
@@ -72,6 +65,6 @@ Desktop.ini
 # 临时调试残留
 **/dshtmp_probe.txt
 
-# AOCI agent host integration (machine-bound; do not commit)
+# 本机 MCP 配置及备份
 .mcp.json
 .mcp.json.backup.*

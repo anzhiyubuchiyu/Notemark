@@ -15,7 +15,7 @@ void main() {
       expect(prompt, contains('父级不必单独列出'));
       expect(prompt, contains('未分类'));
       expect(prompt, contains('objectRefs 一律留空数组'));
-      expect(prompt, isNot(contains('aoci_ 工具读取索引对象')));
+      expect(prompt, isNot(contains('codebase_search_graph')));
       expect(prompt, contains('本项目还没有模块清单'));
       expect(
         prompt,
@@ -33,13 +33,13 @@ void main() {
         reinitializing: true,
       );
       expect(prompt, contains('为项目「当前项目」初始化模块节点'));
-      expect(prompt, contains('aoci_ 工具读取索引对象'));
+      expect(prompt, contains('codebase_search_graph'));
       expect(prompt, contains('重新初始化'));
       expect(prompt, contains('覆盖现有模块清单'));
       expect(prompt, contains('记忆记录本身不受影响'));
       expect(prompt, contains('list_memory_modules'), reason: '重新初始化要先看现有模块清单');
       expect(prompt, contains('优先沿用仍然成立的路径与说明'));
-      expect(prompt, contains('项目根 aoci.txt'));
+      expect(prompt, contains('code:仓库相对路径'));
     });
   });
 
@@ -53,7 +53,7 @@ void main() {
             'code:lib/a.go',
             'not-an-object-id',
             'code:lib/a.go',
-            'database://main/public/notes',
+            'code:../notes',
           ],
         },
         <String, Object?>{'path': '运营/内容'},
@@ -66,10 +66,7 @@ void main() {
         (MemoryModuleEntry module) => module.name == '研发/编辑器',
       );
       expect(leaf.summary, '编辑器与文档渲染');
-      expect(leaf.objectRefs, <String>[
-        'code:lib/a.go',
-        'database://main/public/notes',
-      ]);
+      expect(leaf.objectRefs, <String>['code:lib/a.go']);
       expect(
         modules
             .firstWhere((MemoryModuleEntry module) => module.name == '研发')

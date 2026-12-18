@@ -51,7 +51,6 @@ class AssistantToolSpec {
   final String? _defaultAction;
   final Set<String> aliases;
   String get name => tool.name;
-  bool get readOnlyForSubAgent => !mutating;
   bool disabledBy(Set<String> disabled) =>
       disabled.contains(name) || aliases.any(disabled.contains);
 
@@ -249,7 +248,6 @@ List<AssistantToolSpec> _contentTools({required bool notes}) {
         'replace': ('replace_text', ['oldText', 'newText']),
         'patch': ('apply_patch', ['patch']),
       },
-      aliases: {'replace_all'},
     ),
     _tool(
       notes ? 'note_block' : 'library_block',
@@ -379,7 +377,6 @@ final List<AssistantToolSpec> desktopToolSpecs = [
       'restore': ('restore_todo', ['id']),
     },
     defaultAction: 'update',
-    aliases: {'write_todo', 'write_todos', 'set_todo_completed'},
   ),
   ..._memoryTools,
   ..._workspaceTools,
@@ -438,7 +435,7 @@ final _memoryTools = [
       'kind': _choice(['fact', 'preference', 'decision']),
       'text': {..._text, 'maxLength': 500},
       'entities': _array(_text, max: 8),
-      'objectRefs': _array(_hint('当前项目的真实 AOCI 对象 id'), max: 8),
+      'objectRefs': _array(_hint('当前项目文件，格式 code:仓库相对路径'), max: 8),
       'module': _text,
     },
     required: ['kind', 'text'],
@@ -582,9 +579,10 @@ final _workspaceTools = [
   _terminalOpen(remote: true),
   _tool(
     'terminal_read',
-    '列出本会话终端，或读取指定终端的屏幕。offset 从最新行起算。',
+    '列出本会话终端或读屏。since 传上次 screen_cursor 可只读新增行，重绘回退完整窗口。offset 从最新行起算。',
     fields: {
       'sessionId': _text,
+      'since': {..._int, 'minimum': 0},
       'offset': _offset,
       'count': {..._int, 'minimum': 1, 'maximum': 200, 'default': 40},
     },
@@ -596,14 +594,14 @@ final _workspaceTools = [
   ),
   _tool(
     'terminal_send',
-    '向交互终端输入文本并返回屏幕。submit 默认回车，用户接管后禁止输入。',
+    '发送输入，默认回车，约 500 毫秒后回读。只确认写入，不等待命令结束，不支持 timeout。用户接管后禁止输入。',
     mutating: true,
     fields: {'sessionId': _text, 'text': _text, 'submit': _flag},
     required: ['sessionId', 'text'],
   ),
   _tool(
     'terminal_close',
-    '关闭本会话的终端；用户接管时只释放控制权。',
+    '关闭本会话的终端。用户接管后仅断开 AI 关联，保留进程。',
     mutating: true,
     fields: {'sessionId': _text},
     required: ['sessionId'],
@@ -647,8 +645,26 @@ final _agentTask = <String, _Schema>{
   'task': _text,
   'name': _hint('字母开头，限小写字母、数字和连字符，最多 32 字符'),
   'attachments': _array(_text),
-  'allowed_tools': _array(_text),
 };
+
+final _Fields _subAgentFields = {
+  'action': _choice(['run', 'delegate']),
+  ..._agentTask,
+  'persistent': _flag,
+  'fork_from': _hint('继承指定代理已完成的上下文，none 为空，默认父会话'),
+  'tasks': _array(
+    _object(_agentTask, ['task']),
+    min: 1,
+    max: maxSubAgentDispatchesPerTurn,
+  ),
+};
+
+bool hasValidSubAgentFields(
+  Map<String, dynamic> args, {
+  Iterable<Map<String, dynamic>> tasks = const [],
+}) =>
+    args.keys.every(_subAgentFields.containsKey) &&
+    tasks.every((task) => task.keys.every(_agentTask.containsKey));
 
 final _collaborationTools = [
   _tool(
@@ -703,7 +719,6 @@ final _collaborationTools = [
   _tool(
     'worklist_write',
     '用完整步骤列表替换本轮工作清单。',
-    aliases: {'todo_write'},
     fields: {
       'items': _array(
         _object(
@@ -796,19 +811,9 @@ final _collaborationTools = [
   ),
   _tool(
     'sub_agent',
-    'run 传 task，delegate 传独立任务数组 tasks。省略 allowed_tools 时继承可派工具，附件用 id。'
-        'persistent 仅用于 run，常驻成员沿用团队权限和自己的会话，不接受 allowed_tools 或 fork_from。',
-    fields: {
-      'action': _choice(['run', 'delegate']),
-      ..._agentTask,
-      'persistent': _flag,
-      'fork_from': _hint('继承指定代理已完成的上下文，none 为空，默认父会话'),
-      'tasks': _array(
-        _object(_agentTask, ['task']),
-        min: 1,
-        max: maxSubAgentDispatchesPerTurn,
-      ),
-    },
+    'run 传 task，delegate 传独立任务数组 tasks。自动继承主代理权限和可派工具，附件用 id。'
+        'persistent 仅用于 run，常驻成员使用自己的团队会话，不接受 fork_from。',
+    fields: _subAgentFields,
     required: ['action'],
   ),
   _tool(
@@ -834,12 +839,7 @@ final desktopToolSpecsByName = {
   for (final spec in desktopToolSpecs) spec.name: spec,
 };
 final desktopAssistantTools = [for (final spec in desktopToolSpecs) spec.tool];
-final desktopReadOnlyToolNames = {
-  for (final spec in desktopToolSpecs)
-    if (!spec.mutating) spec.name,
-};
-
-/// 旧调用只在宿主内解析，不以别名注册给模型。跨域操作由执行器再校验目标实体。
+/// 动作名只在宿主内解析，不单独注册给模型。跨域操作由执行器再校验目标实体。
 AssistantToolSpec? desktopToolSpec(String name) =>
     desktopToolSpecsByName[name] ??
     desktopToolSpecs.where((spec) => spec.aliases.contains(name)).firstOrNull;
@@ -847,7 +847,7 @@ AssistantToolSpec? desktopToolSpec(String name) =>
 AssistantDataAccess? assistantToolDataAccess(String name) =>
     desktopToolSpec(name)?.dataAccess;
 
-/// 旧的单项禁用不能因为合并而重新开放；用户可以在设置中显式开启对应组。
+/// 把配置里的工具名或动作名归并到所属工具；未登记的条目原样保留。
 Set<String> canonicalDisabledTools(Set<String> disabled) => {
   for (final name in disabled)
     if (desktopToolSpec(name) == null) name,
