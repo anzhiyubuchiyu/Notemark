@@ -102,8 +102,9 @@ void _mockClipboard(WidgetTester tester) {
 Future<String?> _dragAndCopy(
   WidgetTester tester,
   Offset start,
-  Offset end,
-) async {
+  Offset end, {
+  Duration hold = Duration.zero,
+}) async {
   _captured = null;
   final TestGesture gesture = await tester.startGesture(
     start,
@@ -116,6 +117,7 @@ Future<String?> _dragAndCopy(
   await tester.pump();
   await gesture.moveTo(end);
   await tester.pump();
+  if (hold > Duration.zero) await tester.pump(hold);
   await gesture.up();
   await tester.pumpAndSettle();
 
@@ -249,7 +251,210 @@ Future<void> _pumpLongDetail(WidgetTester tester, String longText) async {
   await _tapAndSettle(tester, find.textContaining('思考 · 思考第01行'));
 }
 
+typedef _ReadDetails = ({
+  RenderParagraph upper,
+  RenderParagraph lower,
+  ScrollableState first,
+  ScrollableState second,
+});
+
+Future<_ReadDetails> _pumpReadDetails(
+  WidgetTester tester, {
+  double lowerOffset = 120,
+}) async {
+  _mockClipboard(tester);
+  tester.view.physicalSize = const Size(1000, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  String output(String name) => List.generate(
+    80,
+    (i) => '${name}_${i.toString().padLeft(2, '0')} = value',
+  ).join('\n');
+  final upper = output('upper');
+  final lower = output('lower');
+  await tester.pumpWidget(
+    _host(
+      AssistantTimelineView(
+        entries: [
+          _tool(id: 'a', result: upper),
+          _tool(id: 'b', argumentsJson: '{"path":"b.txt"}', result: lower),
+        ],
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await _tapAndSettle(
+    tester,
+    find
+        .descendant(
+          of: find.byType(AssistantAnalysisBlock),
+          matching: find.byType(InkWell),
+        )
+        .first,
+  );
+  await _tapAndSettle(tester, find.textContaining('读取 · a.txt'));
+  await _tapAndSettle(tester, find.textContaining('读取 · b.txt'));
+  final first = _enclosingScrollable(tester, _exact(upper))!;
+  final second = _enclosingScrollable(tester, _exact(lower))!;
+  first.position.jumpTo(320);
+  second.position.jumpTo(lowerOffset);
+  await tester.pumpAndSettle();
+  RenderParagraph paragraph(String text) => tester.renderObject<RenderParagraph>(
+    find.descendant(of: _exact(text), matching: find.byType(RichText)),
+  );
+  return (
+    upper: paragraph(upper),
+    lower: paragraph(lower),
+    first: first,
+    second: second,
+  );
+}
+
+Rect _wordRect(RenderParagraph paragraph, String word) {
+  final start = paragraph.text.toPlainText().indexOf(word);
+  final box = paragraph
+      .getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: start + word.length),
+      )
+      .single
+      .toRect();
+  return box.shift(paragraph.localToGlobal(Offset.zero));
+}
+
 void main() {
+  for (final reverse in [false, true]) {
+    testWidgets('两个读取详情都滚动时只选中下方可见文本（反向：$reverse）', (tester) async {
+      final details = await _pumpReadDetails(tester);
+      final box = _wordRect(details.lower, 'lower_07');
+      final a = box.centerLeft + const Offset(1, 0);
+      final b = box.centerRight - const Offset(1, 0);
+      expect(_viewportRect(tester, details.second).contains(a), isTrue);
+      expect(
+        details.upper.paintBounds.contains(details.upper.globalToLocal(a)),
+        isTrue,
+        reason: '上方长文本的未裁剪范围越过下方视口',
+      );
+      final copied = await _dragAndCopy(
+        tester,
+        reverse ? b : a,
+        reverse ? a : b,
+        hold: const Duration(milliseconds: 48),
+      );
+      expect(details.first.position.pixels, 320, reason: '下方选字不能带动上方详情滚动');
+      expect(details.second.position.pixels, 120);
+      expect(details.upper.selections.where((s) => !s.isCollapsed), isEmpty);
+      final selected = details.lower.selections.single;
+      expect(selected.textInside(details.lower.text.toPlainText()), 'lower_07');
+      expect(copied, 'lower_07');
+      final field = find.semantics
+          .byPredicate(
+            (n) =>
+                n.flagsCollection.isTextField &&
+                n.flagsCollection.isFocused == ui.Tristate.isTrue,
+          )
+          .evaluate()
+          .single;
+      expect(field.textSelection!.textInside(field.value), 'lower_07');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('跨两个已滚动的读取详情拖选只经过可见行（反向：$reverse）', (tester) async {
+      final details = await _pumpReadDetails(tester);
+      final from = _wordRect(details.upper, 'upper_18');
+      final to = _wordRect(details.lower, 'lower_07 = value');
+      final a = from.centerLeft + const Offset(1, 0);
+      final b = to.centerRight - const Offset(1, 0);
+      final copied = await _dragAndCopy(tester, reverse ? b : a, reverse ? a : b);
+
+      // 以实际排版得到的可见行做对照，不依赖固定行高或滚动偏移换算行号。
+      String visibleLines(RenderParagraph paragraph, ScrollableState scrollable) {
+        final viewport = _viewportRect(tester, scrollable);
+        final lines = paragraph.text.toPlainText().split('\n');
+        return lines
+            .where((line) {
+              final rect = _wordRect(paragraph, line);
+              return rect.overlaps(viewport) &&
+                  rect.center.dy >= a.dy &&
+                  rect.center.dy <= b.dy;
+            })
+            .join('\n');
+      }
+
+      final upper = visibleLines(details.upper, details.first);
+      final lower = visibleLines(details.lower, details.second);
+      expect(upper, startsWith('upper_18'));
+      expect(lower, endsWith('lower_07 = value'));
+      expect(copied, '$upper\n$lower');
+      expect(details.first.position.pixels, 320);
+      expect(details.second.position.pixels, 120);
+    });
+  }
+
+  testWidgets('拖选从上方详情下沿移到下方详情下沿时，自动滚动随指针切换', (tester) async {
+    final details = await _pumpReadDetails(tester);
+    final start = _wordRect(details.upper, 'upper_18').center;
+    final mouse = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    Future<void> dragToEdge(ScrollableState target) async {
+      final viewport = _viewportRect(tester, target);
+      await mouse.moveTo(Offset(start.dx, viewport.bottom - 6));
+      for (int frame = 0; frame < 4; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    await dragToEdge(details.first);
+    final upperOffset = details.first.position.pixels;
+    expect(upperOffset, greaterThan(320));
+    expect(details.second.position.pixels, 120);
+    await mouse.moveTo(_wordRect(details.lower, 'lower_07').center);
+    await tester.pump(const Duration(milliseconds: 48));
+    expect(details.first.position.pixels, upperOffset);
+    expect(details.second.position.pixels, 120);
+    await dragToEdge(details.second);
+    expect(details.first.position.pixels, upperOffset);
+    expect(details.second.position.pixels, greaterThan(120));
+    expect(
+      _selectionBottom(tester),
+      closeTo(_viewportRect(tester, details.second).bottom, 20),
+    );
+    await mouse.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('拖过分段排版的长思考时，短行右侧不会选到视口之外', (tester) async {
+    _mockClipboard(tester);
+    await _pumpLongDetail(tester, _longThinking(80));
+    final copied = await _dragAndCopy(
+      tester,
+      tester.getTopLeft(find.text('前置正文。')) + const Offset(1, 6),
+      tester.getBottomRight(find.text('后续正文。')) - const Offset(1, 6),
+    );
+    expect(copied, contains('思考第01行'));
+    expect(copied, contains('后续正文'));
+    expect(copied, isNot(contains('思考第30行')));
+  });
+
+  testWidgets('下方详情的内容滚到上方之后，上方仍可独立拖选', (tester) async {
+    final details = await _pumpReadDetails(tester, lowerOffset: 820);
+    final box = _wordRect(details.upper, 'upper_18');
+    expect(_viewportRect(tester, details.first).contains(box.center), isTrue);
+    expect(
+      details.lower.paintBounds.contains(
+        details.lower.globalToLocal(box.center),
+      ),
+      isTrue,
+    );
+    final copied = await _dragAndCopy(
+      tester,
+      box.centerLeft + const Offset(1, 0),
+      box.centerRight - const Offset(1, 0),
+      hold: const Duration(milliseconds: 48),
+    );
+    expect(details.second.position.pixels, 820);
+    expect(copied, 'upper_18');
+  });
+
   testWidgets('从外侧拖到一个展开详情，不把上层其它分析块整块并入', (WidgetTester tester) async {
     _mockClipboard(tester);
     await _pumpExpandedTimeline(tester);

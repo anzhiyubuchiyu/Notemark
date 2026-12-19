@@ -1692,6 +1692,44 @@ void main() {
     expect(state.offset, closeTo(state.maxOffset, 0.01));
   });
 
+  testWidgets('预览态表格拖动选择时不触发悬停反馈', (WidgetTester tester) async {
+    const String cell = 'abcdefghij';
+    const String markdown =
+        '| $cell | $cell | $cell | $cell |\n|---|---|---|---|\n'
+        '| $cell | $cell | $cell | $cell |';
+    await tester.pumpWidget(
+      NotemarkDragScope(
+        child: wrap(
+          const SizedBox(
+            width: 240,
+            child: NotemarkMarkdownView(markdown: markdown),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final Finder thumb = find.byWidgetPredicate(
+      (Widget widget) =>
+          widget.key is ValueKey<String> &&
+          (widget.key! as ValueKey<String>).value.startsWith(
+            'markdown-table-thumb-',
+          ),
+    );
+    expect(thumb, findsOneWidget);
+    final TestGesture gesture = await tester.startGesture(
+      tester.getRect(thumb).center,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    expect(NotemarkDragSession.isSuppressing, isTrue, reason: '按下拇指即进入拖拽会话');
+    await gesture.moveBy(const Offset(30, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(NotemarkDragSession.isSuppressing, isFalse, reason: '松手后结束会话');
+  });
+
   testWidgets('表格单元格单击后可 Shift+方向键逐字选择（与富文本只读一致）', (WidgetTester tester) async {
     String? clipboard;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

@@ -50,7 +50,11 @@ void main() {
     );
     await tester.pump();
     expect(NotemarkDragSession.isDragging, isTrue);
-    expect(readHoverColor(), idleHover, reason: '只按下还没拖动，不切换抑制主题');
+    expect(
+      readHoverColor(),
+      Colors.transparent,
+      reason: '按下即进入悬停抑制：主题过渡层内部也必须叠上抑制主题',
+    );
 
     await gesture.moveTo(start + const Offset(110, 6));
     await tester.pumpAndSettle();

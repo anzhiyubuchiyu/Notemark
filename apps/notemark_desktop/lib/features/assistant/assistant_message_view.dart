@@ -4,7 +4,12 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart' show SelectedContent, SelectionRegistrar;
+import 'package:flutter/rendering.dart'
+    show
+        SelectedContent,
+        SelectionEdgeUpdateEvent,
+        SelectionEventType,
+        SelectionResult;
 import 'package:flutter/services.dart';
 import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
@@ -795,11 +800,8 @@ class AssistantMessageScrollScope extends InheritedWidget {
 ///
 /// 触摸拖拽由 Scrollable 自身的一次手势独占，天然只作用当前层，不受影响。
 ///
-/// 选区方面本滚动区不是独立的选区单元：滚动视口若被选区框架当作容器，框架会把
-/// 「选区从外部拖过它的边界」判成「选中它的全部内容」，多个展开的详情叠在正文
-/// 里时就表现为没拖到的详情被整块选中。所以这里切断滚动视口自身的选区注册，
-/// 把详情正文作为一个块选择单元直接接入外层共享选区：拖选只覆盖拖选路径真正
-/// 经过的文字，跨块拖选仍连续，拖到视口边缘的自动滚动交给外层选区容器。
+/// 整条消息共用选区。外层按各详情的可见视口排序和命中，视口内的正文仍是一个
+/// 连续的选择单元，拖到边缘时由外层选区容器协调滚动。
 class AssistantDetailScrollRegion extends StatefulWidget {
   const AssistantDetailScrollRegion({
     super.key,
@@ -821,6 +823,14 @@ class AssistantDetailScrollRegion extends StatefulWidget {
 
 class _AssistantDetailScrollRegionState
     extends State<AssistantDetailScrollRegion> {
+  final _selection = _DetailViewportSelectionDelegate();
+
+  @override
+  void dispose() {
+    _selection.dispose();
+    super.dispose();
+  }
+
   /// 消息区滚动作用域；不在作用域内时为 null。
   AssistantMessageScrollScope? _scope;
 
@@ -900,27 +910,29 @@ class _AssistantDetailScrollRegionState
 
   @override
   Widget build(BuildContext context) {
-    // 详情正文的选区注册器：取本滚动区之上的外层共享选区。
-    final SelectionRegistrar? registrar = SelectionContainer.maybeOf(context);
+    final selectable = SelectionContainer.maybeOf(context) != null;
     Widget content = Listener(
       onPointerSignal: _onPointerSignal,
       child: widget.child,
     );
-    if (registrar != null) {
-      // 详情正文自成一块可选文本，直接挂到外层共享选区。
-      content = NotemarkBlockSelection(registrar: registrar, child: content);
+    if (selectable) {
+      content = NotemarkBlockSelection(
+        registrar: _selection,
+        constrainToLine: true,
+        child: content,
+      );
     }
     Widget body = SingleChildScrollView(
       controller: widget.controller,
       padding: const EdgeInsets.only(right: AppScrollbar.gap),
       child: content,
     );
-    if (registrar != null) {
-      // 切断滚动视口自身的选区注册：Scrollable 会把「选区从外部拖过它的边界」
-      // 当成「选中它的全部内容」，多个展开的详情叠在正文里时，拖到其中一个详情
-      // 就会把没有拖到的其它详情整块并入选区。详情正文已由上面的块选择单元
-      // 直接接入外层共享选区，这里不需要滚动视口自己再收集一遍。
-      body = SelectionContainer.disabled(child: body);
+    if (selectable) {
+      // 只让视口向外注册，正文直接挂到视口代理，跳过 Scrollable 的整块选择与自动滚动。
+      body = SelectionContainer(
+        delegate: _selection,
+        child: SelectionContainer.disabled(child: body),
+      );
     }
     return NotemarkScrollbar(
       controller: widget.controller,
@@ -928,6 +940,39 @@ class _AssistantDetailScrollRegionState
       thumbVisibility: true,
       child: body,
     );
+  }
+}
+
+/// 越过详情的端点在本块只延伸到可见边界，并让外层继续查找相邻块。
+/// 否则滚出视口的长文本仍会在相邻详情的位置截获拖选。
+class _DetailViewportSelectionDelegate
+    extends StaticSelectionContainerDelegate {
+  @override
+  SelectionResult handleSelectionEdgeUpdate(SelectionEdgeUpdateEvent event) {
+    final viewport = MatrixUtils.transformRect(
+      getTransformTo(null),
+      Offset.zero & containerSize,
+    );
+    final y = event.globalPosition.dy;
+    if (y >= viewport.top && y < viewport.bottom) {
+      return super.handleSelectionEdgeUpdate(event);
+    }
+    final above = y < viewport.top;
+    final edge = above
+        ? viewport.topLeft
+        : viewport.bottomRight - const Offset(0, 0.5);
+    super.handleSelectionEdgeUpdate(
+      event.type == SelectionEventType.startEdgeUpdate
+          ? SelectionEdgeUpdateEvent.forStart(
+              globalPosition: edge,
+              granularity: event.granularity,
+            )
+          : SelectionEdgeUpdateEvent.forEnd(
+              globalPosition: edge,
+              granularity: event.granularity,
+            ),
+    );
+    return above ? SelectionResult.previous : SelectionResult.next;
   }
 }
 
@@ -1673,6 +1718,7 @@ class AssistantToolDetailSection extends StatelessWidget {
         NotemarkSelectionBackdrop(
           child: Text(
             text,
+            textWidthBasis: TextWidthBasis.longestLine,
             style: theme.textTheme.bodySmall?.copyWith(
               fontFamily: NotemarkTheme.monoFont,
               fontFamilyFallback: NotemarkTheme.monoFallback,

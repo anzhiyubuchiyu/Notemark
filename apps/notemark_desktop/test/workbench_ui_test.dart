@@ -609,6 +609,43 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('从其它导航面板点终端标签，左侧栏跟随回终端入口', (WidgetTester tester) async {
+    final ProviderContainer container = await pumpApp(tester);
+
+    // 先打开终端标签，再切到笔记面板（只换左侧列表，终端标签仍在）。
+    await tester.tap(find.byTooltip('终端'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.byTooltip('笔记'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(container.read(desktopNavigationSectionProvider), AppRoutes.notes);
+    expect(find.byType(TerminalNavigationPane), findsNothing);
+
+    // 点终端标签：左侧栏跟随回终端入口，列表重新可见。
+    final WorkbenchTab terminalTab = container
+        .read(workbenchTabsProvider)
+        .activeColumn!
+        .tabs
+        .firstWhere((WorkbenchTab tab) => tab.kind == WorkbenchTabKind.terminal);
+    final Finder tabFinder = find.byWidgetPredicate(
+      (Widget widget) =>
+          widget is Tooltip && widget.message == terminalTab.title,
+    );
+    expect(tabFinder, findsWidgets);
+    await tester.tap(tabFinder.first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(
+      container.read(desktopNavigationSectionProvider),
+      AppRoutes.terminal,
+      reason: '点终端标签后左侧栏回到终端入口',
+    );
+    expect(find.byType(TerminalNavigationPane), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('点击活动栏远程文件入口切到左侧连接面板并在编辑区打开页面', (WidgetTester tester) async {
     final ProviderContainer container = await pumpApp(tester);
     final GoRouter router = GoRouter.of(
@@ -644,6 +681,41 @@ void main() {
       container.read(workbenchTabsProvider).tabCount,
       2,
       reason: '重复点击不应新建标签',
+    );
+    expect(find.byType(RemoteFilesNavigationPane), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('点远程文件标签后左侧栏跟随回远程文件入口', (WidgetTester tester) async {
+    final ProviderContainer container = await pumpApp(tester);
+
+    await tester.tap(find.byTooltip('远程文件'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.byTooltip('笔记'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(container.read(desktopNavigationSectionProvider), AppRoutes.notes);
+    expect(find.byType(RemoteFilesNavigationPane), findsNothing);
+
+    final WorkbenchTab remoteTab = container
+        .read(workbenchTabsProvider)
+        .activeColumn!
+        .tabs
+        .firstWhere((WorkbenchTab tab) => tab.kind == WorkbenchTabKind.remoteFiles);
+    final Finder tabFinder = find.byWidgetPredicate(
+      (Widget widget) =>
+          widget is Tooltip && widget.message == remoteTab.title,
+    );
+    expect(tabFinder, findsWidgets);
+    await tester.tap(tabFinder.first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(
+      container.read(desktopNavigationSectionProvider),
+      AppRoutes.remoteFiles,
+      reason: '点远程文件标签后左侧栏回到远程文件入口',
     );
     expect(find.byType(RemoteFilesNavigationPane), findsOneWidget);
     expect(tester.takeException(), isNull);

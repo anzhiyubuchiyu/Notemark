@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
+import '../shell/desktop_navigation_controller.dart';
 import 'remote_connection.dart';
 import 'remote_connection_dialog.dart';
 import 'remote_connection_type_menu.dart';
@@ -23,8 +24,12 @@ abstract final class RemoteFilesLaunch {
   /// 打开或激活远程文件标签。
   ///
   /// 远端目录浏览属于工作台内容区，左侧列表只负责选连接：新建或选中连接后
-  /// 需要把编辑区切到 `/remote-files`；已经在远程文件标签上时保持不动。
+  /// 需要把编辑区切到 `/remote-files`，并让左侧栏回到远程文件入口；已经在
+  /// 远程文件标签上时只校正左侧入口。
   static void openWorkspace(BuildContext context) {
+    ProviderScope.containerOf(context, listen: false)
+        .read(desktopNavigationSectionProvider.notifier)
+        .select(AppRoutes.remoteFiles);
     final GoRouter? router = GoRouter.maybeOf(context);
     if (router != null && router.state.uri.path != AppRoutes.remoteFiles) {
       router.go(AppRoutes.remoteFiles);

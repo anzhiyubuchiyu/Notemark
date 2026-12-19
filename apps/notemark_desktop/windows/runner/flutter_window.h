@@ -33,11 +33,14 @@ class FlutterWindow : public Win32Window {
   UINT pending_char_scan_code_ = 0;
   bool pending_char_extended_ = false;
 
+  // 仅在 Flutter 终端持焦时过滤划词工具的模拟复制按键。
+  SimulatedCopyGate simulated_copy_gate_;
+  bool ShouldDropSimulatedCopy(UINT message, WPARAM wparam);
+
   // 键盘焦点在 FLUTTERVIEW 子窗口，不在顶层窗口。
   static LRESULT CALLBACK ViewProc(HWND hwnd, UINT message, WPARAM wparam,
                                    LPARAM lparam, UINT_PTR id,
                                    DWORD_PTR ref_data);
-  CopyShortcut copy_shortcut_;
 
   // The project to run.
   flutter::DartProject project_;

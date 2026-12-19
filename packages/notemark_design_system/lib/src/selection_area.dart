@@ -292,9 +292,14 @@ class _NotemarkSelectionAutoScrollState
   }
 
   void _stop() {
+    _pauseAutoScroll();
+    _pointer = -1;
+  }
+
+  // 拖离边缘只暂停滚动，仍需跟踪同一次拖选进入下一个滚动视口。
+  void _pauseAutoScroll() {
     _timer?.cancel();
     _timer = null;
-    _pointer = -1;
   }
 
   void _ensureTimer() {
@@ -329,6 +334,12 @@ class _NotemarkSelectionAutoScrollState
     for (final ScrollableState scrollable in candidates) {
       final Rect? viewport = _viewportOf(scrollable);
       if (viewport == null) continue;
+      // 详情有缩进，横向可从正文列拖入；纵向离开后不能再滚动这个详情。
+      // 外层列表仍允许拖出窗口后继续滚动。
+      if (scrollable != ancestor &&
+          (_position.dy < viewport.top || _position.dy >= viewport.bottom)) {
+        continue;
+      }
       final double delta = _edgeDeltaIn(viewport);
       if (delta == 0) continue;
       final ScrollPosition position = scrollable.position;
@@ -366,13 +377,13 @@ class _NotemarkSelectionAutoScrollState
   void _tick() {
     final ScrollableState? scrollable = _targetScrollable();
     if (scrollable == null) {
-      _stop();
+      _pauseAutoScroll();
       return;
     }
     final Rect? viewport = _viewportOf(scrollable);
     final double delta = viewport == null ? 0 : _edgeDeltaIn(viewport);
     if (delta == 0) {
-      _stop();
+      _pauseAutoScroll();
       return;
     }
     final ScrollPosition position = scrollable.position;
@@ -381,7 +392,7 @@ class _NotemarkSelectionAutoScrollState
       position.maxScrollExtent,
     );
     if (offset == position.pixels) {
-      _stop();
+      _pauseAutoScroll();
       return;
     }
     position.jumpTo(offset);

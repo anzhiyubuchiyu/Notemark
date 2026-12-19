@@ -17,6 +17,7 @@ class NotemarkBlockSelection extends StatefulWidget {
     super.key,
     required this.child,
     this.trailingNewline = true,
+    this.constrainToLine = false,
     this.registrar,
   });
 
@@ -24,6 +25,9 @@ class NotemarkBlockSelection extends StatefulWidget {
 
   /// 被选中时是否在复制内容末尾补换行。行内片段传 false。
   final bool trailingNewline;
+
+  /// 限高视口内，拖进短行外的空白仍按该行取点，不能跳到视口外的段首或段尾。
+  final bool constrainToLine;
 
   /// 显式指定这块挂到哪个选区注册器。
   ///
@@ -39,12 +43,14 @@ class NotemarkBlockSelection extends StatefulWidget {
 class _NotemarkBlockSelectionState extends State<NotemarkBlockSelection> {
   late final _BlockSelectionDelegate _delegate = _BlockSelectionDelegate(
     trailingNewline: widget.trailingNewline,
+    constrainToLine: widget.constrainToLine,
   );
 
   @override
   void didUpdateWidget(covariant NotemarkBlockSelection oldWidget) {
     super.didUpdateWidget(oldWidget);
     _delegate.trailingNewline = widget.trailingNewline;
+    _delegate.constrainToLine = widget.constrainToLine;
   }
 
   @override
@@ -127,9 +133,13 @@ mixin _VisibleTopOrderMixin on MultiSelectableSelectionContainerDelegate {
 /// 把子树的可复制内容聚成一块，并在末尾补换行。
 class _BlockSelectionDelegate extends StaticSelectionContainerDelegate
     with _VisibleTopOrderMixin {
-  _BlockSelectionDelegate({required this.trailingNewline});
+  _BlockSelectionDelegate({
+    required this.trailingNewline,
+    required this.constrainToLine,
+  });
 
   bool trailingNewline;
+  bool constrainToLine;
 
   /// 拖选越界死区：指针横向离开文字左右边界后，在这么多逻辑像素内仍按「当前
   /// 视觉行的行首/行尾」处理，越过这么多像素才交给框架吸附到整段首尾。
@@ -166,15 +176,18 @@ class _BlockSelectionDelegate extends StaticSelectionContainerDelegate
     return super.dispatchSelectionEventToChild(selectable, event);
   }
 
-  /// 指针落在文字左/右边界外但仍在死区内时，把横坐标夹回该行边缘；纵向保持不变，
-  /// 于是框架按真实坐标取到当前视觉行首/行尾，而不是整段首/尾。
+  /// 普通段落只在死区内收拢横坐标，限高视口内则始终按当前视觉行取点。
   Offset _clampIntoLineEdge(Selectable selectable, Offset global) {
     final Rect? rect = _globalTextRect(selectable);
     if (rect == null) return global;
-    if (global.dx < rect.left && global.dx >= rect.left - _edgeDeadZone) {
+    final keepLine =
+        constrainToLine && global.dy >= rect.top && global.dy < rect.bottom;
+    if (global.dx < rect.left &&
+        (keepLine || global.dx >= rect.left - _edgeDeadZone)) {
       return Offset(rect.left + 0.5, global.dy);
     }
-    if (global.dx > rect.right && global.dx <= rect.right + _edgeDeadZone) {
+    if (keepLine && global.dx >= rect.right ||
+        global.dx > rect.right && global.dx <= rect.right + _edgeDeadZone) {
       return Offset(rect.right - 0.5, global.dy);
     }
     return global;

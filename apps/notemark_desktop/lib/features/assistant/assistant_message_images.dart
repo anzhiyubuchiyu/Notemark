@@ -154,6 +154,7 @@ class AssistantMessageImages extends StatelessWidget {
     this.fit = BoxFit.contain,
     this.alignment = WrapAlignment.start,
     this.padding = const EdgeInsets.only(top: 8),
+    this.borderColor,
   });
 
   final List<AssistantImage> images;
@@ -169,6 +170,11 @@ class AssistantMessageImages extends StatelessWidget {
   final bool framed;
   final WrapAlignment alignment;
   final EdgeInsetsGeometry padding;
+
+  /// 缩略图外边框颜色；非空时在图片外侧描一圈边框（不覆盖图片本身）。
+  ///
+  /// 引导、用户消息等会话消息里的图片用它加上主题色外框，与正文区分。
+  final Color? borderColor;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -186,6 +192,7 @@ class AssistantMessageImages extends StatelessWidget {
             borderRadius: borderRadius,
             framed: framed,
             fit: fit,
+            borderColor: borderColor,
           ),
       ],
     ),
@@ -205,6 +212,7 @@ class _AssistantImageThumb extends StatefulWidget {
     required this.borderRadius,
     required this.framed,
     required this.fit,
+    this.borderColor,
   });
 
   final AssistantImage image;
@@ -213,6 +221,7 @@ class _AssistantImageThumb extends StatefulWidget {
   final double height;
   final double borderRadius;
   final BoxFit fit;
+  final Color? borderColor;
 
   @override
   State<_AssistantImageThumb> createState() => _AssistantImageThumbState();
@@ -287,13 +296,26 @@ class _AssistantImageThumbState extends State<_AssistantImageThumb> {
       child: SizedBox(width: width, height: height, child: content),
     );
     final enabled = bytes != null && bytes.isNotEmpty;
+    // 普通消息图片：在图片外侧描一圈主题色外边框（不盖住图片本身）。
+    Widget thumbPreview = preview;
+    final Color? borderColor = widget.borderColor;
+    if (!widget.framed && borderColor != null) {
+      thumbPreview = Container(
+        padding: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(widget.borderRadius + 2),
+          border: Border.all(color: borderColor, width: 1.5),
+        ),
+        child: preview,
+      );
+    }
     return Tooltip(
       message: name.isEmpty ? '放大图片' : name,
       child: !widget.framed
           ? InkWell(
               onTap: enabled ? () => _openViewer(context) : null,
               borderRadius: radius,
-              child: preview,
+              child: thumbPreview,
             )
           : NotemarkInteractive(
               enabled: enabled,

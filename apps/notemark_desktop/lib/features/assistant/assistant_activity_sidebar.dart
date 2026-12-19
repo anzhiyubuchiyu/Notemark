@@ -7,6 +7,7 @@ import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
+import '../shell/desktop_navigation_controller.dart';
 import '../terminal/terminal_providers.dart';
 import '../terminal/terminal_session.dart';
 import 'assistant_service.dart';
@@ -237,9 +238,12 @@ class _AssistantActivitySidebarState
     await _loadCommands();
   }
 
-  /// 打开 AI 发起的后台终端：选中会话并切到终端页。
+  /// 打开 AI 发起的后台终端：选中会话并切到终端页，左侧栏跟随到终端入口。
   void _openTerminal(TerminalSession session) {
     ref.read(terminalSessionsProvider.notifier).select(session.id);
+    ref
+        .read(desktopNavigationSectionProvider.notifier)
+        .select(AppRoutes.terminal);
     context.go(AppRoutes.terminal);
   }
 

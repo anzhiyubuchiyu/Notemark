@@ -710,6 +710,8 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
     );
   }
 
+  /// 表格底部横向拇指的悬停区与拖拽会话统一走 [NotemarkHorizontalThumb]，
+  /// 与编辑器表格、代码块共用同一套拖动交互。
   Widget _renderTable(
     BuildContext context,
     TableBlockNode block,

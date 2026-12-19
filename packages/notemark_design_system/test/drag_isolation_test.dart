@@ -133,11 +133,53 @@ void main() {
     await mouse.down(const Offset(200, 400));
     await tester.pump(const Duration(milliseconds: 250));
     expect(NotemarkDragSession.isDragging, isTrue);
+    expect(NotemarkDragSession.isSuppressing, isTrue, reason: '按下即进入悬停抑制');
     expect(exits.value, 0, reason: '按下不是离开：悬停中出现的操作入口不能被收起');
 
     await mouse.up();
     await tester.pumpAndSettle();
     expect(exits.value, 0, reason: '指针仍在本区域内，抬起后悬停继续');
+  });
+
+  testWidgets('按下即抑制悬停，松手恢复', (WidgetTester tester) async {
+    final ValueNotifier<int> enters = ValueNotifier<int>(0);
+    final ValueNotifier<int> exits = ValueNotifier<int>(0);
+    final ValueNotifier<double> resized = ValueNotifier<double>(0);
+    final ValueNotifier<bool> inkHovering = ValueNotifier<bool>(false);
+    addTearDown(enters.dispose);
+    addTearDown(exits.dispose);
+    addTearDown(resized.dispose);
+    addTearDown(inkHovering.dispose);
+
+    await tester.pumpWidget(
+      _app(
+        enters: enters,
+        exits: exits,
+        resized: resized,
+        inkHovering: inkHovering,
+      ),
+    );
+
+    final TestGesture mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.addPointer(location: const Offset(200, 400));
+    await tester.pumpAndSettle();
+    expect(enters.value, 1, reason: '先正常进入一次');
+
+    // 按下后不移动：立即进入抑制态，悬停反馈被压掉。
+    await mouse.down(const Offset(200, 400));
+    await tester.pump();
+    expect(NotemarkDragSession.isSuppressing, isTrue, reason: '按下即抑制');
+
+    // 拖动途中进入另一个区域：onEnter 不应触发。
+    await mouse.moveTo(const Offset(30, 30));
+    await tester.pump();
+    expect(enters.value, 1, reason: '按下拖动期间划过区域不应触发 onEnter');
+
+    await mouse.up();
+    await tester.pumpAndSettle();
+    expect(NotemarkDragSession.isSuppressing, isFalse, reason: '松手恢复悬停');
   });
 
   testWidgets('拖拽中进入的悬停区在松手后补发进入', (WidgetTester tester) async {
@@ -208,14 +250,12 @@ void main() {
     await mouse.down(const Offset(200, 400));
     await tester.pump();
 
-    // 拖动中把指针移出本区域：高亮立刻收起，松手后不再重复补发离开。
+    // 按下拖动中把指针移出本区域：按下前的高亮收起，松手后补发一次离开。
     await mouse.moveTo(const Offset(30, 30));
     await tester.pump();
-    expect(exits.value, 1, reason: '离开目标区时收起按下前的高亮');
-
     await mouse.up();
     await tester.pumpAndSettle();
-    expect(exits.value, 1, reason: '松手后不重复补发离开');
+    expect(exits.value, 1, reason: '松手后补发一次离开，收起按下前的高亮');
   });
 
   testWidgets('漏写 endDrag 时指针抬起也会清掉会话', (WidgetTester tester) async {
@@ -311,8 +351,8 @@ void main() {
     await tester.pump();
     expect(
       readHoverColor(),
-      const Color(0x22000000),
-      reason: '只按下还没拖动，不切换抑制主题',
+      Colors.transparent,
+      reason: '按下即进入悬停抑制：拖动中划过控件不应闪出悬停底色',
     );
 
     await mouse.moveTo(const Offset(130, 100));

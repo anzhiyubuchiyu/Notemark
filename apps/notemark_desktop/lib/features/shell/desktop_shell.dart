@@ -198,8 +198,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   void _activateTab(WorkbenchTab tab) {
     ref.read(workbenchTabsProvider.notifier).activateTab(tab.id);
-    // 仅 AGENT 会话标签让左侧栏跟随到会话列表；其它内容标签不驱动左侧导航域。
-    if (tab.kind == WorkbenchTabKind.assistant) {
+    // 终端与远程文件标签激活时左侧栏跟随到各自入口；其它内容标签不驱动
+    // 左侧导航域。
+    if (tab.kind == WorkbenchTabKind.terminal ||
+        tab.kind == WorkbenchTabKind.remoteFiles) {
       ref
           .read(desktopNavigationSectionProvider.notifier)
           .select(DesktopDestinations.sectionFor(tab.path));
@@ -488,15 +490,19 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           return;
         }
         _hubRoutePath = null;
-        // 仅 AGENT 会话标签让左侧栏跟随到会话列表；其它内容标签不驱动左侧导航域，
+        // 终端、远程文件与会话等直达内容路由激活时，左侧栏跟随到它所属的
+        // 入口；笔记、知识库、待办、本地文件等内容标签不驱动左侧导航域，
         // 左侧入口保持用户从活动栏或枢纽路由选定的值。
         final List<String> segments = uri.pathSegments;
-        if (segments.isNotEmpty &&
+        final bool terminalOrRemote = uri.path == AppRoutes.terminal ||
+            uri.path == AppRoutes.remoteFiles;
+        final bool conversation = segments.isNotEmpty &&
             (segments.first == 'conversations' ||
-                segments.first == 'ai-remote')) {
+                segments.first == 'ai-remote');
+        if (terminalOrRemote || conversation) {
           ref
               .read(desktopNavigationSectionProvider.notifier)
-              .select(AppRoutes.conversations);
+              .select(DesktopDestinations.sectionFor(uri.path));
         }
         ref.read(workbenchTabsProvider.notifier).openPath(path);
       } finally {

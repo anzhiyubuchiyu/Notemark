@@ -845,6 +845,68 @@ void main() {
     );
   });
 
+  testWidgets('Windows 只在可见终端持有主焦点时拦截划词软件的复制键', (tester) async {
+    final session = _RecordingSession();
+    addTearDown(session.dispose);
+    const channel = BasicMessageChannel<Object?>(
+      'notemark/terminalFocus',
+      StandardMessageCodec(),
+    );
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final focus = <bool>[];
+    messenger.setMockDecodedMessageHandler(channel, (value) async {
+      focus.add(value! as bool);
+      return null;
+    });
+    addTearDown(() => messenger.setMockDecodedMessageHandler(channel, null));
+    final calls = recordChannel(tester, SystemChannels.platform);
+    Widget view(bool selected) => Scaffold(
+      body: Column(
+        children: [
+          Expanded(
+            child: TerminalView(session: session, selected: selected),
+          ),
+          const NotemarkSelectionArea(child: Text('ordinary page')),
+        ],
+      ),
+    );
+    await pumpSurface(tester, view(true));
+    await tester.pump();
+    final ime = tester.widget<TerminalImeClient>(
+      find.byType(TerminalImeClient),
+    );
+    expect(ime.focusNode.hasPrimaryFocus, isTrue);
+
+    final rect = tester.getRect(find.text('ordinary page'));
+    final mouse = await tester.startGesture(
+      rect.centerLeft + const Offset(1, 0),
+      kind: ui.PointerDeviceKind.mouse,
+    );
+    await mouse.moveTo(rect.centerRight - const Offset(1, 0));
+    await mouse.up();
+    await tester.pump();
+    expect(ime.focusNode.hasPrimaryFocus, isFalse);
+    expect(focus, [true, false], reason: '终端仍挂载时，其他区域也应能划词');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    final writes = calls.where((call) => call.method == 'Clipboard.setData');
+    expect(writes.single.arguments['text'], 'ordinary page');
+    expect(session.bytes, isEmpty);
+
+    await tester.tapAt(const Offset(40, 14), kind: ui.PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(focus.last, isTrue);
+    await tester.pumpWidget(harness(view(false)));
+    expect(focus.last, isFalse, reason: '隐藏的终端不能拦截复制');
+    await tester.pumpWidget(harness(view(true)));
+    await tester.pump();
+    expect(focus.last, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(focus.last, isFalse, reason: '关闭终端时解除拦截');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets('Windows 终端拖选供系统读取，复制不发送中断，取消选区后 Ctrl+C 保持中断', (tester) async {
     final session = _RecordingSession();
     final calls = recordChannel(tester, SystemChannels.platform);
@@ -885,6 +947,55 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     expect(session.bytes, [0x03]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    session.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('终端右键选区弹出复制菜单，点选后才写入剪贴板；选区外右键收起选区', (tester) async {
+    final session = _RecordingSession();
+    final calls = recordChannel(tester, SystemChannels.platform);
+    await pumpSurface(tester, Scaffold(body: TerminalView(session: session)));
+    session.output('alpha');
+    await tester.pump();
+    final mouse = await tester.startGesture(
+      const Offset(11, 14),
+      kind: ui.PointerDeviceKind.mouse,
+    );
+    await mouse.moveTo(const Offset(100, 14));
+    await mouse.up();
+    await tester.pump();
+    final writes = calls.where((call) => call.method == 'Clipboard.setData');
+    expect(writes, isEmpty, reason: '拖选本身不复制');
+
+    await tester.tapAt(
+      const Offset(40, 14),
+      kind: ui.PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('复制'), findsOneWidget);
+    expect(writes, isEmpty, reason: '仅弹出菜单不复制');
+    await tester.tap(find.text('复制'));
+    await tester.pumpAndSettle();
+    expect(writes.single.arguments['text'].trim(), 'alpha');
+    expect(find.text('复制'), findsNothing);
+
+    final selected = find.semantics.byPredicate(
+      (n) =>
+          n.flagsCollection.isTextField &&
+          n.flagsCollection.isFocused == ui.Tristate.isTrue &&
+          n.textSelection?.isCollapsed == false,
+    );
+    expect(selected, findsOne, reason: '复制后选区仍在');
+    await tester.tapAt(
+      const Offset(300, 14),
+      kind: ui.PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('复制'), findsNothing, reason: '选区外右键不弹菜单');
+    expect(selected, findsNothing, reason: '选区外右键收起选区');
+    expect(writes, hasLength(1));
     await tester.pumpWidget(const SizedBox.shrink());
     session.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));

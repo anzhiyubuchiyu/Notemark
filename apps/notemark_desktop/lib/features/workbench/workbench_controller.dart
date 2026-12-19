@@ -252,7 +252,8 @@ class WorkbenchTabsController extends Notifier<WorkbenchSession> {
   /// 在当前活动栏打开路径；任意栏已有同路径标签时激活该标签。
   ///
   /// 知识库、笔记与本地文件根列表属于左侧导航，只切换导航域，不生成标签；
-  /// `/files?path=...` 这类具体文件内容仍然作为标签打开。
+  /// `/files?path=...` 这类具体文件内容仍然作为标签打开。终端与远程文件标签
+  /// 打开或激活时，左侧栏跟随到各自入口。
   void openPath(String path, {String? title, String? groupId}) {
     final String normalized = _normalizePath(path);
     if (DesktopDestinations.isHubLocation(normalized)) {
@@ -279,6 +280,13 @@ class WorkbenchTabsController extends Notifier<WorkbenchSession> {
           activeColumnId: candidate.id,
         ),
       );
+      final WorkbenchTabKind kind = WorkbenchTabKind.fromPath(normalized);
+      if (kind == WorkbenchTabKind.terminal ||
+          kind == WorkbenchTabKind.remoteFiles) {
+        ref
+            .read(desktopNavigationSectionProvider.notifier)
+            .select(DesktopDestinations.sectionFor(normalized));
+      }
       return;
     }
 
@@ -321,6 +329,12 @@ class WorkbenchTabsController extends Notifier<WorkbenchSession> {
     _commit(
       _withColumn(state, column.copyWith(tabs: tabs, activeTabId: tab.id)),
     );
+    if (kind == WorkbenchTabKind.terminal ||
+        kind == WorkbenchTabKind.remoteFiles) {
+      ref
+          .read(desktopNavigationSectionProvider.notifier)
+          .select(DesktopDestinations.sectionFor(normalized));
+    }
   }
 
   void activateTab(String tabId) {

@@ -807,8 +807,10 @@ class _TabChip extends ConsumerWidget {
 
   void _activate(BuildContext context, WidgetRef ref) {
     ref.read(workbenchTabsProvider.notifier).activateTab(tab.id);
-    // 仅 AGENT 会话标签让左侧栏跟随到会话列表；其它内容标签不驱动左侧导航域。
-    if (tab.kind == WorkbenchTabKind.assistant) {
+    // 终端与远程文件标签激活时左侧栏跟随到各自入口；笔记、知识库、待办、
+    // 本地文件等内容标签不驱动左侧导航域。
+    if (tab.kind == WorkbenchTabKind.terminal ||
+        tab.kind == WorkbenchTabKind.remoteFiles) {
       ref
           .read(desktopNavigationSectionProvider.notifier)
           .select(DesktopDestinations.sectionFor(tab.path));

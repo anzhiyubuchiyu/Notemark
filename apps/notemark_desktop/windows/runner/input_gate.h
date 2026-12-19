@@ -3,50 +3,68 @@
 
 #include <windows.h>
 
-// 外部划词工具注入的 Ctrl+C 使用等价的 Ctrl+Insert。它走正常复制逻辑，
-// 在终端没有选区时也不会被解释为中断。来源未知或硬件按键保留原行为。
-class CopyShortcut {
+// 仅终端持焦时拦截划词工具模拟的复制，避免触发复制提示或把 Ctrl+C
+// 当作中断发给终端。其他区域需要这些按键来提供选中文字。
+class SimulatedCopyGate {
  public:
-  enum class Action { kPass, kInsert, kConsume };
+  void SetTerminalFocused(bool focused) {
+    terminal_focused_ = focused;
+    if (!focused) Reset();
+  }
 
-  Action Translate(UINT message, WPARAM key, bool injected_ctrl_only) {
+  bool ShouldDrop(UINT message, WPARAM wparam, bool control_down,
+                  bool injected) {
+    if (!terminal_focused_) return false;
     switch (message) {
       case WM_KEYDOWN:
-      case WM_SYSKEYDOWN:
-        pending_etx_ = false;
-        if (key == 'C') {
-          remapped_ = message == WM_KEYDOWN && injected_ctrl_only;
-          pending_etx_ = remapped_;
-          if (remapped_) return Action::kInsert;
-        }
-        break;
+      case WM_SYSKEYDOWN: {
+        if (!injected || !control_down) return false;
+        const WPARAM key = CopyKey(wparam);
+        if (key == 0) return false;
+        pending_keyup_ = key;
+        awaiting_etx_ = key == 'C';
+        return true;
+      }
       case WM_CHAR:
-      case WM_SYSCHAR:
-        // TranslateMessage 已经按原键生成了 ETX，只消费这一条控制字符。
-        if (pending_etx_) {
-          pending_etx_ = false;
-          if (key == 0x03) return Action::kConsume;
+      case WM_SYSCHAR: {
+        if (awaiting_etx_ && (wparam & 0xFFFF) == 0x03) {
+          awaiting_etx_ = false;
+          return true;
         }
-        break;
+        // 这次按键没有产生预期的 ETX（例如布局变化）；后续字符不能误伤。
+        awaiting_etx_ = false;
+        return false;
+      }
       case WM_KEYUP:
-      case WM_SYSKEYUP:
-        // Ctrl 可能先于 C 抬起，配对不能再依赖修饰键状态。
-        if (key == 'C' && remapped_) {
-          remapped_ = false;
-          return Action::kInsert;
+      case WM_SYSKEYUP: {
+        const WPARAM key = CopyKey(wparam);
+        if (pending_keyup_ != 0 && key == pending_keyup_) {
+          Reset();
+          return true;
         }
-        break;
+        return false;
+      }
       case WM_KILLFOCUS:
-        remapped_ = false;
-        pending_etx_ = false;
-        break;
+        Reset();
+        return false;
+      default:
+        return false;
     }
-    return Action::kPass;
   }
 
  private:
-  bool remapped_ = false;
-  bool pending_etx_ = false;
+  void Reset() {
+    pending_keyup_ = 0;
+    awaiting_etx_ = false;
+  }
+
+  static WPARAM CopyKey(WPARAM wparam) {
+    return wparam == 'C' || wparam == VK_INSERT ? wparam : 0;
+  }
+
+  bool terminal_focused_ = false;
+  WPARAM pending_keyup_ = 0;
+  bool awaiting_etx_ = false;
 };
 
 #endif  // RUNNER_INPUT_GATE_H_

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
+import '../shell/desktop_navigation_controller.dart';
 import 'ssh_connection_dialog.dart';
 import 'ssh_hosts.dart';
 import 'terminal_kind.dart';
@@ -24,8 +25,12 @@ abstract final class TerminalLaunch {
   /// 打开或激活终端标签。
   ///
   /// 终端画面属于工作台内容区，左侧列表只负责选会话：新建或选中会话后
-  /// 需要把编辑区切到 `/terminal`；已经在终端标签上时保持不动。
+  /// 需要把编辑区切到 `/terminal`，并让左侧栏回到终端入口；已经在终端
+  /// 标签上时只校正左侧入口。
   static void openWorkspace(BuildContext context) {
+    ProviderScope.containerOf(context, listen: false)
+        .read(desktopNavigationSectionProvider.notifier)
+        .select(AppRoutes.terminal);
     final GoRouter? router = GoRouter.maybeOf(context);
     if (router != null && router.state.uri.path != AppRoutes.terminal) {
       router.go(AppRoutes.terminal);

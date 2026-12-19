@@ -14,10 +14,10 @@ import 'package:flutter/services.dart'
 /// 拇指、分栏手柄、标签、滑杆或按住拖选正文时，指针划过的每个 `MouseRegion`、
 /// `InkWell` 悬停高亮与悬停光标都会跟着变，像拖着一条线在捅沿途控件。
 ///
-/// 只有「确实在拖」时才抑制：按下本身不算，指针移动超过 3 逻辑像素或显式
-/// 拖拽源报到后进入抑制态。这样单击悬停才出现的操作入口（标签关闭、行操作、
-/// 悬停徽标等）不会被按下的瞬间收起，抬手点击仍然命中；正在进行的拖选手势
-/// 也不会因为按下瞬间换上另一套主题而被打断。
+/// 指针一按下就进入抑制态：拖选、拖滚动条、拖标签都从按下那一刻开始，拖选
+/// 开始后鼠标划过的位置不应再触发任何悬停反馈（onEnter / onHover / 悬停底色）。
+/// 只按下未拖动时只收起提示，悬停高亮在松手后恢复；操作入口不会在按下瞬间
+/// 被收起，抬手点击仍然命中。
 ///
 /// 抑制由 [notemarkHoverFreeTheme] 完成：抑制期间用一份把悬停反馈全部压成
 /// 静止态的主题数据重建子树，框架控件、自绘控件与提示一起失效；悬停区
@@ -38,7 +38,11 @@ abstract final class NotemarkDragSession {
   static bool get isDragging => _held > 0 || _drags > 0;
 
   /// 当前是否处于需要屏蔽悬停的拖动状态。
-  static bool get isSuppressing => _drags > 0 || (_held > 0 && _moved);
+  ///
+  /// 指针一按下就算：拖选、拖滚动条、拖标签都从按下那一刻开始，拖选开始后
+  /// 鼠标划过的位置不应再触发任何悬停反馈（onEnter / onHover / 悬停底色）。
+  /// 只按下未拖动时收起悬停提示，悬停高亮在松手后恢复。
+  static bool get isSuppressing => _held > 0 || _drags > 0;
 
   /// 监听会话状态变化；返回取消订阅的闭包。
   ///
@@ -201,12 +205,12 @@ class NotemarkDragScope extends StatefulWidget {
 }
 
 class _NotemarkDragScopeState extends State<NotemarkDragScope> {
-  /// 每个按下指针的起点：移动超过判定阈值才算拖动。
+  /// 每个按下指针的起点：移动超过判定阈值后按显式拖拽计入会话。
   final Map<int, Offset> _downPositions = <int, Offset>{};
   late final VoidCallback _unsubscribe;
   bool _suppressing = false;
 
-  /// 按住后超过这个距离才进入抑制；鼠标滑动几个像素不算拖动。
+  /// 移动超过这个距离后进入显式拖拽态（与按下时即进入的抑制态叠加）。
   static const double _movedThreshold = 3;
 
   @override
@@ -380,9 +384,8 @@ class _NotemarkHoverRegionState extends State<NotemarkHoverRegion> {
 /// 拖拽判定区：区域内按下后一旦移动就按显式拖拽计入会话。
 ///
 /// 用于拖动行为由框架内部识别器处理、没有对外回调的区域——典型是 [Scrollbar]
-/// 的拇指拖动。按下本身由 [NotemarkDragScope] 计入按住会话，这里补的是
-/// 「确实在拖」的精确覆盖：滚动条拖动不经过应用根的移动距离判断，要在第一个
-/// 移动事件就进入抑制，否则拇指拖动会先亮起沿途悬停再被盖住。
+/// 的拇指拖动。按下本身已由 [NotemarkDragScope] 计入按住会话，这里补的是
+/// 「确实在拖」的显式计数，让拖拽源的开始/结束可嵌套、可单独统计。
 class NotemarkDragSensor extends StatefulWidget {
   const NotemarkDragSensor({super.key, required this.child});
 

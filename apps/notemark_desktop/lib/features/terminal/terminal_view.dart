@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -49,6 +50,13 @@ class _TerminalViewState extends State<TerminalView>
   static const double _fontSize = 13;
   static const double _padding = 10;
 
+  // 同一窗口中可能有多个常驻终端，只有当前持焦者能解除自己的拦截。
+  static const _terminalFocus = BasicMessageChannel<Object?>(
+    'notemark/terminalFocus',
+    StandardMessageCodec(),
+  );
+  static FocusNode? _terminalFocusOwner;
+
   final ScrollController _scroll = ScrollController();
   final _horizontal = ScrollController(keepScrollOffset: false);
   final FocusNode _imeFocus = FocusNode(debugLabel: 'terminal-ime');
@@ -82,6 +90,7 @@ class _TerminalViewState extends State<TerminalView>
   Uri? _hovered;
   _PinnedCell? _pressCell;
   int? _pressedButton;
+  Offset? _secondaryTapLocal;
   _Cell? _lastReportedCell;
   int? _pointer;
   final GlobalKey _surfaceKey = GlobalKey();
@@ -190,8 +199,8 @@ class _TerminalViewState extends State<TerminalView>
     if (_reportedVisible != visible) {
       _reportedVisible = visible;
       widget.session.setVisible(visible);
-      _syncFocus();
     }
+    _syncFocus();
     if (!visible) {
       _cancelResize();
       _focusEpoch++;
@@ -220,11 +229,17 @@ class _TerminalViewState extends State<TerminalView>
   }
 
   void _syncFocus() {
+    final focused = _focused;
+    // Windows 划词软件模拟的 Ctrl+C 只应在终端内被过滤，与 PTY 焦点上报无关。
+    if (defaultTargetPlatform == TargetPlatform.windows &&
+        focused != (_terminalFocusOwner == _imeFocus)) {
+      _terminalFocusOwner = focused ? _imeFocus : null;
+      unawaited(_terminalFocus.send(focused));
+    }
     if (!widget.session.acceptsUserInput || !_screen.reportFocus) {
       _reportedFocus = null;
       return;
     }
-    final focused = _focused;
     if (_reportedFocus == focused) return;
     if (focused || _reportedFocus == true) {
       widget.session.writeBytes([27, 91, focused ? 73 : 79]);
@@ -557,16 +572,46 @@ class _TerminalViewState extends State<TerminalView>
     _jumpToBottom();
   }
 
+  /// 选区的右键菜单：只提供复制，不改选区也不移动光标。
+  Future<void> _showSelectionMenu(Offset globalPosition) async {
+    final OverlayState? overlay = Overlay.maybeOf(context);
+    final RenderBox? overlayBox =
+        overlay?.context.findRenderObject() as RenderBox?;
+    if (overlay == null || overlayBox == null) return;
+    final Offset anchor = overlayBox.globalToLocal(globalPosition);
+    final String? action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        anchor.dx,
+        anchor.dy,
+        overlayBox.size.width - anchor.dx,
+        overlayBox.size.height - anchor.dy,
+      ),
+      items: const <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(
+          value: 'copy',
+          height: 34,
+          child: Text('复制'),
+        ),
+      ],
+    );
+    if (!mounted || action != 'copy') return;
+    await _copySelection();
+  }
+
   Future<void> _copySelection() async {
     final String text = _selectionText();
     if (text.isEmpty) {
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
       NotemarkToast.show(context, '先拖选要复制的文本。');
       return;
     }
-    await Clipboard.setData(ClipboardData(text: text));
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } on PlatformException {
+      if (mounted) NotemarkToast.show(context, '剪贴板写入失败');
+      return;
+    }
     if (mounted) {
       NotemarkToast.show(
         context,
@@ -650,6 +695,7 @@ class _TerminalViewState extends State<TerminalView>
     _pointer = null;
     _pressedButton = null;
     _pressCell = null;
+    _secondaryTapLocal = null;
     _lastReportedCell = null;
   }
 
@@ -680,6 +726,14 @@ class _TerminalViewState extends State<TerminalView>
       unawaited(_openLink(link));
       return;
     }
+    // 右键落在已有选区上：保留选区，抬起后弹出复制菜单；点在选区外按普通点击收起。
+    if (event.buttons & kSecondaryButton != 0 &&
+        !HardwareKeyboard.instance.isShiftPressed &&
+        _selectionContains(cell)) {
+      _pointer = event.pointer;
+      _secondaryTapLocal = event.localPosition;
+      return;
+    }
     _pointer = event.pointer;
     if (_selection != null) setState(() => _selection = null);
     if (event.kind == PointerDeviceKind.mouse && _canReport(cell)) {
@@ -699,6 +753,17 @@ class _TerminalViewState extends State<TerminalView>
     }
   }
 
+  bool _selectionContains(_Cell cell) {
+    final selection = _normalizedSelection;
+    if (selection == null) return false;
+    final start = selection.start;
+    final end = selection.end;
+    if (cell.row < start.row || cell.row > end.row) return false;
+    if (cell.row == start.row && cell.column < start.column) return false;
+    if (cell.row == end.row && cell.column > end.column) return false;
+    return true;
+  }
+
   void _onMove(PointerMoveEvent event) {
     if (event.pointer != _pointer) return;
     final cell = _cellAt(event.localPosition);
@@ -714,6 +779,12 @@ class _TerminalViewState extends State<TerminalView>
 
   void _onUp(PointerEvent event) {
     if (event.pointer != _pointer) return;
+    if (_secondaryTapLocal != null) {
+      final bool cancelled = event is PointerCancelEvent;
+      _resetPointer();
+      if (!cancelled) unawaited(_showSelectionMenu(event.position));
+      return;
+    }
     if (_pressedButton case final button?) {
       _report(
         _cellAt(event.localPosition),

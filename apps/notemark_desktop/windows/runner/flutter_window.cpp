@@ -1,11 +1,15 @@
 #include "flutter_window.h"
 
 #include <commctrl.h>
+#include <flutter/basic_message_channel.h>
+#include <flutter/standard_message_codec.h>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
 
 namespace {
+
+constexpr char kTerminalFocusChannel[] = "notemark/terminalFocus";
 
 // 这些虚拟键在真实键盘上属于扩展键（lParam 第 24 位为 1），但
 // MapVirtualKeyEx 的 MAPVK_VK_TO_VSC_EX 在部分键盘布局下不会标出 0xE0 前缀，
@@ -113,6 +117,17 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   SetChildContent(view);
+  // 所有页面共用同一个 HWND，实际接收键盘事件的控件由 Flutter 决定。
+  flutter::BasicMessageChannel<> terminal_focus(
+      flutter_controller_->engine()->messenger(), kTerminalFocusChannel,
+      &flutter::StandardMessageCodec::GetInstance());
+  terminal_focus.SetMessageHandler(
+      [this](const flutter::EncodableValue& message, const auto& reply) {
+        const auto* focused = std::get_if<bool>(&message);
+        simulated_copy_gate_.SetTerminalFocused(focused && *focused);
+        reply(flutter::EncodableValue());
+      });
+
   // 剪贴板写入通道：一次原子写入纯文本与 HTML（见 clipboard_writer.h）。
   clipboard_writer_ = std::make_unique<ClipboardWriter>(
       flutter_controller_->engine()->messenger(), view);
@@ -131,9 +146,11 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   clipboard_writer_ = nullptr;
-  if (flutter_controller_) {
-    flutter_controller_ = nullptr;
+  if (flutter_controller_ && flutter_controller_->engine()) {
+    flutter_controller_->engine()->messenger()->SetMessageHandler(
+        kTerminalFocusChannel, nullptr);
   }
+  flutter_controller_ = nullptr;
 
   Win32Window::OnDestroy();
 }
@@ -209,6 +226,21 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
 }
 
+bool FlutterWindow::ShouldDropSimulatedCopy(UINT const message,
+                                            WPARAM const wparam) {
+  const bool copy_key_down = message == WM_KEYDOWN &&
+                             (wparam == 'C' || wparam == VK_INSERT);
+  const bool control_only = copy_key_down && ::GetKeyState(VK_CONTROL) < 0 &&
+                            ::GetKeyState(VK_SHIFT) >= 0 &&
+                            ::GetKeyState(VK_MENU) >= 0 &&
+                            ::GetKeyState(VK_LWIN) >= 0 &&
+                            ::GetKeyState(VK_RWIN) >= 0;
+  INPUT_MESSAGE_SOURCE source = {};
+  const bool injected = control_only && ::GetCurrentInputMessageSource(&source) &&
+                        source.originId == IMO_INJECTED;
+  return simulated_copy_gate_.ShouldDrop(message, wparam, control_only, injected);
+}
+
 LRESULT CALLBACK FlutterWindow::ViewProc(HWND hwnd, UINT message, WPARAM wparam,
                                          LPARAM lparam, UINT_PTR id,
                                          DWORD_PTR ref_data) {
@@ -218,21 +250,7 @@ LRESULT CALLBACK FlutterWindow::ViewProc(HWND hwnd, UINT message, WPARAM wparam,
   if ((message >= WM_KEYFIRST && message <= WM_KEYLAST) ||
       message == WM_KILLFOCUS) {
     auto* self = reinterpret_cast<FlutterWindow*>(ref_data);
-    INPUT_MESSAGE_SOURCE source = {};
-    const bool injected_ctrl_only =
-        message == WM_KEYDOWN && wparam == 'C' &&
-        ::GetCurrentInputMessageSource(&source) &&
-        source.originId == IMO_INJECTED && ::GetKeyState(VK_CONTROL) < 0 &&
-        ::GetKeyState(VK_SHIFT) >= 0 && ::GetKeyState(VK_MENU) >= 0 &&
-        ::GetKeyState(VK_LWIN) >= 0 && ::GetKeyState(VK_RWIN) >= 0;
-    const auto action = self->copy_shortcut_.Translate(message, wparam,
-                                                        injected_ctrl_only);
-    if (action == CopyShortcut::Action::kConsume) return 0;
-    if (action == CopyShortcut::Action::kInsert) {
-      // 物理键与逻辑键必须一致；清掉 C 的扫描码和扩展位，按 Insert 重算。
-      wparam = VK_INSERT;
-      lparam &= ~static_cast<LPARAM>(0x01FF0000);
-    }
+    if (self->ShouldDropSimulatedCopy(message, wparam)) return 0;
     lparam = self->NormalizeKeyboardMessage(message, wparam, lparam);
   }
   return ::DefSubclassProc(hwnd, message, wparam, lparam);

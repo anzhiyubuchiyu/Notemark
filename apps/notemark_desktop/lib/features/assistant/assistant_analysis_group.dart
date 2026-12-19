@@ -957,10 +957,20 @@ class _ReasoningTextState extends State<_ReasoningText> {
     _reset();
   }
 
+  // 选区容器按 Text 的布局矩形夹取端点，宽度须贴合文字而非整列留白。
+  Widget _paragraph(String text) => Align(
+    alignment: AlignmentDirectional.topStart,
+    child: Text(
+      text,
+      style: widget.style,
+      textWidthBasis: TextWidthBasis.longestLine,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     if (widget.text.length <= _target) {
-      return Text(widget.text, style: widget.style);
+      return _paragraph(widget.text);
     }
     final style = DefaultTextStyle.of(context).style.merge(widget.style);
     final direction = Directionality.of(context);
@@ -1006,19 +1016,20 @@ class _ReasoningTextState extends State<_ReasoningText> {
             RepaintBoundary(
               child: NotemarkBlockSelection(
                 trailingNewline: newline,
-                child: Text(sample.substring(0, end), style: widget.style),
+                constrainToLine: true,
+                child: _paragraph(sample.substring(0, end)),
               ),
             ),
           );
           _tailStart += end + (newline ? 1 : 0);
         }
-        if (_parts.isEmpty) return Text(text, style: widget.style);
+        if (_parts.isEmpty) return _paragraph(text);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             ..._parts,
-            Text(text.substring(_tailStart), style: widget.style),
+            _paragraph(text.substring(_tailStart)),
           ],
         );
       },

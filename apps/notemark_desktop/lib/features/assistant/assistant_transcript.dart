@@ -98,6 +98,7 @@ class AssistantUserMessageBubble extends StatelessWidget {
               thumbWidth: 96,
               thumbHeight: 96,
               borderRadius: 14,
+              borderColor: scheme.primary,
               alignment: WrapAlignment.end,
               padding: const EdgeInsets.only(top: AppSpacing.sm, bottom: 6),
             ),
@@ -926,6 +927,7 @@ class AssistantAttachmentPreviewStripState
                       thumbHeight: assistantAttachmentThumbSize,
                       borderRadius: 14,
                       fit: BoxFit.cover,
+                      borderColor: scheme.primary,
                       padding: EdgeInsets.zero,
                     ),
                   );

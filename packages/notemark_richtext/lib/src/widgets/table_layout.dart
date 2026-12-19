@@ -746,7 +746,8 @@ class NotemarkHorizontalThumb extends StatelessWidget {
               ),
               width: thumbWidth,
               height: AppScrollbar.thickness,
-              child: MouseRegion(
+              // 悬停区与拖拽会话共用：拖动中光标回落，不因划过的位置变化。
+              child: NotemarkHoverRegion(
                 cursor: dragging
                     ? SystemMouseCursors.grabbing
                     : SystemMouseCursors.grab,
