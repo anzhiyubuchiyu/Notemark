@@ -60,6 +60,21 @@ TextField _field(WidgetTester tester, int row, int column) =>
 TextSelection _selection(WidgetTester tester, int row, int column) =>
     _field(tester, row, column).controller!.selection;
 
+WidgetStatesController _rowButtonStates(WidgetTester tester) => tester
+    .widget<InkWell>(
+      find.ancestor(of: find.text('行'), matching: find.byType(InkWell)).first,
+    )
+    .statesController!;
+
+bool _isCellHovered(WidgetTester tester, int row, int column) => tester
+    .widget<InputDecorator>(
+      find.descendant(
+        of: _cell(row, column),
+        matching: find.byType(InputDecorator),
+      ),
+    )
+    .isHovering;
+
 List<String?> _captureClipboard() {
   final List<String?> written = <String?>[];
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -240,6 +255,72 @@ void main() {
       greaterThan(0),
       reason: '光标要落在点中的字符位置，而不是被拽到格首',
     );
+  });
+
+  testWidgets('编辑：格内拖选经过表格按钮不触发悬停，松开后可悬停和点击', (tester) async {
+    final controller = _controller();
+    await tester.pumpWidget(
+      NotemarkDragScope(child: _page(controller, readOnly: false)),
+    );
+    await tester.pumpAndSettle();
+    final states = _rowButtonStates(tester);
+    final target = tester.getCenter(find.text('行'));
+    final drag = await tester.startGesture(
+      tester.getRect(_cell(0, 0)).centerLeft + const Offset(14, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await drag.moveTo(tester.getCenter(_cell(0, 1)));
+    await tester.pump();
+    expect(_isCellHovered(tester, 0, 1), isFalse);
+    await drag.moveTo(target);
+    await tester.pump();
+    expect(states.value, isNot(contains(WidgetState.hovered)));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(_selection(tester, 0, 1).isCollapsed, isFalse);
+    expect(states.value, contains(WidgetState.hovered));
+    await drag.down(target);
+    await tester.pump();
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(_cell(2, 0), findsOneWidget);
+  });
+
+  testWidgets('编辑：从正文快速拖进表格不触发按钮悬停，取消后输入框恢复悬停', (tester) async {
+    final controller = NotemarkRichTextController(
+      document: RichTextDocument.of([
+        TextBlockNode(
+          id: 'p',
+          inlines: const [InlineNode(text: '上方正文')],
+        ),
+        TableBlockNode(id: 'tb', table: _table()),
+      ]),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(_page(controller, readOnly: false));
+    await tester.pumpAndSettle();
+    final states = _rowButtonStates(tester);
+    bool entered = false;
+    states.addListener(() {
+      if (states.value.contains(WidgetState.hovered)) entered = true;
+    });
+    final drag = await tester.startGesture(
+      tester.getRect(find.byType(TextField).first).centerLeft +
+          const Offset(10, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    // 按下与首次移动之间不保证有一帧重建，不能先触发进入事件再撤回。
+    await drag.moveTo(tester.getCenter(find.text('行')));
+    await drag.moveTo(tester.getCenter(_cell(0, 0)));
+    await tester.pump();
+    expect(entered, isFalse);
+    expect(_isCellHovered(tester, 0, 0), isFalse);
+    expect(controller.selectedText(), contains('stuvwx'));
+    await drag.cancel();
+    await tester.pumpAndSettle();
+    expect(NotemarkDragSession.isSuppressing, isFalse);
+    expect(_isCellHovered(tester, 0, 0), isTrue);
   });
 
   testWidgets('编辑：单元格内部拖选得到字符选区', (WidgetTester tester) async {

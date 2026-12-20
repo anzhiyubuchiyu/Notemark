@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -949,6 +950,159 @@ void main() {
     expect(clipboard, '庚');
   });
 
+  testWidgets('表头格整格选中时铺选区底色，部分选字仍保持表头灰底', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotemarkTheme.light(),
+        home: const Scaffold(
+          body: SingleChildScrollView(
+            child: NotemarkMarkdownView(
+              markdown: '| 表头甲 | 表头乙 | 表头丙 |\n|---|---|---|\n| 1 | 2 | 3 |',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Color? cellFill(String text) {
+      final Container cell = tester.widget<Container>(
+        find
+            .ancestor(
+              of: find.text(text),
+              matching: find.byWidgetPredicate(
+                (Widget widget) =>
+                    widget is Container && widget.alignment == Alignment.topLeft,
+              ),
+            )
+            .first,
+      );
+      return (cell.decoration! as BoxDecoration).color;
+    }
+
+    Color? innerFill(String text) {
+      final ColoredBox box = tester.widget<ColoredBox>(
+        find
+            .ancestor(of: find.text(text), matching: find.byType(ColoredBox))
+            .first,
+      );
+      return box.color;
+    }
+
+    final Rect first = tester.getRect(find.text('表头甲'));
+    final Rect last = tester.getRect(find.text('表头丙'));
+    final Offset dragFrom = Offset(first.left + 12, first.center.dy);
+    final Offset dragTo = Offset(last.left + 12, last.center.dy);
+    final TestGesture gesture = await tester.startGesture(
+      dragFrom,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    for (int i = 1; i <= 12; i++) {
+      await gesture.moveTo(Offset.lerp(dragFrom, dragTo, i / 12)!);
+      await tester.pump();
+    }
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    final BuildContext context = tester.element(find.text('表头乙'));
+    expect(
+      cellFill('表头乙')?.toARGB32(),
+      AppSelectionStyle.cellBackground(context).toARGB32(),
+      reason: '完全覆盖的表头格要铺上与正文格相同的选区实色',
+    );
+    expect(
+      innerFill('表头乙')?.a,
+      0,
+      reason: '表头灰底不能再叠在选区色上，否则表头格比正文格深',
+    );
+    expect(
+      cellFill('表头甲'),
+      isNull,
+      reason: '端点格只选中部分字符时不铺整格底色',
+    );
+    expect(
+      innerFill('表头甲')?.a,
+      greaterThan(0),
+      reason: '部分选字的表头格保留原来的表头灰底',
+    );
+  });
+
+  testWidgets('跨格拖选范围里的空单元格同样铺整格底色', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotemarkTheme.light(),
+        home: const Scaffold(
+          body: SingleChildScrollView(
+            child: NotemarkMarkdownView(
+              markdown:
+                  '| 甲 | 乙 | 丙 |\n|---|---|---|\n| 一 |  | 三 |\n| 四 | 五 | 六 |',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final Finder cells = find.byWidgetPredicate(
+      (Widget widget) =>
+          widget is Container && widget.alignment == Alignment.topLeft,
+    );
+    Rect rectOf(Element element) {
+      final RenderBox box = element.renderObject! as RenderBox;
+      return box.localToGlobal(Offset.zero) & box.size;
+    }
+
+    // 格子在屏幕上的位置固定：先按行（顶边）再按列（左边）排序，
+    // 下标 4（第 2 行第 2 列）就是空格。
+    final List<Element> cellElements = cells.evaluate().toList();
+    final List<Rect> ordered = <Rect>[
+      for (final Element element in cellElements) rectOf(element),
+    ]..sort((Rect a, Rect b) {
+        if ((a.top - b.top).abs() > 1) return a.top.compareTo(b.top);
+        return a.left.compareTo(b.left);
+      });
+    final Rect blankRect = ordered[4];
+    final BuildContext blankContext = cellElements.firstWhere(
+      (Element element) => (rectOf(element).center - blankRect.center).distance < 1,
+    );
+
+    Color? colorAt(Offset point) {
+      for (final Element element in cellElements) {
+        if (!rectOf(element).contains(point)) continue;
+        final Container cell = element.widget as Container;
+        return (cell.decoration! as BoxDecoration).color;
+      }
+      return null;
+    }
+
+    final Rect one = tester.getRect(find.text('一'));
+    final Rect three = tester.getRect(find.text('三'));
+    final TestGesture gesture = await tester.startGesture(
+      one.centerLeft + const Offset(4, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    for (int i = 1; i <= 12; i++) {
+      await gesture.moveTo(
+        Offset.lerp(
+          one.centerLeft + const Offset(4, 0),
+          three.centerRight - const Offset(4, 0),
+          i / 12,
+        )!,
+      );
+      await tester.pump();
+    }
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(
+      colorAt(blankRect.center)?.toARGB32(),
+      AppSelectionStyle.cellBackground(blankContext).toARGB32(),
+      reason: '空格在整个选区里也要铺选区底色，不能留一个洞',
+    );
+  });
+
   testWidgets('表格跨格拖选端点按字符起止，行间换行，与编辑器一致', (WidgetTester tester) async {
     String? clipboard;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -1106,6 +1260,87 @@ void main() {
       reason: '内部起拖是文字选区，不再是整表选中：$clipboard',
     );
   });
+
+  for (final ownArea in [true, false]) {
+    final host = ownArea ? '本地预览' : 'Agent 正文';
+    testWidgets('$host：格内选完全部文字仍只高亮字符，拖回起点取消高亮', (tester) async {
+      final clipboard = _mockClipboard();
+      const captureKey = ValueKey('table-capture');
+      final view = RepaintBoundary(
+        key: captureKey,
+        child: NotemarkMarkdownView(
+          markdown: '| 甲 乙丙丁 | 邻格 |\n|---|---|\n| 1 | 2 |',
+          baseStyle: const TextStyle(fontSize: 16, height: 1.6),
+          ownSelectionArea: ownArea,
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ownArea ? NotemarkTheme.light() : NotemarkTheme.dark(),
+          home: Scaffold(
+            body: NotemarkDragScope(
+              child: SingleChildScrollView(
+                child: ownArea ? view : NotemarkSelectionArea(child: view),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final text = find.text('甲 乙丙丁');
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: text, matching: find.byType(RichText)),
+      );
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(captureKey),
+      );
+      // 取字间空格的中心，避开不透明的字形；同一行再取左侧内边距作对照。
+      final space = paragraph
+          .getBoxesForSelection(
+            const TextSelection(baseOffset: 1, extentOffset: 2),
+          )
+          .single
+          .toRect()
+          .center;
+      final origin = paragraph.localToGlobal(Offset.zero, ancestor: boundary);
+      final highlight =
+          AppSelectionStyle.cellBackground(tester.element(text)).toARGB32() &
+          0xFFFFFF;
+      Future<List<bool>?> painted() => tester.runAsync(() async {
+        final image = await boundary.toImage();
+        final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        final width = image.width;
+        image.dispose();
+        final y = (origin.dy + space.dy).floor();
+        return [
+          for (final x in [origin.dx + space.dx, origin.dx - 5])
+            (data!.getUint32(4 * (y * width + x.floor())) >> 8) == highlight,
+        ];
+      });
+
+      final rect = tester.getRect(text);
+      final start = rect.centerLeft + const Offset(1, 0);
+      await _dragSelect(tester, from: start, to: rect.centerRight);
+      await _copySelection(tester);
+      expect(clipboard(), '甲 乙丙丁');
+      expect(await painted(), [true, false], reason: '高亮应覆盖所选文字，不覆盖内边距');
+
+      final anchor = rect.centerLeft + const Offset(15, 0);
+      final drag = await tester.startGesture(
+        anchor,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await drag.moveTo(tester.getCenter(find.text('邻格')));
+      await tester.pump();
+      await drag.moveTo(anchor);
+      await tester.pump();
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(paragraph.selections.where((s) => !s.isCollapsed), isEmpty);
+      expect(await painted(), [false, false], reason: '拖回起点时不应残留文字或整格高亮');
+    });
+  }
 
   testWidgets('表格格内拖选按字符选择，不整格整表', (WidgetTester tester) async {
     String? clipboard;

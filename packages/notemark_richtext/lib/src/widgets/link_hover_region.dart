@@ -1,9 +1,8 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
-import 'package:notemark_design_system/notemark_design_system.dart';
 
+import 'link_hover_popup.dart';
+
+/// 编辑器里一段链接的范围与目标地址。
 class EditorLinkRange {
   const EditorLinkRange({
     required this.blockIndex,
@@ -17,7 +16,11 @@ class EditorLinkRange {
   final String url;
 }
 
-/// 光标悬停时显示链接地址及原位操作；不会夺走正文焦点。
+/// 富文本编辑器的链接悬停区：先给链接铺高亮底色，停留后再弹出红框操作面板。
+///
+/// 高亮由编辑器按 [onHoverChanged] 给链接节点铺浅底；弹出与定位由
+/// [LinkHoverPopup] 统一处理（与只读 Markdown 预览同一套分级交互）。
+/// 面板不申请焦点，不会夺走正文焦点。
 class LinkHoverRegion extends StatefulWidget {
   const LinkHoverRegion({
     super.key,
@@ -43,126 +46,44 @@ class LinkHoverRegion extends StatefulWidget {
 }
 
 class _LinkHoverRegionState extends State<LinkHoverRegion> {
-  OverlayEntry? _entry;
-  Timer? _closeTimer;
-  EditorLinkRange? _link;
-
-  void _closeLater() {
-    _closeTimer?.cancel();
-    _closeTimer = Timer(const Duration(milliseconds: 220), _close);
-  }
-
-  void _close() {
-    _closeTimer?.cancel();
-    _entry?.remove();
-    _entry?.dispose();
-    _entry = null;
-    if (_link != null) {
-      _link = null;
-      widget.onHoverChanged?.call(null);
-    }
-  }
-
-  void _show(PointerHoverEvent event) {
-    final EditorLinkRange? link = widget.resolve(event.position);
-    if (link == null) {
-      _closeLater();
-      return;
-    }
-    _closeTimer?.cancel();
-    if (_link?.url == link.url && _link?.start == link.start) return;
-    _close();
-    _link = link;
-    widget.onHoverChanged?.call(link);
-    final Size size = MediaQuery.sizeOf(context);
-    final double width = (size.width - 24).clamp(120.0, 380.0);
-    final Offset anchor = Offset(
-      event.position.dx.clamp(
-        8.0,
-        (size.width - width - 8).clamp(8.0, size.width),
-      ),
-      event.position.dy + 18,
-    );
-    _entry = OverlayEntry(
-      builder: (BuildContext context) => Positioned(
-        left: anchor.dx,
-        top: anchor.dy.clamp(8.0, (size.height - 92).clamp(8.0, size.height)),
-        width: width,
-        child: NotemarkHoverRegion(
-          onEnter: (_) => _closeTimer?.cancel(),
-          onExit: (_) => _closeLater(),
-          child: Material(
-            elevation: 6,
-            borderRadius: BorderRadius.circular(6),
-            color: Theme.of(context).colorScheme.surfaceContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Text(
-                    link.url,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 4,
-                    children: <Widget>[
-                      TextButton(
-                        onPressed: () {
-                          _close();
-                          widget.onOpen(link);
-                        },
-                        child: const Text('打开链接'),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          Clipboard.setData(ClipboardData(text: link.url));
-                          _close();
-                        },
-                        child: const Text('复制'),
-                      ),
-                      if (!widget.readOnly)
-                        TextButton(
-                          onPressed: () {
-                            _close();
-                            widget.onEdit(link);
-                          },
-                          child: const Text('编辑'),
-                        ),
-                      if (!widget.readOnly)
-                        TextButton(
-                          onPressed: () {
-                            _close();
-                            widget.onRemove(link);
-                          },
-                          child: const Text('移除'),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    Overlay.of(context, rootOverlay: true).insert(_entry!);
-  }
+  EditorLinkRange? _rangeOf(LinkHoverTarget target) =>
+      target.anchor is EditorLinkRange ? target.anchor as EditorLinkRange : null;
 
   @override
-  void dispose() {
-    _close();
-    super.dispose();
+  Widget build(BuildContext context) {
+    return LinkHoverPopup(
+      resolve: (Offset position) {
+        final EditorLinkRange? range = widget.resolve(position);
+        if (range == null) return null;
+        return LinkHoverTarget(
+          url: range.url,
+          label: range.url,
+          anchor: range,
+          dedupeKey:
+              '${range.blockIndex}:${range.start}:${range.end}:${range.url}',
+        );
+      },
+      onHighlight: (LinkHoverTarget? target) {
+        widget.onHoverChanged?.call(target == null ? null : _rangeOf(target));
+      },
+      onOpen: (LinkHoverTarget target) {
+        final EditorLinkRange? range = _rangeOf(target);
+        if (range != null) widget.onOpen(range);
+      },
+      onEdit: widget.readOnly
+          ? null
+          : (LinkHoverTarget target) {
+              final EditorLinkRange? range = _rangeOf(target);
+              if (range != null) widget.onEdit(range);
+            },
+      onRemove: widget.readOnly
+          ? null
+          : (LinkHoverTarget target) {
+              final EditorLinkRange? range = _rangeOf(target);
+              if (range != null) widget.onRemove(range);
+            },
+      readOnly: widget.readOnly,
+      child: widget.child,
+    );
   }
-
-  @override
-  Widget build(BuildContext context) => NotemarkHoverRegion(
-    onHover: _show,
-    onExit: (_) => _closeLater(),
-    child: widget.child,
-  );
 }

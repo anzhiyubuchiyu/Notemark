@@ -29,6 +29,7 @@ import 'rich_clipboard_data.dart';
 import 'code_highlighting.dart';
 import 'editor_navigation_panels.dart';
 import 'formula_view.dart';
+import 'link_hover_popup.dart';
 import 'link_hover_region.dart';
 import 'rich_text_color_picker_dialog.dart';
 import 'table_layout.dart';
@@ -2708,12 +2709,15 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
         // 不会整块变色。
         selected: selection?.coversWhole ?? false,
       ),
-      TableBlockNode() => _buildTableBlock(
-        theme,
-        block,
-        // 表格作为整体参与文档选区：只要选区碰到表格就整表选中，不按行列
-        // 或格子拆分。
-        inDocumentSelection: selection != null,
+      TableBlockNode() => _DragHoverGuard(
+        selectionPressed: () => _selectionPointerDown != null,
+        child: _buildTableBlock(
+          theme,
+          block,
+          // 表格作为整体参与文档选区：只要选区碰到表格就整表选中，不按行列
+          // 或格子拆分。
+          inDocumentSelection: selection != null,
+        ),
       ),
       ImageBlockNode() => _buildImageBlock(theme, block),
       DividerBlockNode() => _buildDividerBlock(theme, block),
@@ -3639,8 +3643,7 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.all(6),
-            child: _DragHoverGuard(
-              child: Wrap(
+            child: Wrap(
               spacing: 6,
               runSpacing: 4,
               children: <Widget>[
@@ -3706,7 +3709,6 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
                   _blockDeleteButton(block.id, tooltip: '删除表格'),
               ],
             ),
-          ),
           ),
           if (_tableNotice?.blockId == block.id)
             Padding(
@@ -5632,9 +5634,7 @@ class _RichTextEditingController extends TextEditingController {
           hovered.start < nodeOffset + node.text.length &&
           hovered.end > nodeOffset) {
         nodeStyle = nodeStyle.copyWith(
-          backgroundColor: Theme.of(
-            context,
-          ).colorScheme.primary.withValues(alpha: 0.12),
+          backgroundColor: linkHoverHighlightColor(Theme.of(context)),
         );
       }
       spans.add(TextSpan(text: node.text, style: nodeStyle));

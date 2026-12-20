@@ -18,7 +18,14 @@ import '../mermaid/widgets/mermaid_diagram.dart';
 import 'image_source.dart';
 import 'inline_code_style.dart';
 import 'inline_tokens.dart';
+import 'link_hover_popup.dart';
 import 'table_layout.dart';
+
+/// 链接片段语义标识前缀：命中时从 [TextSpan.semanticsIdentifier] 还原目标。
+///
+/// 只读渲染的链接是文本流内的 [TextSpan]，没有独立渲染对象；用语义标识携带
+/// 目标地址，悬停命中时不必反推样式或闭包。
+const String _linkIdPrefix = 'notemark-link://';
 
 /// 只读渲染 Markdown 文本。
 ///
@@ -131,6 +138,72 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
   final Map<String, TapGestureRecognizer> _recognizers =
       <String, TapGestureRecognizer>{};
 
+  /// 当前悬停的链接目标（非空时在链接字形上铺一层悬停底色）。
+  LinkHoverTarget? _hoveredLink;
+
+  /// 覆盖整块 Markdown 的根渲染对象：按全局落点找到指针下的段落。
+  final GlobalKey _contentKey = GlobalKey();
+
+  /// 悬停高亮变化信号：驱动高亮层重绘，不重建正文子树。
+  final _LinkHoverSignal _linkHoverSignal = _LinkHoverSignal();
+
+  /// 按全局落点命中链接：只认实际字形上的链接，空白与行距不算命中。
+  LinkHoverTarget? _resolveLink(Offset globalPosition) {
+    if (widget.onOpenLink == null && widget.onOpenFile == null) {
+      return null;
+    }
+    final RenderObject? root = _contentKey.currentContext?.findRenderObject();
+    if (root is! RenderBox || !root.hasSize) return null;
+    final RenderParagraph? paragraph = paragraphAtGlobalPoint(
+      root,
+      globalPosition,
+    );
+    if (paragraph == null) return null;
+    final Offset? local = paragraphLocalPosition(paragraph, globalPosition);
+    if (local == null) return null;
+    final LinkHoverTarget? target = hitTestLinkSpan(
+      paragraph: paragraph,
+      localPosition: local,
+      linkUrlOf: _linkUrlOfSpan,
+    );
+    if (target == null) return null;
+    // 高亮按段落区分：同一链接跨段出现时只高亮指针所在的那一段。
+    return LinkHoverTarget(
+      url: target.url,
+      label: target.label,
+      range: target.range,
+      dedupeKey: '${identityHashCode(paragraph)}:${target.range}:${target.url}',
+    );
+  }
+
+  /// 一段 [TextSpan] 是否是可点击链接；是则返回其目标。
+  ///
+  /// 链接片段的识别标记：带下划线且颜色等于主题强调色（由 `_linkSpan` 与
+  /// `_tokenSpan` 生成），与普通强调文字区分；识别结果再按目标文本分类。
+  String? _linkUrlOfSpan(TextSpan span) {
+    final Object? data = span.semanticsIdentifier;
+    if (data is! String || !data.startsWith(_linkIdPrefix)) return null;
+    return data.substring(_linkIdPrefix.length);
+  }
+
+  /// 切换当前悬停的链接；只发重绘信号，不重建正文子树。
+  void _setHoveredLink(LinkHoverTarget? target) {
+    if (_hoveredLink?.key == target?.key) return;
+    _hoveredLink = target;
+    // 只通知高亮画笔层重绘，不重建正文子树。
+    _linkHoverSignal.ping();
+  }
+
+  /// 给一块正文文字套悬停高亮层：命中链接时在对应文字的字形矩形上画层浅底。
+  Widget _withLinkHighlight(Widget child) {
+    return _LinkHighlightPaint(
+      highlightOf: () => _hoveredLink,
+      signal: _linkHoverSignal,
+      color: linkHoverHighlightColor(Theme.of(context)),
+      child: child,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -151,6 +224,7 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
       recognizer.dispose();
     }
     _recognizers.clear();
+    _linkHoverSignal.dispose();
     super.dispose();
   }
 
@@ -212,6 +286,9 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
     style: style,
     recognizer: _recognizerFor(target),
     mouseCursor: SystemMouseCursors.click,
+    // 语义标识携带目标地址：悬停命中时据此判断一段文字是不是链接。
+    // 不能靠样式反推，链接可能与加粗、颜色等标记叠加。
+    semanticsIdentifier: '$_linkIdPrefix$target',
   );
   /// 点击目标按目标文本复用识别器：每次 build 新建设别器会不断累积对象。
   TapGestureRecognizer _recognizerFor(String target) =>
@@ -261,6 +338,8 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
       _numberedByBlockId = const <String, int>{};
       _parseFailed = false;
       _clearRenderedCache();
+      // 链接内容变了，旧的高亮目标不再对应新文字。
+      _hoveredLink = null;
     }
   }
 
@@ -357,7 +436,9 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
   /// 一层颜色，且每行高度一致。这里不再单独给子树设选区色，避免同一片选区
   /// 出现两套取框口径。
   Widget _wrapSelectable(Widget child) {
-    if (!widget.selectable) return SelectionContainer.disabled(child: child);
+    if (!widget.selectable) {
+      return SelectionContainer.disabled(child: _wrapLinkHoverFrame(child));
+    }
     // 按在表格之外的任何位置都先把表内选中收起来：表格作为整体单元只在外围
     // 容器命中它时才会收到清除事件。
     final Widget withOutsideTap = Listener(
@@ -365,17 +446,20 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
       onPointerDown: _clearTableSelectionOutside,
       child: child,
     );
+    // 链接悬停区覆盖整块选区容器：指针从链接移到空白或滚动偏移变化时，
+    // 悬停区仍能收到离开与移动事件，面板才会按时收起。
+    final Widget hoverFrame = _wrapLinkHoverFrame(withOutsideTap);
     if (!widget.ownSelectionArea) {
       // 选区容器与文本流拼接都在宿主外层：由宿主那一个容器统一负责跨段分行、
       // 滚动延伸与右键菜单，本块不再插任何选区边界，否则段与段之间的换行会
       // 因为多一层容器而丢掉。
-      return withOutsideTap;
+      return hoverFrame;
     }
     // 自建选区容器：拖到视口边缘继续滚动、跨段复制按段分行、右键不折叠选区。
     // 独立预览换文后不能把旧内容的拖选坐标重放在新文字上。
     return NotemarkSelectionArea(
       key: ValueKey(widget.markdown),
-      child: withOutsideTap,
+      child: hoverFrame,
     );
   }
 
@@ -436,6 +520,25 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
     }
     _storeRendered(markdown, body, theme, children);
     return _wrapSelectable(_buildColumn(children));
+  }
+
+  /// 链接悬停区：先高亮，停留后再弹出红框操作面板。
+  ///
+  /// 没有打开回调时只渲染不可点击的链接样式，不挂悬停区。
+  Widget _wrapLinkHoverFrame(Widget child) {
+    if (widget.onOpenLink == null && widget.onOpenFile == null) {
+      return child;
+    }
+    return KeyedSubtree(
+      key: _contentKey,
+      child: LinkHoverPopup(
+        resolve: _resolveLink,
+        onHighlight: _setHoveredLink,
+        onOpen: (LinkHoverTarget target) => _openTarget(target.url),
+        readOnly: true,
+        child: child,
+      ),
+    );
   }
 
   /// 给一段可选文字包上统一选区高亮层；不可选时不加任何多余图层。
@@ -548,7 +651,7 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
       return const SizedBox.shrink();
     }
     final TextSpan span = _inlineSpan(context, block.inlines, body);
-    return _selectableText(Text.rich(span));
+    return _withLinkHighlight(_selectableText(Text.rich(span)));
   }
 
   Widget _renderHeading(BuildContext context, BlockNode block, TextStyle body) {
@@ -575,7 +678,7 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
       return const SizedBox.shrink();
     }
     final TextSpan span = _inlineSpan(context, block.inlines, style);
-    final Widget content = _selectableText(Text.rich(span));
+    final Widget content = _withLinkHighlight(_selectableText(Text.rich(span)));
     // 标题挂上锚点 key：宿主可把 `#标题` 链接滚到这里。slug 与 GitHub 的
     // 标题锚点同规则，并去掉 HTML 标签与实体，保证跨编辑器可互认。
     final GlobalKey Function(String slug)? keyFor = widget.headingKeyFor;
@@ -631,7 +734,7 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           markerSlot,
-          Expanded(child: _selectableText(Text.rich(span))),
+          Expanded(child: _withLinkHighlight(_selectableText(Text.rich(span)))),
         ],
       ),
     );
@@ -657,7 +760,7 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
           left: BorderSide(color: theme.colorScheme.outlineVariant, width: 3),
         ),
       ),
-      child: _selectableText(Text.rich(span)),
+      child: _withLinkHighlight(_selectableText(Text.rich(span))),
     );
   }
 
@@ -873,7 +976,9 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
     final Color? selectionBackground = wholeTableSelected || !cellSelected
         ? null
         : AppSelectionStyle.cellBackground(context);
-    final Color? headerBackground = header && !wholeTableSelected
+    // 表头灰底与整格、整表选区互斥；部分选字时保留原底色。
+    final Color? headerBackground =
+        header && !wholeTableSelected && !cellSelected
         ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6)
         : null;
     return Positioned.fromRect(
@@ -1506,7 +1611,7 @@ class _WholeTableSelectionContainerState
         );
       }
     }
-    _delegate._setSelectedCells(_delegate._wholeCells(startCell, endCell));
+    _delegate._updateWholeCells();
     _cellHighlight.ping();
   }
 
@@ -2020,8 +2125,9 @@ class _WholeTableSelectionDelegate
       selectable.dispatchSelectionEvent(
         SelectionEdgeUpdateEvent.forEnd(globalPosition: to),
       );
-      // 两个落点都在文字外的空白时，按整格选中。
-      if (selectable.value.status == SelectionStatus.collapsed) {
+      // 仅跨格时把落在端点格空白处的折叠选区扩到整格。格内拖回起点应取消选字。
+      if (first != last &&
+          selectable.value.status == SelectionStatus.collapsed) {
         selectable.dispatchSelectionEvent(const SelectAllSelectionEvent());
       }
       final range = selectable.getSelection();
@@ -2035,38 +2141,22 @@ class _WholeTableSelectionDelegate
     }
     currentSelectionStartIndex = firstText;
     currentSelectionEndIndex = lastText;
-    // 只给整格被覆盖的格铺底色；端点格保留字符级高亮，看得出选中的是哪几个字。
-    _setSelectedCells(_wholeCells(first, last));
+    _updateWholeCells();
     return SelectionResult.none;
   }
 
-  /// 完全被选区覆盖的格。
-  ///
-  /// 中间格整格选中；两个端点格按实际字符选区判断，只有从格首选到格末时
-  /// 才算整格。部分字符的格不铺整格底色，避免看起来像整格被选中。
-  Set<int> _wholeCells(int first, int last) {
-    final Set<int> whole = <int>{};
-    for (int cell = first; cell <= last; cell++) {
-      final int length = cell < cellTexts.length ? cellTexts[cell].length : 0;
-      if (length == 0) continue;
-      if (cell != first && cell != last) {
-        whole.add(cell);
-        continue;
-      }
-      Selectable? selectable;
-      for (final Selectable candidate in selectables) {
-        if (_gridIndex[candidate] == cell) {
-          selectable = candidate;
-          break;
-        }
-      }
-      final range = selectable?.getSelection();
-      if (range == null) continue;
-      final int start = math.min(range.startOffset, range.endOffset);
-      final int end = math.max(range.startOffset, range.endOffset);
-      if (start <= 0 && end >= length) whole.add(cell);
+  /// 格内选字只画字符高亮，即使选完了这格的全部文字。跨格时按复制用的
+  /// 有序端点铺色：中间格（含空格）全铺，端点格只有完整覆盖才铺。
+  void _updateWholeCells() {
+    if (_anchorCell == _focusCell) {
+      _setSelectedCells(const <int>{});
+      return;
     }
-    return whole;
+    _setSelectedCells(<int>{
+      if (_anchorOffset == 0) _anchorCell,
+      for (int cell = _anchorCell + 1; cell < _focusCell; cell++) cell,
+      if (_focusOffset == cellTexts[_focusCell].length) _focusCell,
+    });
   }
 
   /// 空格与合并格按实际边界命中；拖到边框或表外时使用最近的格。
@@ -2119,5 +2209,151 @@ class _WholeTableSelectionDelegate
       selectable.getTransformTo(null),
       Offset(trailing ? box.right : box.left, box.center.dy),
     );
+  }
+}
+
+
+/// 悬停高亮重绘信号：只通知高亮层重画，不重建正文子树。
+class _LinkHoverSignal extends ChangeNotifier {
+  void ping() => notifyListeners();
+}
+
+/// 只读渲染里链接悬停的高亮层：在 [RenderParagraph] 的字形矩形上铺浅底。
+///
+/// 段落本身不因悬停而改变文本样式或重建——高亮画在段落之上的独立画笔层，
+/// 不影响拖选、复制与已有的行内样式。
+class _LinkHighlightPaint extends StatefulWidget {
+  const _LinkHighlightPaint({
+    required this.child,
+    required this.highlightOf,
+    required this.signal,
+    required this.color,
+  });
+
+  final Widget child;
+
+  /// 当前悬停目标；只读它的区间与命中的段落。
+  final LinkHoverTarget? Function() highlightOf;
+
+  /// 高亮变化信号。
+  final Listenable signal;
+
+  final Color color;
+
+  @override
+  State<_LinkHighlightPaint> createState() => _LinkHighlightPaintState();
+}
+
+class _LinkHighlightPaintState extends State<_LinkHighlightPaint> {
+  @override
+  void initState() {
+    super.initState();
+    widget.signal.addListener(_handleSignal);
+  }
+
+  @override
+  void didUpdateWidget(covariant _LinkHighlightPaint oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.signal, widget.signal)) {
+      oldWidget.signal.removeListener(_handleSignal);
+      widget.signal.addListener(_handleSignal);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.signal.removeListener(_handleSignal);
+    super.dispose();
+  }
+
+  void _handleSignal() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _LinkHighlightBox(
+      target: widget.highlightOf(),
+      color: widget.color,
+      child: widget.child,
+    );
+  }
+}
+
+/// 高亮画笔层：包住一段文字，把悬停链接的字形矩形铺上浅底。
+class _LinkHighlightBox extends SingleChildRenderObjectWidget {
+  const _LinkHighlightBox({
+    required this.target,
+    required this.color,
+    required Widget super.child,
+  });
+
+  final LinkHoverTarget? target;
+  final Color color;
+
+  @override
+  _RenderLinkHighlightBox createRenderObject(BuildContext context) =>
+      _RenderLinkHighlightBox(target: target, color: color);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderLinkHighlightBox renderObject,
+  ) {
+    renderObject
+      ..target = target
+      ..color = color;
+  }
+}
+
+class _RenderLinkHighlightBox extends RenderProxyBox {
+  _RenderLinkHighlightBox({this.target, required this.color});
+
+  LinkHoverTarget? target;
+  Color color;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    _paintHighlight(context, offset);
+    super.paint(context, offset);
+  }
+
+  void _paintHighlight(PaintingContext context, Offset offset) {
+    final LinkHoverTarget? current = target;
+    final TextRange? range = current?.range;
+    final Object? anchor = current?.anchor;
+    if (current == null || range == null || anchor is! RenderParagraph) {
+      return;
+    }
+    if (!anchor.attached || !anchor.hasSize) return;
+    // 高亮只属于指针所在的那个段落：锚点不在本子树里就不画。
+    if (_paragraphUnder(this) != anchor) return;
+    final List<Rect> rects = linkSpanRects(anchor, range);
+    if (rects.isEmpty) return;
+    final Matrix4 transform = anchor.getTransformTo(this);
+    final Paint paint = Paint()..color = color;
+    for (final Rect rect in rects) {
+      final Rect host = MatrixUtils.transformRect(transform, rect);
+      context.canvas.drawRRect(
+        RRect.fromRectAndRadius(host.shift(offset), const Radius.circular(2)),
+        paint,
+      );
+    }
+  }
+
+  /// 本子树里唯一的 [RenderParagraph]（段落、标题、列表项各有一个）。
+  RenderParagraph? _paragraphUnder(RenderObject root) {
+    RenderParagraph? found;
+    void visit(RenderObject node) {
+      if (found != null) return;
+      if (node is RenderParagraph) {
+        found = node;
+        return;
+      }
+      node.visitChildren(visit);
+    }
+
+    visit(root);
+    return found;
   }
 }

@@ -40,6 +40,7 @@ export 'src/mermaid/widgets/mermaid_diagram.dart';
 export 'src/widgets/comment_sidebar.dart';
 export 'src/widgets/inline_code_style.dart';
 export 'src/widgets/inline_tokens.dart';
+export 'src/widgets/link_hover_popup.dart';
 export 'src/widgets/markdown_view.dart';
 export 'src/widgets/media_selection.dart';
 export 'src/widgets/rich_clipboard_data.dart';

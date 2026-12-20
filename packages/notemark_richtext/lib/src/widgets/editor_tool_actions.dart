@@ -1592,6 +1592,7 @@ extension _EditorToolActions on _NotemarkRichTextEditorState {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           _DragHoverGuard(
+            selectionPressed: () => _selectionPointerDown != null,
             child: Row(
             children: <Widget>[
               LucideIcon(
@@ -2200,49 +2201,46 @@ class _LocalEditSurface {
   bool get isCell => row != null && column != null;
 }
 
-/// 拖选文本期间让子树内的小控件不产生鼠标悬停反馈。
-///
-/// 代码块、表格内部的按钮（语言选择、复制、删除、行列操作等）依赖 Material
-/// 的悬停底色；拖选正文时指针扫过它们会闪出浅底，看起来像被选中。这里按拖拽
-/// 会话状态在子树内切换到无悬停主题，静止时不改变任何反馈。
-class _DragHoverGuard extends StatefulWidget {
-  const _DragHoverGuard({required this.child});
+/// 拖选时从命中结果里移除悬停目标，保留按钮点击、输入框拖选与滚动事件。
+/// 鼠标跟踪器在分发移动事件前就会重新命中，按下与首个移动之间不保证有一帧。
+class _DragHoverGuard extends SingleChildRenderObjectWidget {
+  const _DragHoverGuard({required this.selectionPressed, required super.child});
 
-  final Widget child;
+  final bool Function() selectionPressed;
 
   @override
-  State<_DragHoverGuard> createState() => _DragHoverGuardState();
+  _RenderDragHoverGuard createRenderObject(BuildContext context) =>
+      _RenderDragHoverGuard(selectionPressed);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderDragHoverGuard renderObject,
+  ) {
+    renderObject.selectionPressed = selectionPressed;
+  }
 }
 
-class _DragHoverGuardState extends State<_DragHoverGuard> {
-  late final VoidCallback _unsubscribe;
-  bool _suppressing = NotemarkDragSession.isSuppressing;
+class _RenderDragHoverGuard extends RenderProxyBox {
+  _RenderDragHoverGuard(this.selectionPressed);
+
+  bool Function() selectionPressed;
 
   @override
-  void initState() {
-    super.initState();
-    _unsubscribe = NotemarkDragSession.addListener(_onSessionChanged);
-  }
-
-  @override
-  void dispose() {
-    _unsubscribe();
-    super.dispose();
-  }
-
-  void _onSessionChanged() {
-    if (!mounted) return;
-    final bool suppressing = NotemarkDragSession.isSuppressing;
-    if (suppressing == _suppressing) return;
-    setState(() => _suppressing = suppressing);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    return Theme(
-      data: _suppressing ? notemarkHoverFreeTheme(theme) : theme,
-      child: widget.child,
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final suppress = NotemarkDragSession.isSuppressing || selectionPressed();
+    return super.hitTestChildren(
+      suppress ? _NoHoverHitTestResult(result) : result,
+      position: position,
     );
+  }
+}
+
+class _NoHoverHitTestResult extends BoxHitTestResult {
+  _NoHoverHitTestResult(super.result) : super.wrap();
+
+  @override
+  void add(HitTestEntry entry) {
+    if (entry.target is! MouseTrackerAnnotation) super.add(entry);
   }
 }
