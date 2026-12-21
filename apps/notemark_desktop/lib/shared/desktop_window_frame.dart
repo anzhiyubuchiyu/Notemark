@@ -103,6 +103,8 @@ class _NativeDesktopWindowController extends DesktopWindowController {
         notifyListeners();
       case WindowBlurredEvent():
         _focused = false;
+        // 失焦后指针位置不变也不再派发悬停事件：通知浮层让位，避免残留。
+        NotemarkWindowSignal.instance.dispatchBlur();
         notifyListeners();
       case WindowMaximizedEvent():
         _maximized = true;

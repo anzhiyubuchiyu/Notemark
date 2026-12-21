@@ -12,6 +12,7 @@ import 'package:notemark_design_system/notemark_design_system.dart';
 
 import '../controller/notemark_rich_text_controller.dart';
 import '../codecs/html_codec.dart';
+import '../codecs/html_table_codec.dart';
 import '../codecs/markdown_codec.dart';
 import '../core/model/block_node.dart';
 import '../core/model/block_type.dart';
@@ -198,12 +199,15 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
   /// 画插入符，抬起即恢复。
   bool _tablePointerHeld = false;
 
-  /// 拖选起点格内的字符偏移（按下时算出）。
-  int? _tablePointerAnchorOffset;
+  /// 本次按下是否落在字形排版之外、需要由表格层接管格内选字。
+  bool _tableCellDragFromTable = false;
 
-  /// 当前表格字符选区的两端字符偏移（锚点格、终点格各一个）。
-  int? _tableTextSelectionAnchorOffset;
-  int? _tableTextSelectionFocusOffset;
+  /// 格内起拖时的字符锚点：按下落在格子留白或行距上时由表格层接管。
+  ///
+  /// 输入框只认得落在自己排版范围内的按下，按在格子的内边距、字上下行距
+  /// 这类「在这一格里、但没压到字形」的位置起拖，字符选区根本不会开始。
+  /// 这里记下落点对应的字符位置，格内移动时按字符扩选。
+  int? _tableCellDragAnchorOffset;
 
   /// 跨格拖选期间由表格层独占字符选区。
   ///
@@ -496,8 +500,9 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
     _tablePointerDragging = false;
     _tablePointerBlockId = null;
     _tablePointerAnchor = null;
-    _tablePointerAnchorOffset = null;
     _tablePointerDown = null;
+    _tableCellDragFromTable = false;
+    _tableCellDragAnchorOffset = null;
   }
 
   @override
@@ -3812,6 +3817,31 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
                                         column <= right,
                                   ),
                                 ),
+                          // 行列选区的边界：矩形外圈围一道实线，把选中的行列
+                          // 与相邻的格分开，与外部拖入时的整表描边同一手感。
+                          if (hasRange)
+                            Positioned.fromRect(
+                              // 按行列线取矩形：范围端点可能落在合并格的
+                              // 覆盖格里，按格取会让边框缩回锚点格。
+                              rect: Rect.fromLTRB(
+                                layout.columnTops[left],
+                                layout.rowTops[top],
+                                layout.columnTops[right + 1],
+                                layout.rowTops[bottom + 1],
+                              ),
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    border: Border.all(
+                                      color: AppSelectionStyle.rangeBorder(
+                                        context,
+                                      ),
+                                      width: 1.2,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -4022,15 +4052,78 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
     }
     _tablePointerBlockId = blockId;
     _tablePointerAnchor = cell;
-    _tablePointerAnchorOffset =
-        _tableCellTextOffset(blockId, cell.row, cell.column, event.position) ??
-        0;
     _tablePointerDown = event.position;
     _tablePointerDragging = false;
+    // 按下压在字形排版之外（格子内边距、字上下行距）时，输入框拿不到这次
+    // 按下，格内拖选不会自己开始；记下落点的字符位置，由表格层按字符扩选。
+    final RenderEditable? editable = _tableCellEditable(
+      blockId,
+      cell.row,
+      cell.column,
+    );
+    _tableCellDragFromTable =
+        editable == null || !_editableContains(editable, event.position);
+    _tableCellDragAnchorOffset = _tableCellDragFromTable
+        ? _tableCellTextOffset(blockId, cell.row, cell.column, event.position)
+        : null;
     if (!_tablePointerHeld) {
       setState(() {
         _tablePointerHeld = true;
       });
+    }
+  }
+
+  /// 某格输入区里的渲染对象；该格当前没有排版时返回 null。
+  RenderEditable? _tableCellEditable(String blockId, int row, int column) {
+    final BuildContext? context =
+        _tableCellKeys['$blockId:$row:$column']?.currentContext;
+    if (context == null) return null;
+    return _firstRenderEditableOf(context as Element);
+  }
+
+  /// 落点在某格文本里的字符偏移；该格没有输入区排版时按行距夹到最近一行。
+  int _tableCellTextOffset(
+    String blockId,
+    int row,
+    int column,
+    Offset globalPosition,
+  ) {
+    final TextEditingController? controller =
+        _cellControllers['$blockId:$row:$column'];
+    final int length = controller?.text.length ?? 0;
+    final RenderEditable? editable = _tableCellEditable(blockId, row, column);
+    if (editable == null || !editable.hasSize) return 0;
+    final int offset = editable.getPositionForPoint(globalPosition).offset;
+    return offset.clamp(0, length);
+  }
+
+  /// 把格内拖选写进这一格的字符选区：锚点取自按下，末端跟随指针。
+  ///
+  /// 只处理「按下没压到字形」的那一段：压到字形的格内拖选由输入框自己完成，
+  /// 表格层不重复写，否则两边会互相把选区改回去。
+  void _applyTableCellTextSelection(
+    String blockId,
+    ({int row, int column}) cell,
+    Offset globalPosition,
+  ) {
+    final int? anchorOffset = _tableCellDragAnchorOffset;
+    if (anchorOffset == null) return;
+    final TextEditingController? controller =
+        _cellControllers['$blockId:${cell.row}:${cell.column}'];
+    if (controller == null) return;
+    final int length = controller.text.length;
+    final int focusOffset = _tableCellTextOffset(
+      blockId,
+      cell.row,
+      cell.column,
+      globalPosition,
+    ).clamp(0, length);
+    final TextSelection selection = TextSelection(
+      baseOffset: anchorOffset.clamp(0, length),
+      extentOffset: focusOffset,
+    );
+    if (controller.selection != selection) {
+      controller.selection = selection;
     }
   }
 
@@ -4057,11 +4150,13 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
     final bool sameCell =
         current.row == anchor.row && current.column == anchor.column;
     if (sameCell) {
-      // 单格内拖动：字符选区交给格子的原生拖选，整格底色与跨格拼接都退回去。
+      // 单格内拖动：这一段是字符选区，整格底色与整格范围都退回去，
       // 否则一次格内选字会把整格涂成选区色，看起来像选中效果消失。
-      _tableTextSelectionAnchorOffset = null;
-      _tableTextSelectionFocusOffset = null;
       _clearOtherTableCells(blockId, keep: anchor);
+      // 按下没压到字形时输入框没有接管这次拖动，由表格层按字符扩选。
+      if (_tableCellDragFromTable) {
+        _applyTableCellTextSelection(blockId, anchor, event.position);
+      }
       final bool hadRange = _tableStart != null || _tableEnd != null;
       if (hadRange || _tableDragOwnsSelection) {
         setState(() {
@@ -4076,22 +4171,13 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
       }
       return;
     }
-    final int anchorOffset = _tablePointerAnchorOffset ?? 0;
-    final int currentOffset =
-        _tableCellTextOffset(
-          blockId,
-          current.row,
-          current.column,
-          event.position,
-        ) ??
-        _tableCellTextLength(blockId, current.row, current.column);
+    // 换来格之后这一段就是整格范围：拖选覆盖到哪些格就整格选中哪些格，
+    // 不再按字符在端点格上截半格，铺色与复制同源。
     if (_tableStart?.blockId == blockId &&
         _tableStart?.row == anchor.row &&
         _tableStart?.column == anchor.column &&
         _tableEnd?.row == current.row &&
-        _tableEnd?.column == current.column &&
-        _tableTextSelectionAnchorOffset == anchorOffset &&
-        _tableTextSelectionFocusOffset == currentOffset) {
+        _tableEnd?.column == current.column) {
       return;
     }
     final bool enteringCrossCell = !_tableDragOwnsSelection;
@@ -4100,15 +4186,7 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
       // 离开而消失，起点格自己的选区是展开的，也不会再画插入符。
       _cellFocusNodeFor(blockId, anchor.row, anchor.column).requestFocus();
     }
-    _tableTextSelectionAnchorOffset = anchorOffset;
-    _tableTextSelectionFocusOffset = currentOffset;
-    _applyTableTextSelection(
-      blockId,
-      anchor,
-      anchorOffset,
-      current,
-      currentOffset,
-    );
+    _applyTableRangeSelection(blockId, anchor, current);
     setState(() {
       _tableDragOwnsSelection = true;
       _tableStart = (blockId: blockId, row: anchor.row, column: anchor.column);
@@ -4116,23 +4194,17 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
       _tableNotice = null;
     });
     if (enteringCrossCell) {
-      // 刚挂上焦点的输入框会把无效选区归一化：下一帧再把端点落一次，
-      // 保证两端格停在展开选区上。
+      // 刚挂上焦点的输入框会把无效选区归一化：下一帧再把范围写一次，
+      // 保证整片格停在展开选区上。
       SchedulerBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_tableDragOwnsSelection) return;
         final ({String blockId, int row, int column})? start = _tableStart;
         final ({String blockId, int row, int column})? end = _tableEnd;
-        final int? first = _tableTextSelectionAnchorOffset;
-        final int? last = _tableTextSelectionFocusOffset;
-        if (start == null || end == null || first == null || last == null) {
-          return;
-        }
-        _applyTableTextSelection(
+        if (start == null || end == null) return;
+        _applyTableRangeSelection(
           start.blockId,
           (row: start.row, column: start.column),
-          first,
           (row: end.row, column: end.column),
-          last,
         );
       });
     }
@@ -4167,9 +4239,10 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
     }
     _tablePointerBlockId = null;
     _tablePointerAnchor = null;
-    _tablePointerAnchorOffset = null;
     _tablePointerDown = null;
     _tablePointerDragging = false;
+    _tableCellDragFromTable = false;
+    _tableCellDragAnchorOffset = null;
     final bool wasHeld = _tablePointerHeld;
     final bool releaseOwnership = !tapped && _tableDragOwnsSelection;
     if (wasHeld || releaseOwnership) {
@@ -4185,10 +4258,7 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
   }
 
   /// 表格选区是否成立（行列范围或格内字符选区任一存在）。
-  bool get _hasTableSelection =>
-      _tableStart != null ||
-      _tableEnd != null ||
-      _tableTextSelectionAnchorOffset != null;
+  bool get _hasTableSelection => _tableStart != null || _tableEnd != null;
 
   /// 收起表格选区：行列范围与各格的字符选区一起收回。
   ///
@@ -4196,8 +4266,6 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
   void _clearTableSelection({bool keepFocused = true}) {
     _tableStart = null;
     _tableEnd = null;
-    _tableTextSelectionAnchorOffset = null;
-    _tableTextSelectionFocusOffset = null;
     _tableDragOwnsSelection = false;
     _tablePointerHeld = false;
     _tableNotice = null;
@@ -4229,55 +4297,23 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
     setState(_clearTableSelection);
   }
 
-  /// 落点在某格文本里的字符偏移；该格没有输入区排版时返回 null。
-  int? _tableCellTextOffset(
-    String blockId,
-    int row,
-    int column,
-    Offset globalPosition,
-  ) {
-    final BuildContext? context =
-        _tableCellKeys['$blockId:$row:$column']?.currentContext;
-    if (context == null) return null;
-    final RenderEditable? editable = _firstRenderEditableOf(context as Element);
-    if (editable == null || !editable.hasSize) return null;
-    return editable.getPositionForPoint(globalPosition).offset;
-  }
-
-  /// 某格当前文本长度；控制器还没建出来时取文档里的文本长度。
-  int _tableCellTextLength(String blockId, int row, int column) {
-    final TextEditingController? controller =
-        _cellControllers['$blockId:$row:$column'];
-    if (controller != null) return controller.text.length;
-    final BlockNode? block = widget.controller.document.blockById(blockId);
-    if (block is! TableBlockNode) return 0;
-    return block.table.cellAt(row, column).text.length;
-  }
-
-  /// 把表格的行列拖选落成各格的字符选区。
+  /// 把表格的行列拖选落成各格的整格选区。
   ///
-  /// 起点格从落点字符选到格末、中间格整格选中、终点格从格首选到落点字符，
-  /// 范围外的格收回折叠。反着拖得到同一片文字，方向只影响锚点与末端，
-  /// 不影响高亮范围。
-  void _applyTableTextSelection(
+  /// 拖选覆盖到的格一律整格展开：范围外的格收回折叠。格与格之间选不选字符
+  /// 由行列矩形决定，不在端点格上按落点截半格，铺色与复制因此完全一致。
+  void _applyTableRangeSelection(
     String blockId,
     ({int row, int column}) anchor,
-    int anchorOffset,
     ({int row, int column}) focus,
-    int focusOffset,
   ) {
     final BlockNode? block = widget.controller.document.blockById(blockId);
     if (block is! TableBlockNode) return;
-    final int columns = math.max(1, block.table.columnCount);
-    int orderOf(({int row, int column}) cell) =>
-        cell.row * columns + cell.column;
-    final bool forward = orderOf(anchor) <= orderOf(focus);
-    final ({int row, int column}) first = forward ? anchor : focus;
-    final ({int row, int column}) last = forward ? focus : anchor;
-    final int firstOffset = forward ? anchorOffset : focusOffset;
-    final int lastOffset = forward ? focusOffset : anchorOffset;
-    final int firstOrder = orderOf(first);
-    final int lastOrder = orderOf(last);
+    final TableRange range = block.table.range(
+      anchor.row,
+      anchor.column,
+      focus.row,
+      focus.column,
+    );
     for (int row = 0; row < block.table.rowCount; row++) {
       for (int column = 0; column < block.table.columnCount; column++) {
         if (block.table.cellAt(row, column).hidden ||
@@ -4288,32 +4324,9 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
             _cellControllers['$blockId:$row:$column'];
         if (controller == null) continue;
         final int length = controller.text.length;
-        final int order = row * columns + column;
-        final TextSelection selection;
-        if (order == firstOrder && order == lastOrder) {
-          selection = TextSelection(
-            baseOffset: firstOffset.clamp(0, length),
-            extentOffset: lastOffset.clamp(0, length),
-          );
-        } else if (order == firstOrder) {
-          // 半选落在端点之外（点在格末空白）时退回整格：折叠的选区会让
-          // 输入光标重新出现，跨格拖选期间格上不能又冒出插入符。
-          final int start = firstOffset.clamp(0, length);
-          selection = TextSelection(
-            baseOffset: start == length ? 0 : start,
-            extentOffset: length,
-          );
-        } else if (order == lastOrder) {
-          final int end = lastOffset.clamp(0, length);
-          selection = TextSelection(
-            baseOffset: 0,
-            extentOffset: end == 0 ? length : end,
-          );
-        } else if (order > firstOrder && order < lastOrder) {
-          selection = TextSelection(baseOffset: 0, extentOffset: length);
-        } else {
-          selection = const TextSelection.collapsed(offset: 0);
-        }
+        final TextSelection selection = range.contains(row, column)
+            ? TextSelection(baseOffset: 0, extentOffset: length)
+            : const TextSelection.collapsed(offset: 0);
         if (controller.selection != selection) {
           controller.selection = selection;
         }
@@ -4321,55 +4334,57 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
     }
   }
 
-  /// 当前表格字符选区的纯文本：行内按制表符、行间按换行拼接。
+  /// 当前表格选区的纯文本：只含拖选矩形的格，行内制表符、行间换行。
+  ///
+  /// 与铺色同一份行列矩形：拖着看到哪几格，复制到的就是哪几格。
   String? _tableSelectionClipboardText() {
     final String? blockId = _tableStart?.blockId ?? _tableEnd?.blockId;
     if (blockId == null) return null;
     final BlockNode? block = widget.controller.document.blockById(blockId);
     if (block is! TableBlockNode) return null;
-    final List<String> lines = <String>[];
-    for (int row = 0; row < block.table.rowCount; row++) {
-      int first = -1;
-      int last = -1;
-      for (int column = 0; column < block.table.columnCount; column++) {
-        final TextEditingController? controller =
-            _cellControllers['$blockId:$row:$column'];
-        if (controller == null) continue;
-        final TextSelection selection = controller.selection;
-        if (!selection.isValid || selection.isCollapsed) continue;
-        if (first < 0) first = column;
-        last = column;
-      }
-      if (first < 0) continue;
-      final List<String> cells = <String>[];
-      for (int column = first; column <= last; column++) {
-        final TextEditingController? cell =
-            _cellControllers['$blockId:$row:$column'];
-        if (cell == null) {
-          cells.add('');
-          continue;
-        }
-        final TextSelection selection = cell.selection;
-        final String text = cell.text;
-        if (!selection.isValid || selection.isCollapsed) {
-          cells.add('');
-          continue;
-        }
-        final int start = selection.start.clamp(0, text.length);
-        final int end = selection.end.clamp(0, text.length);
-        cells.add(text.substring(start, end));
-      }
-      lines.add(cells.join('\t'));
-    }
-    if (lines.isEmpty) return null;
-    return lines.join('\n');
+    final ({String blockId, int row, int column})? start = _tableStart;
+    final ({String blockId, int row, int column})? end = _tableEnd;
+    if (start == null || end == null) return null;
+    return block.table.rangeText(
+      block.table.range(start.row, start.column, end.row, end.column),
+    );
   }
 
-  /// 复制跨格字符选区；没有跨格文本时交回输入框处理。
+  /// 当前表格选区的 HTML：只含拖选矩形的格，保留表头语义。
+  String? _tableSelectionClipboardHtml() {
+    final String? blockId = _tableStart?.blockId ?? _tableEnd?.blockId;
+    if (blockId == null) return null;
+    final BlockNode? block = widget.controller.document.blockById(blockId);
+    if (block is! TableBlockNode) return null;
+    final ({String blockId, int row, int column})? start = _tableStart;
+    final ({String blockId, int row, int column})? end = _tableEnd;
+    if (start == null || end == null) return null;
+    return HtmlTableCodec.encode(
+      block.table.sliceRange(
+        block.table.range(start.row, start.column, end.row, end.column),
+      ),
+    );
+  }
+
+  /// 复制跨格选区；没有跨格选区时交回输入框处理。
+  ///
+  /// 有富剪贴板通道时 HTML 与纯文本走同一次写入：外部应用能粘贴出带表头的
+  /// 表格，纯文本目标与粘回本应用时至少保留行列结构。
   bool _copyTableSelectionText() {
-    final text = _tableSelectionClipboardText();
+    final String? text = _tableSelectionClipboardText();
     if (text == null || text.isEmpty) return false;
-    unawaited(Clipboard.setData(ClipboardData(text: text)));
+    final String? html = _tableSelectionClipboardHtml();
+    final Future<void> Function(String html, String text)? writer =
+        widget.onWriteRichClipboard;
+    if (writer != null && html != null) {
+      unawaited(
+        writer(html, text).catchError((Object _) async {
+          await Clipboard.setData(ClipboardData(text: text));
+        }),
+      );
+    } else {
+      unawaited(Clipboard.setData(ClipboardData(text: text)));
+    }
     return true;
   }
 
@@ -5663,9 +5678,8 @@ class _RichTextEditingController extends TextEditingController {
         TextSpan(
           text: value.substring(match.start, match.end),
           style: TextStyle(
-            backgroundColor: Theme.of(
-              context,
-            ).colorScheme.primary.withValues(alpha: .28),
+            backgroundColor: Theme.of(context).colorScheme.primary
+                .withValues(alpha: .28),
           ),
         ),
       );

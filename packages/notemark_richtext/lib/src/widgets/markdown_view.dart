@@ -536,6 +536,8 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
         onHighlight: _setHoveredLink,
         onOpen: (LinkHoverTarget target) => _openTarget(target.url),
         readOnly: true,
+        // 正文换了，链接文字与位置随之变化：面板必须立刻收起。
+        contentRevision: widget.markdown,
         child: child,
       ),
     );
@@ -895,6 +897,21 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
                             ),
                             cellHighlight,
                           ),
+                    // 行列选区的边界：矩形外圈围一道实线，与编辑器表格同一手感。
+                    if (selectedCells.isNotEmpty)
+                      Positioned.fromRect(
+                        rect: _selectedRangeRect(layout, table, selectedCells),
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              border: Border.all(
+                                color: AppSelectionStyle.rangeBorder(context),
+                                width: 1.2,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               );
@@ -932,6 +949,41 @@ class _NotemarkMarkdownViewState extends State<NotemarkMarkdownView> {
               );
             },
           ),
+    );
+  }
+
+  /// 选中矩形在表格坐标上的外框；没有选中格时返回 [Rect.zero]。
+  ///
+  /// 只读表格的选区按行优先序号给到各格，这里把它们折回行列矩形，围出一圈
+  /// 与编辑器表格一致的边界。
+  static Rect _selectedRangeRect(
+    NotemarkTableLayout layout,
+    TableModel table,
+    Set<int> selectedCells,
+  ) {
+    final int columns = math.max(1, table.columnCount);
+    int top = table.rowCount;
+    int bottom = -1;
+    int left = columns;
+    int right = -1;
+    for (final int index in selectedCells) {
+      final int row = index ~/ columns;
+      final int column = index % columns;
+      if (row < 0 || row >= table.rowCount) continue;
+      if (column < 0 || column >= columns) continue;
+      top = math.min(top, row);
+      bottom = math.max(bottom, row);
+      left = math.min(left, column);
+      right = math.max(right, column);
+    }
+    if (bottom < top || right < left) return Rect.zero;
+    // 直接按行列线取矩形：范围端点可能落在合并格的覆盖格里，按格取会让
+    // 窗口缩回锚点格，边框画不到实际范围。
+    return Rect.fromLTRB(
+      layout.columnTops[left],
+      layout.rowTops[top],
+      layout.columnTops[right + 1],
+      layout.rowTops[bottom + 1],
     );
   }
 
@@ -1586,22 +1638,21 @@ class _WholeTableSelectionContainerState
     _delegate._anchorOffset = startOffset;
     _delegate._focusCell = endCell;
     _delegate._focusOffset = endOffset;
+    // 跨格时范围内的格一律整格选中：与拖选、复制同一口径。
+    final bool wholeCells = startCell != endCell;
     for (int cell = startCell; cell <= endCell; cell++) {
       final Selectable? selectable = _selectableOf(cell);
       if (selectable == null) continue;
       final int textLength = widget.cellTexts[cell].length;
-      if (cell != startCell && cell != endCell) {
+      if (wholeCells) {
         selectable.dispatchSelectionEvent(const SelectAllSelectionEvent());
         continue;
       }
-      final int fromOffset = cell == startCell
-          ? startOffset.clamp(0, textLength)
-          : 0;
-      final int toOffset = cell == endCell
-          ? endOffset.clamp(0, textLength)
-          : textLength;
-      final Offset? from = _pointForOffset(cell, fromOffset);
-      final Offset? to = _pointForOffset(cell, toOffset);
+      final Offset? from = _pointForOffset(
+        cell,
+        startOffset.clamp(0, textLength),
+      );
+      final Offset? to = _pointForOffset(cell, endOffset.clamp(0, textLength));
       if (from != null && to != null) {
         selectable.dispatchSelectionEvent(
           SelectionEdgeUpdateEvent.forStart(globalPosition: from),
@@ -1850,6 +1901,12 @@ class _WholeTableSelectionDelegate
 
   bool _isSelected = false;
 
+  /// 本次跨格拖选的行列矩形；格内选字与无选区时为 null。
+  ///
+  /// 铺色、复制与各格的整格选区都以它为准：三者出自同一份矩形，不会出现
+  /// 「看到选中了、复制却没有」这类不一致。
+  TableRange? _range;
+
   /// 拖选两端：格序号（行优先）与格内字符偏移；-1 表示该端不在格上。
   int _anchorCell = -1;
   int _anchorOffset = 0;
@@ -1883,6 +1940,7 @@ class _WholeTableSelectionDelegate
     // 双击落在格子文字上时按词选择那一格里的词；整表选中仍走外部拖入。
     _anchorCell = _focusCell = -1;
     _isSelected = false;
+    _range = null;
     _setSelectedCells(const <int>{});
     return super.handleSelectWord(event);
   }
@@ -1902,6 +1960,7 @@ class _WholeTableSelectionDelegate
     _isSelected = false;
     _anchorCell = -1;
     _focusCell = -1;
+    _range = null;
     _setSelectedCells(const <int>{});
     if (changed) notifyListeners();
     return super.handleClearSelection(event);
@@ -1934,6 +1993,7 @@ class _WholeTableSelectionDelegate
     _isSelected = false;
     _anchorCell = -1;
     _focusCell = -1;
+    _range = null;
     _setSelectedCells(const <int>{});
     for (final Selectable selectable in selectables) {
       selectable.dispatchSelectionEvent(const ClearSelectionEvent());
@@ -2022,14 +2082,27 @@ class _WholeTableSelectionDelegate
   }
 
   /// 按拖选两端截取的纯文本；没有拖选时返回 null。
+  ///
+  /// 跨格时按行列矩形取整格文字：拖着看到哪几格，复制到的就是哪几格。
+  /// 起止落在同一格时按字符截取，格内选字与单击落点都走这一支。
   String? _selectionText() {
     if (_anchorCell < 0 || _focusCell < 0) return null;
     final int columns = math.max(1, columnCount);
+    final TableRange? range = _range;
+    if (range != null) {
+      return <String>[
+        for (int row = range.top; row <= range.bottom; row++)
+          <String>[
+            for (int column = range.left; column <= range.right; column++)
+              _cellTextAt(row * columns + column),
+          ].join('\t'),
+      ].join('\n');
+    }
     final int first = _anchorCell;
     final int last = _focusCell;
     final List<String> lines = <String>[];
     for (int index = first; index <= last; index++) {
-      final String text = index < cellTexts.length ? cellTexts[index] : '';
+      final String text = _cellTextAt(index);
       final int start = index == first
           ? _anchorOffset.clamp(0, text.length)
           : 0;
@@ -2047,6 +2120,10 @@ class _WholeTableSelectionDelegate
     if (lines.isEmpty) return null;
     return lines.join('\n');
   }
+
+  /// 某一格（行优先序号）的全文；序号越界时按空串处理。
+  String _cellTextAt(int index) =>
+      index >= 0 && index < cellTexts.length ? cellTexts[index] : '';
 
   /// 落点是否落在某个格子的范围里（含格子内边距，未调整的容器局部坐标）。
   ///
@@ -2080,8 +2157,8 @@ class _WholeTableSelectionDelegate
 
   /// 把拖选落成各格自己的字符选区。
   ///
-  /// 起点格从落点到格末、中间格整格选中、终点格从格首到落点；反向拖动得到
-  /// 同一片文字。范围外的格收回折叠，复制内容由 [getSelectedContent] 拼接。
+  /// 起止在同一格时按字符从落点选到落点；跨出这一格之后整段按行列矩形取
+  /// 整格，端点格不再按落点截半格。铺色与复制都以同一份矩形为准。
   SelectionResult _applyInsideSelection(Offset startLocal, Offset endLocal) {
     if (selectables.isEmpty) return SelectionResult.none;
     final toGlobal = getTransformTo(null);
@@ -2098,46 +2175,50 @@ class _WholeTableSelectionDelegate
     _anchorOffset = 0;
     _focusCell = last;
     _focusOffset = cellTexts[last].length;
+    // 范围按行列矩形算：行优先序号区间会连带选中起点行右侧、终点行左侧
+    // 那些根本没拖到的格，复制又不含它们，高亮与复制就对不上。
+    final int columns = math.max(1, columnCount);
+    final TableRange? range = first == last
+        ? null
+        : TableRange(
+            startRow: first ~/ columns,
+            startColumn: first % columns,
+            endRow: last ~/ columns,
+            endColumn: last % columns,
+          );
+    _range = range;
     int firstText = -1;
     int lastText = -1;
     for (int i = 0; i < selectables.length; i++) {
       final selectable = selectables[i];
       final cell = _gridIndex[selectable]!;
-      if (cell < first || cell > last) {
+      // 格内选字只有起点那一格参与；跨格时按行列矩形判定。
+      final bool inRange = range == null
+          ? cell == first
+          : range.contains(cell ~/ columns, cell % columns);
+      if (!inRange) {
         selectable.dispatchSelectionEvent(const ClearSelectionEvent());
         continue;
       }
       if (firstText < 0) firstText = i;
       lastText = i;
-      if (cell != first && cell != last) {
-        selectable.dispatchSelectionEvent(const SelectAllSelectionEvent());
+      if (first == last) {
+        // 格内选字：起止都落在这一个格里，按落点选字符。
+        selectable.dispatchSelectionEvent(
+          SelectionEdgeUpdateEvent.forStart(globalPosition: start),
+        );
+        selectable.dispatchSelectionEvent(
+          SelectionEdgeUpdateEvent.forEnd(globalPosition: end),
+        );
+        final selection = selectable.getSelection();
+        if (selection != null) {
+          _anchorOffset = math.min(selection.startOffset, selection.endOffset);
+          _focusOffset = math.max(selection.startOffset, selection.endOffset);
+        }
         continue;
       }
-      final from = cell == first
-          ? (a <= b ? start : end)
-          : _cellEdgePoint(i, trailing: false);
-      final to = cell == last
-          ? (a <= b ? end : start)
-          : _cellEdgePoint(i, trailing: true);
-      selectable.dispatchSelectionEvent(
-        SelectionEdgeUpdateEvent.forStart(globalPosition: from),
-      );
-      selectable.dispatchSelectionEvent(
-        SelectionEdgeUpdateEvent.forEnd(globalPosition: to),
-      );
-      // 仅跨格时把落在端点格空白处的折叠选区扩到整格。格内拖回起点应取消选字。
-      if (first != last &&
-          selectable.value.status == SelectionStatus.collapsed) {
-        selectable.dispatchSelectionEvent(const SelectAllSelectionEvent());
-      }
-      final range = selectable.getSelection();
-      if (range == null) continue;
-      if (cell == first) {
-        _anchorOffset = math.min(range.startOffset, range.endOffset);
-      }
-      if (cell == last) {
-        _focusOffset = math.max(range.startOffset, range.endOffset);
-      }
+      // 跨格：范围内的格一律整格选中，含两端格。
+      selectable.dispatchSelectionEvent(const SelectAllSelectionEvent());
     }
     currentSelectionStartIndex = firstText;
     currentSelectionEndIndex = lastText;
@@ -2145,17 +2226,25 @@ class _WholeTableSelectionDelegate
     return SelectionResult.none;
   }
 
-  /// 格内选字只画字符高亮，即使选完了这格的全部文字。跨格时按复制用的
-  /// 有序端点铺色：中间格（含空格）全铺，端点格只有完整覆盖才铺。
+  /// 跨格拖选覆盖到的格：按行列矩形范围铺整格色，与编辑器同一口径。
+  ///
+  /// 格只要落在拖选范围里就整格铺色：跨格这一段整格选中，铺色与复制同源。
+  ///
+  /// 范围必须按「行 × 列」算，不能用行优先的网格序号线性区间：序号区间会把
+  /// 起点行右侧、终点行左侧那些根本没拖到的格一起铺上（表格越宽越明显）。
+  ///
+  /// 格内选字（起止在同一格）不铺整格色：那一格只显示字符选区。
   void _updateWholeCells() {
-    if (_anchorCell == _focusCell) {
+    final TableRange? range = _range;
+    if (range == null) {
       _setSelectedCells(const <int>{});
       return;
     }
+    final int columns = math.max(1, columnCount);
     _setSelectedCells(<int>{
-      if (_anchorOffset == 0) _anchorCell,
-      for (int cell = _anchorCell + 1; cell < _focusCell; cell++) cell,
-      if (_focusOffset == cellTexts[_focusCell].length) _focusCell,
+      for (int row = range.top; row <= range.bottom; row++)
+        for (int column = range.left; column <= range.right; column++)
+          row * columns + column,
     });
   }
 
@@ -2176,39 +2265,6 @@ class _WholeTableSelectionDelegate
       }
     }
     return nearest;
-  }
-
-  /// 某个子选区在屏幕坐标上的矩形。
-  Rect _selectableRect(int index) {
-    final Selectable selectable = selectables[index];
-    final List<Rect> boxes = selectable.boundingBoxes;
-    if (boxes.isEmpty) return Rect.zero;
-    Rect box = boxes.first;
-    for (int i = 1; i < boxes.length; i++) {
-      box = box.expandToInclude(boxes[i]);
-    }
-    return MatrixUtils.transformRect(selectable.getTransformTo(null), box);
-  }
-
-  /// 某格首行/末行文字上的屏幕坐标，用来把端点格的选区拉到格首或格末。
-  ///
-  /// 坐标给到行框的左右边沿，段落自己会把越界的点夹回格内：末行右边沿得到
-  /// 格末字符，首行左边沿得到格首字符，多行格也就落在最后一行/第一行。
-  Offset _cellEdgePoint(int index, {required bool trailing}) {
-    final Selectable selectable = selectables[index];
-    final Rect fallback = _selectableRect(index);
-    if (fallback.isEmpty) return fallback.center;
-    final List<Rect> boxes = <Rect>[...selectable.boundingBoxes]
-      ..sort(
-        (Rect a, Rect b) =>
-            a.top == b.top ? a.left.compareTo(b.left) : a.top.compareTo(b.top),
-      );
-    if (boxes.isEmpty) return fallback.center;
-    final Rect box = trailing ? boxes.last : boxes.first;
-    return MatrixUtils.transformPoint(
-      selectable.getTransformTo(null),
-      Offset(trailing ? box.right : box.left, box.center.dy),
-    );
   }
 }
 

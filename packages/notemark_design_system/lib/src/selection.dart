@@ -96,4 +96,15 @@ abstract final class AppSelectionStyle {
   /// 都不再参与叠加，避免同一张表里表头格比正文格更深。
   static Color cellBackground(BuildContext context) =>
       blockSurfaceFill(context);
+
+  /// 表格行列选区的边界：铺色之外再围一道同色系的实线。
+  ///
+  /// 整格铺色只说明「这几格被选中」，被标签、合并格与表头灰底夹在中间时
+  /// 边界并不清楚；范围内外只差一层底色，视线很难判断选到哪一行哪一列。
+  /// 这里给出与 [blockBorder] 同一来源的描边，只画在矩形范围的外圈。
+  static Color rangeBorder(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool dark = scheme.brightness == Brightness.dark;
+    return scheme.primary.withValues(alpha: dark ? 0.72 : 0.6);
+  }
 }

@@ -15,6 +15,12 @@ abstract final class LinkHoverTiming {
 
   /// 指针离开链接后到收起操作面板的宽限，给指针移向面板留出时间。
   static const Duration closeDelay = Duration(milliseconds: 220);
+
+  /// 面板展开期间的存活核对间隔。
+  ///
+  /// 指针静止时不会有新的悬停事件，滚动、内容重排、窗口失活都可能让面板
+  /// 停在一条已经不存在的链接上；按这个间隔重新核对一次命中，对不上就收起。
+  static const Duration staleCheck = Duration(milliseconds: 400);
 }
 
 /// 链接高亮底色：与选区、行内代码底色都能区分。
@@ -71,10 +77,17 @@ class LinkHoverPopup extends StatefulWidget {
     this.onRemove,
     this.readOnly = false,
     this.enabled = true,
+    this.contentRevision,
   });
 
   /// 被包裹的内容；悬停区覆盖它的整个矩形。
   final Widget child;
+
+  /// 内容版本：变化即说明链接文字或位置已不同，面板必须立刻收起。
+  ///
+  /// 只读渲染用它传正文；否则正文换成另一份后，面板会挂在一段已经不存在的
+  /// 链接上，直到下一次悬停或存活核对才发现。
+  final Object? contentRevision;
 
   /// 按全局坐标命中链接；没有命中返回 null。
   final LinkHoverTarget? Function(Offset globalPosition) resolve;
@@ -101,7 +114,8 @@ class LinkHoverPopup extends StatefulWidget {
   State<LinkHoverPopup> createState() => _LinkHoverPopupState();
 }
 
-class _LinkHoverPopupState extends State<LinkHoverPopup> {
+class _LinkHoverPopupState extends State<LinkHoverPopup>
+    with WidgetsBindingObserver {
   OverlayEntry? _entry;
   Timer? _popupTimer;
   Timer? _closeTimer;
@@ -116,23 +130,132 @@ class _LinkHoverPopupState extends State<LinkHoverPopup> {
   /// 指针最近一次位置（全局坐标）：面板贴着命中处下方展开。
   Offset _pointer = Offset.zero;
 
+  /// 面板根节点：取它的真实矩形做按下判定。
+  final GlobalKey _panelKey = GlobalKey();
+
+  /// 面板展开期间核对指针是否仍在原链接上。
+  ///
+  /// 指针静止不动时不会有新的悬停事件：页面滚动、内容重排、弹窗被别的层
+  /// 盖住、指针移出窗口后回来，都可能让面板停在一条已经不存在的链接上。
+  /// 定时按当前指针重新命中一次，命中不到或换了目标就收起，杜绝残留。
+  Timer? _staleTimer;
+
+  /// 面板所属滚动位置；滚动或窗口变化时面板会脱离链接，必须收起。
+  ScrollPosition? _scrollPosition;
+
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // 应用任何位置按下（含侧栏、菜单、对话框）都要让面板让位：指针按下后
+    // 若不再移动，悬停区收不到离开事件，面板会一直挂在那里。
+    NotemarkPointerSignal.instance.addListener(_handleGlobalPointerDown);
+    // 切到别的窗口再回来：指针位置没变、系统也不再派发悬停事件，直接收起。
+    NotemarkWindowSignal.instance.addListener(_clear);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _listenScroll();
+  }
+
   @override
   void didUpdateWidget(covariant LinkHoverPopup oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!widget.enabled) {
       _clear();
     }
+    if (oldWidget.contentRevision != widget.contentRevision) {
+      _clear();
+    }
+    _listenScroll();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 窗口失活、切到后台时指针离开不会产生事件；直接收起避免残留。
+    if (state != AppLifecycleState.resumed) _clear();
   }
 
   @override
   void dispose() {
+    NotemarkPointerSignal.instance.removeListener(_handleGlobalPointerDown);
+    NotemarkWindowSignal.instance.removeListener(_clear);
+    WidgetsBinding.instance.removeObserver(this);
+    _stopScrollListening();
     _popupTimer?.cancel();
     _closeTimer?.cancel();
     _removeEntry();
     super.dispose();
   }
 
+  /// 订阅所在滚动区：滚动后链接移走，面板不能留在原处。
+  void _listenScroll() {
+    final ScrollPosition? next = _scrollOf(context);
+    if (identical(next, _scrollPosition)) return;
+    _stopScrollListening();
+    _scrollPosition = next;
+    next?.addListener(_handleScroll);
+    // 首帧还没有内容尺寸时取不到位置：帧末再挂一次，避免漏订阅滚动。
+    if (next == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _scrollPosition != null) return;
+        final ScrollPosition? late = _scrollOf(context);
+        if (late == null) return;
+        _scrollPosition = late;
+        late.addListener(_handleScroll);
+      });
+    }
+  }
+
+  void _stopScrollListening() {
+    _scrollPosition?.removeListener(_handleScroll);
+    _scrollPosition = null;
+  }
+
+  void _handleScroll() {
+    if (_popupVisible) _clear();
+  }
+
+  /// 最近的滚动位置；没有滚动容器时为空。
+  static ScrollPosition? _scrollOf(BuildContext context) {
+    final ScrollableState? scrollable = Scrollable.maybeOf(context);
+    if (scrollable == null) return null;
+    final ScrollPosition position = scrollable.position;
+    return position.hasContentDimensions ? position : null;
+  }
+
+  /// 面板当前在屏幕上的矩形；尚未上屏时为空。
+  ///
+  /// 每次实时读取而不是缓存：面板会随窗口尺寸与锚点变化重新定位，缓存值
+  /// 一旦过期，就会把「指针已离开」误判成仍在面板上，浮层随之残留。
+  Rect? get _panelBounds {
+    final RenderBox? box =
+        _panelKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached || !box.hasSize) return null;
+    if (!box.size.width.isFinite || !box.size.height.isFinite) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  /// 落点是否在面板上：面板内的按下不会让面板自己消失。
+  bool _pointerInsidePanel(PointerDownEvent event) =>
+      _panelBounds?.contains(event.position) ?? false;
+
+  void _handleGlobalPointerDown(PointerDownEvent event) {
+    if (!_popupVisible) {
+      // 尚未弹出时按下只是重新落点：取消尚未到时的弹窗计时。
+      _cancelPopupTimer();
+      return;
+    }
+    if (_pointerInsidePanel(event)) return;
+    _clear();
+  }
+
   void _removeEntry() {
+    _staleTimer?.cancel();
+    _staleTimer = null;
     _entry?.remove();
     _entry?.dispose();
     _entry = null;
@@ -191,8 +314,11 @@ class _LinkHoverPopupState extends State<LinkHoverPopup> {
       return;
     }
     _cancelCloseTimer();
-    // 指针从链接移入面板：保持当前链接，不重复弹窗。
-    if (_pointerInPanel && _target?.key == target.key) return;
+    // 指针从面板移回同一条链接：保持面板，不重建。
+    if (_pointerInPanel && _target?.key == target.key) {
+      _pointerInPanel = false;
+      return;
+    }
     _pointerInPanel = false;
     if (_target?.key == target.key) return;
     final bool hadPopup = _popupVisible;
@@ -210,6 +336,29 @@ class _LinkHoverPopupState extends State<LinkHoverPopup> {
     }
     // 指针从一条链接直接划到另一条且面板已经显示：直接换到新链接，不再等待。
     _showPopup(target);
+  }
+
+  /// 核对面板是否仍然对得上：指针离开窗口、链接被滚走或内容重排后收起。
+  ///
+  /// 只在指针不在面板上时核对：指针停在面板上时，面板本身就是此刻的目标。
+  /// 面板矩形也一并判断——指针从链接滑到面板的瞬间可能还没派发进入事件。
+  void _checkStale() {
+    if (!mounted || !_popupVisible) return;
+    if (_pointerInPanel) return;
+    if (_panelBounds?.contains(_pointer) ?? false) return;
+    // 按住拖动、拖选正文或拖滚动条期间不保留浮层：这类操作不会派发悬停事件。
+    if (NotemarkDragSession.isSuppressing) {
+      _clear();
+      return;
+    }
+    if (!widget.enabled) {
+      _clear();
+      return;
+    }
+    final LinkHoverTarget? current = widget.resolve(_pointer);
+    if (current == null || current.key != _target?.key) {
+      _clear();
+    }
   }
 
   void _showPopup(LinkHoverTarget target) {
@@ -246,7 +395,9 @@ class _LinkHoverPopupState extends State<LinkHoverPopup> {
         left: left,
         top: top,
         width: width,
-        child: NotemarkHoverRegion(
+        child: KeyedSubtree(
+          key: _panelKey,
+          child: NotemarkHoverRegion(
           onEnter: (_) {
             _pointerInPanel = true;
             _cancelCloseTimer();
@@ -278,20 +429,50 @@ class _LinkHoverPopupState extends State<LinkHoverPopup> {
                     _clear();
                     widget.onRemove!(target);
                   },
+            ),
           ),
         ),
       ),
     );
     _popupVisible = true;
     Overlay.of(context, rootOverlay: true).insert(_entry!);
+    // 面板展开期间持续核对命中：指针静止时没有任何悬停事件可用。
+    _staleTimer?.cancel();
+    _staleTimer = Timer.periodic(
+      LinkHoverTiming.staleCheck,
+      (_) => _checkStale(),
+    );
+  }
+
+  /// 按下：不论应用根是否广播，本层自己先让面板让位。
+  ///
+  /// 面板在根 Overlay 里、位于正文之上，按在面板内的按下不会走到这里；因此
+  /// 走到这里的按下都是「按在正文上」，面板与高亮都该收起。
+  void _handlePointerDown(PointerDownEvent event) {
+    if (!_popupVisible) {
+      _cancelPopupTimer();
+      _clear();
+      return;
+    }
+    if (_pointerInsidePanel(event)) return;
+    _clear();
   }
 
   @override
   Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _handlePointerDown,
+      child: _buildHoverRegion(),
+    );
+  }
+
+  Widget _buildHoverRegion() {
     return NotemarkHoverRegion(
       onHover: (PointerHoverEvent event) => _handleHover(event.position),
       onExit: (_) {
         if (!widget.enabled) return;
+        // 离开悬停区先收高亮，面板走收起宽限：指针可能正要移进面板点击。
         if (_popupVisible) {
           _closeLater();
         } else {

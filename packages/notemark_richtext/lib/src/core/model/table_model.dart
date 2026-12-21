@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import 'package:meta/meta.dart';
+
 import 'block_type.dart';
 import 'inline_node.dart';
 
@@ -81,6 +83,45 @@ class TableCell {
           : null,
     );
   }
+}
+
+/// 表格里的行列矩形范围（闭区间）。
+///
+/// 表格选中的铺色与复制都以它为准：拖选覆盖到哪些格就只处理哪些格。
+@immutable
+class TableRange {
+  const TableRange({
+    required int startRow,
+    required int startColumn,
+    required int endRow,
+    required int endColumn,
+  }) : top = startRow < endRow ? startRow : endRow,
+       bottom = startRow < endRow ? endRow : startRow,
+       left = startColumn < endColumn ? startColumn : endColumn,
+       right = startColumn < endColumn ? endColumn : startColumn;
+
+  /// 范围的四条边：上下左右都是闭区间。
+  ///
+  /// 拖选方向只影响锚点与末端，边界统一归一成上左下右。
+  final int top;
+  final int bottom;
+  final int left;
+  final int right;
+
+  /// 某格是否落在范围内。
+  bool contains(int row, int column) =>
+      row >= top && row <= bottom && column >= left && column <= right;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TableRange &&
+      other.top == top &&
+      other.bottom == bottom &&
+      other.left == left &&
+      other.right == right;
+
+  @override
+  int get hashCode => Object.hash(top, bottom, left, right);
 }
 
 /// 表格模型。
@@ -246,6 +287,68 @@ class TableModel {
 
   TableModel setHeaderRows(int value) {
     return _copy(rows: rows, headerRows: value.clamp(0, rows.length));
+  }
+
+  /// 表格里的行列矩形范围：拖选两端格给出两个对角。
+  TableRange range(int startRow, int startColumn, int endRow, int endColumn) =>
+      TableRange(
+        startRow: startRow,
+        startColumn: startColumn,
+        endRow: endRow,
+        endColumn: endColumn,
+      );
+
+  /// 只保留矩形范围内的格，宽度、对齐与表头语义按范围重算。
+  ///
+  /// 范围内的合并格若跨出边界，按边界收紧跨度；锚点在范围外、只有被覆盖格
+  /// 落在范围内的合并区域按空格输出，避免复制结果带出范围外的文字。
+  TableModel sliceRange(TableRange range) {
+    final int top = range.top.clamp(0, rowCount - 1);
+    final int bottom = range.bottom.clamp(top, rowCount - 1);
+    final int left = range.left.clamp(0, columnCount - 1);
+    final int right = range.right.clamp(left, columnCount - 1);
+    final List<List<TableCell>> next = <List<TableCell>>[];
+    for (int r = top; r <= bottom; r++) {
+      next.add(<TableCell>[
+        for (int c = left; c <= right; c++)
+          if (isVisibleCell(r, c))
+            cellAt(r, c).copyWith(
+              colSpan: min(cellAt(r, c).colSpan, right - c + 1),
+              rowSpan: min(cellAt(r, c).rowSpan, bottom - r + 1),
+            )
+          else
+            const TableCell(),
+      ]);
+    }
+    // 范围内保留表头语义：范围首行仍是原表头行时才按表头输出。
+    final int headerRows = top < this.headerRows
+        ? min(this.headerRows - top, bottom - top + 1)
+        : 0;
+    return TableModel(
+      rows: next,
+      columnWidths: <double?>[
+        for (int c = left; c <= right; c++)
+          c < columnWidths.length ? columnWidths[c] : null,
+      ],
+      columnAligns: <BlockAlignment>[
+        for (int c = left; c <= right; c++)
+          c < columnAligns.length ? columnAligns[c] : BlockAlignment.left,
+      ],
+      headerRows: headerRows,
+    );
+  }
+
+  /// 矩形范围内的格：整格文本，行内以制表符、行间以换行拼接。
+  ///
+  /// 与 [sliceRange] 同一口径：这里给出纯文本表示，供剪贴板与选区文本使用。
+  String rangeText(TableRange range) {
+    final TableModel sliced = sliceRange(range);
+    return <String>[
+      for (int r = 0; r < sliced.rowCount; r++)
+        <String>[
+          for (int c = 0; c < sliced.columnCount; c++) sliced.cellAt(r, c).text,
+        ].join('\t'),
+    ].join('\n');
   }
 
   /// 合并单元格：范围内文本并入左上角，其余单元格标记为 hidden。

@@ -31,6 +31,7 @@ class LinkHoverRegion extends StatefulWidget {
     required this.onRemove,
     this.readOnly = false,
     this.onHoverChanged,
+    this.contentRevision,
   });
   final Widget child;
   final EditorLinkRange? Function(Offset globalPosition) resolve;
@@ -41,6 +42,12 @@ class LinkHoverRegion extends StatefulWidget {
 
   /// 指针进入/离开一条链接时回调；编辑器用它给链接加一层悬停底色。
   final ValueChanged<EditorLinkRange?>? onHoverChanged;
+
+  /// 文档版本：变化即说明链接文字或位置已不同，面板必须立刻收起。
+  ///
+  /// 编辑器在键入、撤销、切换文档时都会换文档对象；用它作版本，正文一变
+  /// 面板就不会挂在一条已经不存在的链接上。
+  final Object? contentRevision;
   @override
   State<LinkHoverRegion> createState() => _LinkHoverRegionState();
 }
@@ -83,6 +90,7 @@ class _LinkHoverRegionState extends State<LinkHoverRegion> {
               if (range != null) widget.onRemove(range);
             },
       readOnly: widget.readOnly,
+      contentRevision: widget.contentRevision,
       child: widget.child,
     );
   }

@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notemark_richtext/notemark_richtext.dart';
@@ -119,6 +120,7 @@ void main() {
   });
 
   editorLinkHoverTests();
+  linkHoverResidueTests();
 
   testWidgets('预览链接：快速划过链接不弹面板', (WidgetTester tester) async {
     await tester.pumpWidget(
@@ -208,6 +210,107 @@ void editorLinkHoverTests() {
     await tester.pump();
     expect(opened, 1);
 
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+  });
+}
+
+/// 残留态回归：面板弹出后指针不再移动，也必须能被各种外部动作收起。
+void linkHoverResidueTests() {
+  Widget preview(String markdown) => MaterialApp(
+    home: Scaffold(
+      body: SingleChildScrollView(
+        child: NotemarkMarkdownView(markdown: markdown, onOpenLink: (_) {}),
+      ),
+    ),
+  );
+
+  const String body = '访问 [示例站点](https://example.com/a) 查看';
+
+  /// 悬停在链接上并把面板弹出来。
+  Future<TestGesture> openPanel(WidgetTester tester) async {
+    final Offset center = tester.getCenter(find.textContaining('示例站点'));
+    final TestGesture mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.addPointer(location: center);
+    await mouse.moveTo(center);
+    await tester.pump(LinkHoverTiming.hoverDelay);
+    await tester.pump();
+    expect(find.text('打开链接'), findsOneWidget);
+    return mouse;
+  }
+
+  testWidgets('面板弹出后点击别处即收起，指针不动也不残留', (WidgetTester tester) async {
+    await tester.pumpWidget(preview(body));
+    await tester.pumpAndSettle();
+    final TestGesture mouse = await openPanel(tester);
+
+    // 指针不动，直接在别处按下：面板必须让位，不能挂在屏幕上。
+    NotemarkPointerSignal.instance.dispatchDown(
+      const PointerDownEvent(position: Offset(4, 400)),
+    );
+    await tester.pump();
+    expect(find.text('打开链接'), findsNothing);
+
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('面板弹出后正文滚动即收起', (WidgetTester tester) async {
+    await tester.pumpWidget(preview('$body\n\n${'填充段落。\n\n' * 40}'));
+    await tester.pumpAndSettle();
+    final TestGesture mouse = await openPanel(tester);
+
+    tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .jumpTo(120);
+    await tester.pump();
+    expect(find.text('打开链接'), findsNothing);
+
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('面板弹出后内容变换，链接消失即收起', (WidgetTester tester) async {
+    await tester.pumpWidget(preview(body));
+    await tester.pumpAndSettle();
+    final TestGesture mouse = await openPanel(tester);
+
+    await tester.pumpWidget(preview('链接已删除，只剩正文。\n\n${'填充。' * 40}'));
+    await tester.pump();
+    expect(find.text('打开链接'), findsNothing);
+
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('面板弹出后窗口失焦即收起', (WidgetTester tester) async {
+    await tester.pumpWidget(preview(body));
+    await tester.pumpAndSettle();
+    final TestGesture mouse = await openPanel(tester);
+
+    NotemarkWindowSignal.instance.dispatchBlur();
+    await tester.pump();
+    expect(find.text('打开链接'), findsNothing);
+
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('面板弹出后进入拖选，面板收起', (WidgetTester tester) async {
+    await tester.pumpWidget(preview(body));
+    await tester.pumpAndSettle();
+    final TestGesture mouse = await openPanel(tester);
+
+    // 按住主键拖选正文：拖动期间不保留浮层。
+    await mouse.down(tester.getCenter(find.textContaining('访问')));
+    await mouse.moveBy(const Offset(60, 0));
+    await tester.pump(LinkHoverTiming.staleCheck + const Duration(milliseconds: 20));
+    expect(find.text('打开链接'), findsNothing);
+
+    await mouse.up();
     await mouse.removePointer();
     await tester.pumpAndSettle();
   });

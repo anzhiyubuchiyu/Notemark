@@ -925,26 +925,27 @@ void main() {
       final from = middle('甲乙');
       final to = middle('丙丁');
       await copy(reverse ? to : from, reverse ? from : to);
-      expect(clipboard, '乙\t\t丙');
-      expect(fill('合并'), isNull);
-      expect(fill('甲乙'), isNull, reason: '端点格只选中「乙」，不铺整格底色，靠字符选区高亮显示范围');
-      expect(fill('丙丁'), isNull, reason: '端点格只选中「丙」');
+      // 跨格拖选按行列矩形整格取：两端格整格进剪贴板，空格保留占位。
+      expect(clipboard, '甲乙\t\t丙丁');
+      expect(fill('合并'), isNull, reason: '合并格不在拖选范围内，不铺色');
+      expect(fill('甲乙'), isNotNull, reason: '端点格在拖选范围内，整格铺色');
+      expect(fill('丙丁'), isNotNull, reason: '端点格在拖选范围内，整格铺色');
       expect(hasCharacterSelection('甲乙'), isTrue);
       expect(hasCharacterSelection('丙丁'), isTrue);
-      expect(fill('戊己'), isNull);
+      expect(fill('戊己'), isNull, reason: '没拖到的格不铺色');
     }
     await copy(middle('壬癸'), middle('戊己'));
-    expect(clipboard, '己\t庚辛\t壬');
+    expect(clipboard, '戊己\t庚辛\t壬癸');
     expect(fill('庚辛'), isNotNull, reason: '中间经过的格整格选中，铺整格底色');
-    expect(fill('戊己'), isNull, reason: '端点格按字符选中，不铺整格底色');
-    expect(fill('壬癸'), isNull);
+    expect(fill('戊己'), isNotNull, reason: '端点格在拖选范围内，整格铺色');
+    expect(fill('壬癸'), isNotNull, reason: '端点格在拖选范围内，整格铺色');
     expect(hasCharacterSelection('戊己'), isTrue);
     expect(hasCharacterSelection('壬癸'), isTrue);
     await render(table);
-    expect(fill('戊己'), isNull, reason: '重新渲染后端点格仍按字符选中，不铺整格底色');
+    expect(fill('戊己'), isNotNull, reason: '同样内容重新渲染时选区与铺色都保留');
     expect(hasCharacterSelection('戊己'), isTrue);
     await render(table.replaceAll('戊己', '新表'));
-    expect(fill('新表'), isNull);
+    expect(fill('新表'), isNull, reason: '正文换掉后旧选区不再对应新文字，铺色清空');
     expect(fill('壬癸'), isNull);
     await copy(middle('庚辛'), tester.getRect(find.text('庚辛')).centerLeft);
     expect(clipboard, '庚');
@@ -1017,14 +1018,14 @@ void main() {
       reason: '表头灰底不能再叠在选区色上，否则表头格比正文格深',
     );
     expect(
-      cellFill('表头甲'),
-      isNull,
-      reason: '端点格只选中部分字符时不铺整格底色',
+      cellFill('表头甲')?.toARGB32(),
+      AppSelectionStyle.cellBackground(context).toARGB32(),
+      reason: '端点格在拖选范围内同样整格铺色，与编辑器同一口径',
     );
     expect(
       innerFill('表头甲')?.a,
-      greaterThan(0),
-      reason: '部分选字的表头格保留原来的表头灰底',
+      0,
+      reason: '端点格铺了选区色，表头灰底不能再叠在它上面',
     );
   });
 
@@ -1103,7 +1104,7 @@ void main() {
     );
   });
 
-  testWidgets('表格跨格拖选端点按字符起止，行间换行，与编辑器一致', (WidgetTester tester) async {
+  testWidgets('表格跨格拖选按行列矩形整格复制，与编辑器一致', (WidgetTester tester) async {
     String? clipboard;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (
@@ -1159,21 +1160,89 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pump();
 
-    expect(clipboard, isNotNull);
     expect(
-      clipboard!.startsWith('乙'),
-      isTrue,
-      reason: '起点格按字符起选，不是从格首整格开始：$clipboard',
+      clipboard,
+      '甲乙\t丙丁\n戊己\t庚辛',
+      reason: '跨格拖选按行列矩形整格复制，端点格不按字符截半格',
     );
-    final List<String> lines = clipboard!.split('\n');
-    expect(lines.length, 2, reason: '跨行时行间用换行拼接：$clipboard');
-    expect(lines.first, contains('\t'), reason: '行内用制表符拼接：$clipboard');
-    expect(lines.last, startsWith('戊己\t'), reason: '中间经过的格整格带上：$clipboard');
+  });
+
+  testWidgets('宽表斜向拖选：只铺行列矩形，右侧与下方的格不铺色也不进复制', (WidgetTester tester) async {
+    String? clipboard;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard = call.arguments['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.pumpWidget(
+      wrap(
+        const NotemarkMarkdownView(
+          markdown: '| A1 | B1 | C1 |\n'
+              '|---|---|---|\n'
+              '| A2 | B2 | C2 |\n'
+              '| A3 | B3 | C3 |',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Color? fill(String text) {
+      final Container box = tester.widget<Container>(
+        find
+            .ancestor(
+              of: find.text(text),
+              matching: find.byWidgetPredicate(
+                (Widget widget) =>
+                    widget is Container &&
+                    widget.alignment == Alignment.topLeft,
+              ),
+            )
+            .first,
+      );
+      return (box.decoration! as BoxDecoration).color;
+    }
+
+    // 从第二列首行拖到第一列末行：矩形是 A1..B3 这两列三行，第三列不在里面。
+    final Offset from =
+        tester.getRect(find.text('B1')).centerLeft + const Offset(4, 0);
+    final Offset to =
+        tester.getRect(find.text('A3')).centerLeft + const Offset(4, 0);
+    final TestGesture gesture = await tester.startGesture(
+      from,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    for (int i = 1; i <= 12; i++) {
+      await gesture.moveTo(Offset.lerp(from, to, i / 12)!);
+      await tester.pump();
+    }
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    // 行优先序号从 B1 到 A3 的线性区间还包含同一行的 C1、C2：它们不在
+    // 拖选矩形里，既不能铺色，也不能进复制内容。
     expect(
-      lines.last.endsWith('辛'),
-      isFalse,
-      reason: '终点格按字符停下，不整格到底：$clipboard',
+      clipboard,
+      'A1\tB1\nA2\tB2\nA3\tB3',
+      reason: '只复制行列矩形里的格：$clipboard',
     );
+    for (final String cell in <String>['A1', 'B1', 'A2', 'B2', 'A3', 'B3']) {
+      expect(fill(cell), isNotNull, reason: '$cell 在矩形里，整格铺色');
+    }
+    for (final String cell in <String>['C1', 'C2', 'C3']) {
+      expect(fill(cell), isNull, reason: '$cell 不在矩形里，不铺色');
+    }
   });
 
   testWidgets('表格内部拖选按单元格文字选择，跨格连起来复制', (WidgetTester tester) async {

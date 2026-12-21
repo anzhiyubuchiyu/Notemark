@@ -1852,6 +1852,8 @@ extension _EditorToolActions on _NotemarkRichTextEditorState {
 
     return LinkHoverRegion(
       readOnly: widget.readOnly,
+      // 文档换了（键入、撤销、切换文档）时面板必须立刻收起。
+      contentRevision: widget.controller.document,
       resolve: resolve,
       onHoverChanged: (EditorLinkRange? link) {
         if (!mounted) return;

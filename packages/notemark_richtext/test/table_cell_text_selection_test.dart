@@ -653,7 +653,7 @@ void main() {
     );
   });
 
-  testWidgets('编辑：跨行跨列拖选复制时行间换行、端点按字符', (WidgetTester tester) async {
+  testWidgets('编辑：跨行跨列拖选按行列矩形整格复制', (WidgetTester tester) async {
     final List<String?> clipboard = _captureClipboard();
     final NotemarkRichTextController controller = NotemarkRichTextController(
       document: RichTextDocument.of(<BlockNode>[
@@ -688,16 +688,33 @@ void main() {
     await tester.pumpAndSettle();
 
     final String text = clipboard.last!;
-    expect(text.contains('\n'), isTrue, reason: '跨行时行间用换行拼接：$text');
-    expect(text.split('\n').length, 2);
-    expect(text.split('\n').first, startsWith('甲'), reason: text);
-    expect(text.split('\n').last, startsWith('戊己\t'), reason: '第二行整行带上：$text');
-    expect(
-      text.split('\n').last.endsWith('辛'),
-      isFalse,
-      reason: '终点格按字符停下，不整格到底：$text',
-    );
+    expect(text.split('\n').length, 2, reason: '跨行时行间用换行拼接：$text');
+    // 跨格拖选整格取：拖过的格整格进剪贴板，端点格不按字符截半格。
+    expect(text, '甲乙\t丙丁\n戊己\t庚辛', reason: '整片矩形的格整格复制：$text');
   });
+
+  for (final bool readOnly in <bool>[false, true]) {
+    final String mode = readOnly ? '只读' : '编辑';
+
+    testWidgets('$mode：从格子内边距起拖仍能在这一格里选字', (WidgetTester tester) async {
+      final NotemarkRichTextController controller = _controller();
+      await tester.pumpWidget(_page(controller, readOnly: readOnly));
+      await tester.pumpAndSettle();
+
+      // 起点压在格子左侧内边距上：这里没有字形，输入框拿不到这次按下，
+      // 格内选字必须由表格层接起来，否则一次拖选什么都不选。
+      final Rect cell = tester.getRect(_cell(0, 0));
+      await _drag(
+        tester,
+        Offset(cell.left + 3, cell.center.dy),
+        Offset(cell.left + 46, cell.center.dy),
+      );
+
+      final TextSelection selection = _selection(tester, 0, 0);
+      expect(selection.isCollapsed, isFalse, reason: '$mode 下留白起拖也要拉出字符选区');
+      expect(selection.end - selection.start, greaterThan(0));
+    });
+  }
 
   testWidgets('编辑：按住单元格期间不画插入符，抬起即恢复', (WidgetTester tester) async {
     final NotemarkRichTextController controller = _controller();
