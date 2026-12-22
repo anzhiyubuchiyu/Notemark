@@ -1,5 +1,6 @@
 import '../shell/desktop_destinations.dart';
 import '../shell/desktop_navigation_controller.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -1049,6 +1050,41 @@ class WorkbenchTabsController extends Notifier<WorkbenchSession> {
         ],
       ),
     );
+  }
+
+  /// 把新建待办标签（`/todos/new`）换成刚创建的真实待办路径。
+  ///
+  /// 新建表单与详情页共用同一个标签位置：创建成功后原地换成 `/todos/<id>`，
+  /// 不再多出一个指向新建页的标签。已有同路径标签时只切换路径与标题。
+  void replaceTodoNewTab(String todoId, {String? title}) {
+    if (todoId.isEmpty) return;
+    final String nextPath = AppRoutes.todo(todoId);
+    final WorkbenchTabKind nextKind = WorkbenchTabKind.fromPath(nextPath);
+    bool changed = false;
+    final List<WorkbenchColumn> columns = <WorkbenchColumn>[];
+    for (final WorkbenchColumn column in state.columns) {
+      final List<WorkbenchTab> tabs = <WorkbenchTab>[];
+      for (final WorkbenchTab tab in column.tabs) {
+        if (tab.path == AppRoutes.todoNew) {
+          changed = true;
+          tabs.add(
+            tab.copyWith(
+              path: nextPath,
+              kind: nextKind,
+              title: (title == null || title.isEmpty)
+                  ? nextKind.defaultTitle
+                  : title,
+            ),
+          );
+        } else {
+          tabs.add(tab);
+        }
+      }
+      columns.add(column.copyWith(tabs: tabs));
+    }
+    if (changed) {
+      _commit(state.copyWith(columns: columns));
+    }
   }
 
   /// 按路径批量同步文档标题（来自文档列表）。

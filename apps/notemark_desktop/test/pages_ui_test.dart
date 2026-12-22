@@ -342,20 +342,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('待办：回车连续添加并在悬停时暴露操作', (WidgetTester tester) async {
+  testWidgets('待办：新建按钮进入二级页面，创建后写入并显示在列表', (WidgetTester tester) async {
     final ProviderContainer container = await pumpApp(tester);
     await tester.tap(find.byTooltip('待办'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    // 左侧待办面板的录入框由 hintText 标识，避免命中页面其它输入框。
-    final Finder composer = find.descendant(
-      of: find.byType(TodosPage),
-      matching: find.widgetWithText(TextField, '添加任务，按 Enter 确认'),
+    // 左侧待办面板不再就地录入，只保留清单与新建入口。
+    expect(
+      find.descendant(
+        of: find.byType(TodosPage),
+        matching: find.byType(TextField),
+      ),
+      findsOneWidget,
+      reason: '待办面板只剩搜索框，没有添加输入框',
     );
-    expect(composer, findsOneWidget);
-    await tester.enterText(composer, '整理剪贴板');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    final Finder newTask = find.byKey(const ValueKey<String>('todos-new-task'));
+    expect(newTask, findsOneWidget);
+    await tester.tap(newTask);
+    await tester.pumpAndSettle();
+
+    // 二级页面：标题输入框、项目、父任务、标签与创建按钮。
+    expect(find.text('NEW TASK · 新建待办'), findsOneWidget);
+    final Finder title = find.byKey(const ValueKey<String>('todo-new-title'));
+    expect(title, findsOneWidget);
+    await tester.enterText(title, '整理剪贴板');
+    await tester.tap(find.byKey(const ValueKey<String>('todo-new-submit')));
     await tester.runAsync(() async {
       await Future<void>.delayed(const Duration(milliseconds: 200));
     });

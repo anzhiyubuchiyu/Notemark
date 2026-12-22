@@ -647,6 +647,133 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('已保存主机悬停出现编辑与删除入口，点击触发对应回调', (WidgetTester tester) async {
+    const SshHost saved = SshHost(
+      id: 'h-edit',
+      name: '待编辑主机',
+      host: '10.0.0.9',
+      userName: 'root',
+    );
+    SshHost? edited;
+    SshHost? deleted;
+    await pumpSurface(
+      tester,
+      Scaffold(
+        body: SizedBox(
+          width: AppLayout.listPanel,
+          child: TerminalSessionList(
+            sessions: const <TerminalSession>[],
+            savedHosts: const <SshHost>[saved],
+            newTerminalAnchor: GlobalKey(),
+            onSelect: (String id) {},
+            onClose: (String id) {},
+            onNew: () {},
+            onEditHost: (SshHost host) => edited = host,
+            onDeleteHost: (SshHost host) => deleted = host,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('待编辑主机'), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('terminal-saved-hosts-toggle')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('待编辑主机'), findsOneWidget);
+    // 编辑与删除入口始终在树中（隐藏时淡出并让出指针）。直接调用其 onPressed
+    // 验证回调绑定，避免依赖 hover 指针模拟（测试环境不稳）。
+    final Finder editButton = find.byTooltip('编辑连接');
+    final Finder deleteButton = find.byTooltip('删除连接');
+    expect(editButton, findsOneWidget);
+    expect(deleteButton, findsOneWidget);
+    final IconButton edit = tester.widget<IconButton>(
+      find.ancestor(of: editButton, matching: find.byType(IconButton)),
+    );
+    final IconButton delete = tester.widget<IconButton>(
+      find.ancestor(of: deleteButton, matching: find.byType(IconButton)),
+    );
+    expect(edit.onPressed, isNotNull);
+    expect(delete.onPressed, isNotNull);
+    edit.onPressed!();
+    delete.onPressed!();
+    expect(edited?.id, 'h-edit');
+    expect(deleted?.id, 'h-edit');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('终端导航面板点击编辑连接打开 SSH 对话框并定位到该主机', (WidgetTester tester) async {
+    final _FakeSshHostRepository repository = _FakeSshHostRepository();
+    await repository.saveHost(
+      SshHost(
+        id: 'h-edit',
+        name: '生产机',
+        host: '10.0.0.1',
+        userName: 'root',
+        updatedMs: 200,
+      ),
+      password: 'pwd-a',
+    );
+    await repository.saveHost(
+      SshHost(
+        id: 'h-other',
+        name: '测试机',
+        host: '10.0.0.2',
+        userName: 'admin',
+        updatedMs: 100,
+      ),
+      password: 'pwd-b',
+    );
+
+    tester.view.physicalSize = const ui.Size(1320, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sshHostRepositoryProvider.overrideWithValue(repository)],
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: NotemarkTheme.dark(),
+          home: const Scaffold(
+            body: SizedBox(width: 280, child: TerminalNavigationPane()),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('terminal-saved-hosts-toggle')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // 点击第二行「测试机」的编辑入口：对话框直接定位到该主机，
+    // 而不是列表首项「生产机」。
+    final Finder editButtons = find.byTooltip('编辑连接');
+    expect(editButtons, findsNWidgets(2));
+    final IconButton second = tester.widget<IconButton>(
+      find.ancestor(of: editButtons.at(1), matching: find.byType(IconButton)),
+    );
+    second.onPressed!();
+    await tester.pumpAndSettle();
+
+    expect(find.text('SSH 连接管理'), findsOneWidget);
+    final TextField nameField = tester.widget<TextField>(
+      find.byType(TextField).at(0),
+    );
+    expect(nameField.controller?.text, '测试机');
+    final TextField hostField = tester.widget<TextField>(
+      find.byType(TextField).at(1),
+    );
+    expect(hostField.controller?.text, '10.0.0.2');
+  });
+
   testWidgets('已保存主机悬停出现删除入口，点击触发删除回调', (WidgetTester tester) async {
     const SshHost saved = SshHost(
       id: 'h-del',

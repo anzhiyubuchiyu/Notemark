@@ -3,6 +3,7 @@ import 'package:notemark_core/notemark_core.dart';
 
 import 'package:go_router/go_router.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
+
 import '../files/files_page.dart';
 import '../shell/desktop_destinations.dart';
 import '../assistant/assistant_page.dart';
@@ -15,6 +16,7 @@ import '../data_transfer/data_transfer_page.dart';
 import '../knowledge/knowledge_page.dart';
 
 import '../todos/todo_detail_page.dart';
+import '../todos/todo_new_page.dart';
 import '../dashboard/dashboard_page.dart';
 import '../documents/document_editor_page.dart';
 import '../documents/documents_page.dart';
@@ -47,10 +49,12 @@ abstract final class WorkbenchPageRegistry {
             : const DocumentsPage(initialKind: ContentKind.document),
       'todos' =>
         segments.length > 1
-            ? TodoDetailPage(
-                key: ValueKey<String>('todo-${segments[1]}'),
-                todoId: segments[1],
-              )
+            ? (segments[1] == 'new'
+                  ? const TodoNewPage(key: ValueKey<String>('todo-new'))
+                  : TodoDetailPage(
+                      key: ValueKey<String>('todo-${segments[1]}'),
+                      todoId: segments[1],
+                    ))
             : const TodosPage(),
       'notes' =>
         hasDocumentListPanel

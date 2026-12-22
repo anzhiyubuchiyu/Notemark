@@ -72,7 +72,7 @@ String buildAssistantSystemPrompt({
     else if (canUseJobs)
       '非交互长命令用后台任务，结合退出码和输出判断结果。'
     else if (canUseTerminal)
-      '交互命令用持久终端。terminal_send 只确认输入，需另行确认命令结果。用户接管后只读，暂停相关操作等用户指示。不代输密码、验证码或密钥。',
+      '交互命令用持久终端。terminal_send 只是输入，需另行确认命令结果。用户接管后，回到只读，暂停相关操作，等待用户指示。不代输密码、验证码或密钥。',
     if (canDelegate)
       subAgentDelegationInstructionFor(
         canPersist:
@@ -94,9 +94,9 @@ const String dataAndToolBoundaryInstruction =
 
 const String skillUsageInstruction =
     '每轮开始先核对可用技能。用户点名（含普通名称和 \$技能名）或任务明确匹配技能描述时，'
-    '必须在执行任务前读完相应 SKILL.md，按授权内的步骤执行。点名多项时逐一使用，隐式匹配只选覆盖任务所需的最少技能。'
+    '必须在执行任务前读完相应 SKILL.md。点名多项时逐一使用，隐式匹配时仅选最小必要技能集。'
     '简短说明所用技能及用途。本轮已展开的正文不重复加载，不沿用上轮的选择。'
-    '相对路径从技能目录解析，只读取任务需要的引用文件。缺失或不可读时说明并继续可行部分。';
+    '相对路径从技能目录解析，只读取任务需要的引用文件。';
 
 /// 直连与 Pi 服务共用选择规则，Pi 提供其扩展的调用方式。
 String mcpUsageInstruction(List<AssistantMcpServerConfig> servers) {
@@ -111,9 +111,9 @@ String mcpUsageInstruction(List<AssistantMcpServerConfig> servers) {
         '用户点名服务时优先查该服务，提问或改用通用工具前先确认专用入口是否可用。'
         '已声明的工具按实际名称和参数调用。服务不可用或能力不足时简要说明，再用可行的替代方式。',
     if (exposure.contains(AssistantMcpExposure.deferred))
-      '选择“检索后调用”的服务可能尚未列出工具。先用 tool_search 搜索服务名、操作和目标对象，'
-          '再从下一次请求的工具表调用命中项。无匹配时换用服务标识或同义词。'
-          '资源和资源模板清单只用于查找资源，不能代替工具检索。',
+      '设为“检索后调用”的服务，其工具可能尚未出现在当前工具列表中。须先调用 tool_search，'
+          '按服务名、操作和目标对象进行检索，再从下一次请求的工具列表中调用命中项；'
+          '若无匹配，改用服务标识或同义词重试。资源与资源模板清单仅用于查找资源，不可替代工具检索。',
     if (exposure.contains(AssistantMcpExposure.codemode))
       '选择“脚本调用”的服务通过 codemode 中的 searchTools() 找到工具，核对参数后在脚本内调用。',
     if (aliases.isNotEmpty) aliases.join('、'),
@@ -132,7 +132,7 @@ const _bodyEditors = {
 };
 
 const String writeSafetyInstruction =
-    '改正文前用对应读取工具的 editor 核对目标，逐篇传回最新 snapshot_token。'
+    '修改正文前，先通过对应读取工具的 editor 核对目标，并逐篇回传最新的 snapshot_token。'
     '优先局部修改，冲突先重读，无法读取或核实版本则不修改。';
 
 /// 轮次准备和运行期间均只收回授权，不放大已分配的任务权限。
@@ -191,7 +191,7 @@ class AssistantLivePrompt {
 List<String> builtinFileInstructions(List<String> builtinTools) => <String>[
   if (builtinTools.contains('read')) fileReadInstruction,
   if (builtinTools.contains('read'))
-    'FileState 标记最近写入者，self (本轮)，agent (其他运行)，human (用户保存)，unknown (未核实)。'
+    'FileState 标识最近一次写入对象：self（本轮）、agent（其他运行）、human（用户保存）、unknown（未核实）。'
         '勿将文件状态或冲突元数据写入文件或回复。',
   if (builtinTools.contains('write') || builtinTools.contains('edit'))
     '遇到 FileConflict 先重读，保留他人改动，除非用户明确要求覆盖。',

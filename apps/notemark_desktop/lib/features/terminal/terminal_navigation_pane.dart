@@ -49,6 +49,19 @@ class _TerminalNavigationPaneState
     TerminalLaunch.openWorkspace(context);
   }
 
+  /// 打开 SSH 连接管理对话框并定位到这条已保存主机。
+  Future<void> _editHost(SshHost host) async {
+    final TerminalSession? session = await TerminalLaunch.openSsh(
+      context,
+      ref,
+      initialHost: host,
+    );
+    if (!mounted || session == null) {
+      return;
+    }
+    TerminalLaunch.openWorkspace(context);
+  }
+
   /// 删除一条已保存的 SSH 主机：与 SSH 连接对话框同款确认与清理。
   ///
   /// [SshHostRepository.deleteHost] 已清除配置、口令与 known_hosts 信任；
@@ -59,9 +72,7 @@ class _TerminalNavigationPaneState
       builder: (BuildContext context) => AlertDialog(
         icon: const LucideIcon('triangle-alert'),
         title: const Text('删除 SSH 连接'),
-        content: Text(
-          '将删除「${host.displayName}」的配置、已保存密码与主机信任记录。',
-        ),
+        content: Text('将删除「${host.displayName}」的配置、已保存密码与主机信任记录。'),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -91,11 +102,7 @@ class _TerminalNavigationPaneState
       );
     } catch (error) {
       if (mounted) {
-        NotemarkToast.show(
-          context,
-          '删除失败：$error',
-          tone: NotemarkTone.danger,
-        );
+        NotemarkToast.show(context, '删除失败：$error', tone: NotemarkTone.danger);
       }
     }
   }
@@ -110,6 +117,7 @@ class _TerminalNavigationPaneState
       activeId: sessions.active?.id,
       savedHosts: hosts,
       onConnectHost: _connect,
+      onEditHost: _editHost,
       onDeleteHost: _deleteHost,
       newTerminalAnchor: _newTerminalAnchor,
       onSelect: (String id) {

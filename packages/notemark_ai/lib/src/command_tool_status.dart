@@ -20,7 +20,7 @@ String terminalSendStatus(String result) {
   try {
     final receipt = jsonDecode(result);
     if (receipt is Map) {
-      if (receipt['input_partial'] == true) return '输入仅部分发送 · 请先检查终端';
+      if (receipt['input_partial'] == true) return '输入未完全发送 · 请先检查终端';
       if (receipt['ok'] == false || receipt['input_sent'] == false) {
         return '输入未发送';
       }
@@ -36,7 +36,7 @@ String terminalSendStatus(String result) {
 
 /// 工具详情和分析步骤共用错误标记。
 bool isFailedToolStatus(String status) =>
-    status.contains('失败') || status == '输入未发送' || status.startsWith('输入仅部分发送');
+    status.contains('失败') || status == '输入未发送' || status.startsWith('输入未完全发送');
 
 /// 终端写入和一次性命令使用不同的结果文案。
 String commandToolStatus(String status, String result) {
@@ -66,12 +66,11 @@ const String waitPolicyInstruction =
 
 /// 一次性后台任务与持久终端的统一策略。
 const String backgroundExecutionInstruction =
-    '非交互短命令直接执行，耗时命令使用后台任务，任务退出即结算。'
+    '非交互短命令直接跑；耗时命令用后台任务（退出即结算）。'
     '需要 stdin、TUI、REPL 或保持 shell 状态时用持久终端。'
-    'terminal_send 只确认输入，终端没有新输出不代表命令结束。遇到分页器或等待输入的程序，先确认已回到 shell 再发下一条命令。'
+    'terminal_send 只确认输入，终端无新输出不代表命令结束。遇到分分页器或交互提示须先回到 shell 再发命令。'
     '需要退出码时用一次性命令或 job_start。删除、覆盖前单独核实前置步骤。'
-    '用户接管后只读，暂停相关操作等用户指示，不要反复重开。不代输密码、验证码或密钥。';
+    '用户接管后只读，暂停相关操作等用户指示，勿反复重开。不要代输密码、验证码或密钥。';
 
 /// 多步骤工作与等待策略共用本轮的完成判据。
-const String autonomousWorkInstruction =
-    '多步骤任务修改前先列可验证步骤，覆盖目标、范围、风险和验证，持续推进可做的工作。';
+const String autonomousWorkInstruction = '多步骤修改前先列可验证步骤（目标/范围/风险/验证），持续推进可执行项。';

@@ -84,16 +84,19 @@ abstract final class TerminalLaunch {
 
   /// 打开 SSH 连接管理对话框；保存并连接时返回新建的会话。
   ///
-  /// 对话框关闭后刷新已保存主机清单：保存、导入与删除都会改动它，
-  /// 左侧面板依赖同一份清单更新。
+  /// [initialHost] 用于编辑一条已保存的主机：对话框打开时直接定位并
+  /// 填入这条主机。对话框关闭后刷新已保存主机清单：保存、导入与删除
+  /// 都会改动它，左侧面板依赖同一份清单更新。
   static Future<TerminalSession?> openSsh(
     BuildContext context,
-    WidgetRef ref,
-  ) async {
+    WidgetRef ref, {
+    SshHost? initialHost,
+  }) async {
     final SshHostRepository repository = ref.read(sshHostRepositoryProvider);
     final SshDialogOutcome outcome = await showSshConnectionDialog(
       context,
       repository: repository,
+      initialHost: initialHost,
     );
     if (!context.mounted) {
       return null;

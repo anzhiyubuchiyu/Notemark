@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
+import '../../shared/hover_action.dart';
 import 'remote_connection.dart';
 import 'remote_connection_type_menu.dart';
 import 'remote_files_launch.dart';
@@ -30,23 +31,18 @@ class _RemoteFilesNavigationPaneState
     extends ConsumerState<RemoteFilesNavigationPane> {
   final GlobalKey _newConnectionAnchor = GlobalKey();
 
-  Future<void> _newConnection() =>
-      RemoteFilesLaunch.openTypeMenu(
-        context,
-        ref,
-        anchorKey: _newConnectionAnchor,
-      );
+  Future<void> _newConnection() => RemoteFilesLaunch.openTypeMenu(
+    context,
+    ref,
+    anchorKey: _newConnectionAnchor,
+  );
 
   Future<void> _connect(RemoteConnection connection) =>
       RemoteFilesLaunch.connectSaved(context, ref, connection);
 
   /// 打开连接管理对话框并定位到这条已保存连接。
   Future<void> _edit(RemoteConnection connection) =>
-      RemoteFilesLaunch.openDialog(
-        context,
-        ref,
-        initialConnection: connection,
-      );
+      RemoteFilesLaunch.openDialog(context, ref, initialConnection: connection);
 
   Future<void> _delete(RemoteConnection connection) async {
     final bool? confirmed = await showNotemarkDialog<bool>(
@@ -89,7 +85,8 @@ class _RemoteFilesNavigationPaneState
       remoteFilesWorkspaceProvider,
     );
     final List<RemoteConnection> connections =
-        ref.watch(remoteConnectionsProvider).value ?? const <RemoteConnection>[];
+        ref.watch(remoteConnectionsProvider).value ??
+        const <RemoteConnection>[];
     return RemoteFilesSessionList(
       active: workspace.session?.connection,
       connecting: workspace.connecting,
@@ -99,8 +96,7 @@ class _RemoteFilesNavigationPaneState
       onConnect: (RemoteConnection connection) =>
           unawaited(_connect(connection)),
       onEdit: (RemoteConnection connection) => unawaited(_edit(connection)),
-      onDelete: (RemoteConnection connection) =>
-          unawaited(_delete(connection)),
+      onDelete: (RemoteConnection connection) => unawaited(_delete(connection)),
     );
   }
 }
@@ -269,7 +265,10 @@ class _ActiveConnectionRow extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 1),
+      margin: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: 1,
+      ),
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.sm,
         vertical: AppSpacing.xs + 2,
@@ -502,7 +501,9 @@ class _SavedConnectionRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: selected ? scheme.primary : scheme.onSurface,
-                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
                       ),
                     ),
                     const SizedBox(height: 1),
@@ -525,14 +526,14 @@ class _SavedConnectionRow extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     if (onEdit != null)
-                      _HoverAction(
+                      HoverAction(
                         visible: hover > 0.35,
                         tooltip: '编辑连接',
                         icon: 'pencil',
                         onPressed: onEdit!,
                       ),
                     if (onDelete != null)
-                      _HoverAction(
+                      HoverAction(
                         visible: hover > 0.35,
                         tooltip: '删除连接',
                         icon: 'trash-2',
@@ -563,45 +564,6 @@ class _SavedConnectionRow extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-/// 悬停操作槽位：淡入淡出不改变行宽与行高。
-class _HoverAction extends StatelessWidget {
-  const _HoverAction({
-    required this.visible,
-    required this.tooltip,
-    required this.icon,
-    required this.onPressed,
-  });
-
-  final bool visible;
-  final String tooltip;
-  final String icon;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 26,
-      height: 26,
-      child: AnimatedOpacity(
-        opacity: visible ? 1 : 0,
-        duration: AppMotion.of(context, AppDuration.fast),
-        curve: AppDuration.easeStandard,
-        child: IgnorePointer(
-          ignoring: !visible,
-          child: IconButton(
-            tooltip: tooltip,
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 26, height: 26),
-            onPressed: onPressed,
-            icon: LucideIcon(icon, size: 14),
-          ),
-        ),
-      ),
     );
   }
 }

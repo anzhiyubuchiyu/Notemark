@@ -9,16 +9,18 @@ import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
 import '../../shared/format.dart';
+import '../../shared/sidebar_chrome.dart';
 
-/// 待办：快速录入、筛选与就地编辑。
+/// 待办：筛选、搜索与清单。
 ///
-/// 输入框常驻在页头下方，回车连续添加；每条待办支持就地改名、
-/// 勾选完成与撤销删除，因此单条维护不需要任何弹窗。
+/// 左侧导航面板只负责筛选与清单，新建任务走右上角「+」进入独立的
+/// 二级页面（`/todos/new`）；每条待办支持勾选完成与就地改名，
+/// 详细维护在待办详情页。
 class TodosPage extends ConsumerStatefulWidget {
   const TodosPage({super.key, this.projectId, this.compact = false});
   final String? projectId;
 
-  /// 左侧导航面板形态：只保留搜索、筛选与清单，底部固定快速添加。
+  /// 左侧导航面板形态：只保留搜索、筛选与清单，新建走二级页面。
   final bool compact;
 
   @override
@@ -28,20 +30,15 @@ class TodosPage extends ConsumerStatefulWidget {
 enum _TodoFilter { all, active, completed }
 
 class _TodosPageState extends ConsumerState<TodosPage> {
-  final TextEditingController _input = TextEditingController();
   final TextEditingController _search = TextEditingController();
   final ScrollController _listScroll = ScrollController();
-  final FocusNode _inputFocus = FocusNode();
   _TodoFilter _filter = _TodoFilter.all;
   String _query = '';
   late String? _projectId = widget.projectId;
   String? _tagId;
-  bool _adding = false;
 
   @override
   void dispose() {
-    _inputFocus.dispose();
-    _input.dispose();
     _search.dispose();
     _listScroll.dispose();
     super.dispose();
@@ -98,7 +95,7 @@ class _TodosPageState extends ConsumerState<TodosPage> {
     final int completedCount = all.length - activeCount;
     final double progress = all.isEmpty ? 0 : completedCount / all.length;
 
-    // 左侧导航面板形态：搜索、筛选与清单占满，快速录入固定在底部。
+    // 左侧导航面板形态：搜索、筛选与清单占满，新建走右上角 + 进入二级页面。
     if (widget.compact) {
       return _compactList(
         context,
@@ -129,6 +126,12 @@ class _TodosPageState extends ConsumerState<TodosPage> {
                     ? '把下一件事记下来'
                     : '$activeCount 项未完成 · $completedCount 项已完成',
                 actions: <Widget>[
+                  FilledButton.icon(
+                    key: const ValueKey<String>('todos-new-task'),
+                    onPressed: () => context.go(AppRoutes.todoNew),
+                    icon: const LucideIcon('plus', size: 15),
+                    label: const Text('新建待办'),
+                  ),
                   if (completedCount > 0)
                     OutlinedButton.icon(
                       onPressed: () => setState(
@@ -232,13 +235,6 @@ class _TodosPageState extends ConsumerState<TodosPage> {
                   ],
                 ),
               ),
-              const SizedBox(height: AppSpacing.sm),
-              _Composer(
-                controller: _input,
-                focusNode: _inputFocus,
-                busy: _adding,
-                onSubmit: _add,
-              ),
               const SizedBox(height: AppSpacing.lg),
               _TodoToolbar(
                 filter: _filter,
@@ -293,10 +289,15 @@ class _TodosPageState extends ConsumerState<TodosPage> {
                                 query.isEmpty ? '暂无待办' : '没有匹配的待办',
                             },
                             message: _filter == _TodoFilter.all && query.isEmpty
-                                ? '在上方输入框中写下一件事，按 Enter 确认。'
+                                ? '点击右上角「新建待办」添加一项任务。'
                                 : '调整筛选条件，或换个关键词再试。',
                             action: _filter == _TodoFilter.all && query.isEmpty
-                                ? null
+                                ? FilledButton.icon(
+                                    onPressed: () =>
+                                        context.go(AppRoutes.todoNew),
+                                    icon: const LucideIcon('plus', size: 15),
+                                    label: const Text('新建待办'),
+                                  )
                                 : OutlinedButton.icon(
                                     onPressed: () => setState(() {
                                       _filter = _TodoFilter.all;
@@ -326,15 +327,6 @@ class _TodosPageState extends ConsumerState<TodosPage> {
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
-                    const Spacer(),
-                    const NotemarkKbd(label: 'Enter'),
-                    const SizedBox(width: AppSpacing.xs),
-                    Text(
-                      '连续添加',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
                   ],
                 ),
               ],
@@ -345,7 +337,9 @@ class _TodosPageState extends ConsumerState<TodosPage> {
     );
   }
 
-  /// 左侧导航面板：搜索、筛选带计数与清单，底部固定快速录入。
+  /// 左侧导航面板：头部、搜索、分段筛选与清单。
+  ///
+  /// 新建任务不在面板里就地输入，而是点右上角「+」进入 `/todos/new` 二级页面。
   Widget _compactList(
     BuildContext context, {
     required AsyncValue<List<TodoItem>> todosValue,
@@ -358,81 +352,53 @@ class _TodosPageState extends ConsumerState<TodosPage> {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     return DecoratedBox(
-      decoration: BoxDecoration(
-        color: context.surfaces.chrome,
-        border: Border(right: BorderSide(color: context.surfaces.line)),
-      ),
+      decoration: PaneChrome.surface(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-            child: SizedBox(
-              height: AppControlHeight.listSearch,
-              child: TextField(
-                controller: _search,
-                style: theme.textTheme.bodySmall,
-                decoration: InputDecoration(
-                  hintText: '搜索任务',
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                  prefixIcon: const LucideIcon('search', size: 15),
-                  prefixIconConstraints: const BoxConstraints(minWidth: 30),
-                  suffixIconConstraints: const BoxConstraints(minWidth: 28),
-                  suffixIcon: _search.text.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: '清空搜索',
-                          padding: EdgeInsets.zero,
-                          icon: const LucideIcon('x', size: 14),
-                          onPressed: () {
-                            _search.clear();
-                            setState(() => _query = '');
-                          },
-                        ),
-                ),
-                onChanged: (value) => setState(() => _query = value),
+          SidebarHeader(
+            title: '待办',
+            meta: '$allCount 项 · 未完成 $activeCount 项',
+            actions: <Widget>[
+              SidebarActionButton(
+                key: const ValueKey<String>('todos-new-task'),
+                tooltip: '新建待办',
+                icon: 'plus',
+                onPressed: () => context.go(AppRoutes.todoNew),
               ),
+            ],
+          ),
+          Padding(
+            padding: PaneChrome.controlPadding,
+            child: SidebarSearchField(
+              controller: _search,
+              hintText: '搜索任务',
+              onChanged: (value) => setState(() => _query = value),
+              onClear: () {
+                _search.clear();
+                setState(() => _query = '');
+              },
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 8, 8),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Wrap(
-                    spacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      _CompactFilter(
-                        label: '全部',
-                        count: allCount,
-                        selected: _filter == _TodoFilter.all,
-                        onTap: () => setState(() => _filter = _TodoFilter.all),
-                      ),
-                      _CompactFilter(
-                        label: '未完成',
-                        count: activeCount,
-                        selected: _filter == _TodoFilter.active,
-                        onTap: () =>
-                            setState(() => _filter = _TodoFilter.active),
-                      ),
-                      _CompactFilter(
-                        label: '已完成',
-                        count: completedCount,
-                        selected: _filter == _TodoFilter.completed,
-                        onTap: () =>
-                            setState(() => _filter = _TodoFilter.completed),
-                      ),
-                    ],
-                  ),
-                ),
-                IconTheme(
-                  data: IconThemeData(size: 15, color: scheme.onSurfaceVariant),
-                  child: const LucideIcon('funnel'),
-                ),
-              ],
+            padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
+            child: SidebarSegments<_TodoFilter>(
+              options: _TodoFilter.values,
+              selected: _filter,
+              onSelected: (value) => setState(() => _filter = value),
+              labelOf: (value) => switch (value) {
+                _TodoFilter.all => '全部',
+                _TodoFilter.active => '未完成',
+                _TodoFilter.completed => '已完成',
+              },
+              countOf: (value) => switch (value) {
+                _TodoFilter.all => '$allCount',
+                _TodoFilter.active => '$activeCount',
+                _TodoFilter.completed => '$completedCount',
+              },
             ),
           ),
+          const SizedBox(height: AppSpacing.xs),
           Divider(height: 1, color: scheme.outlineVariant),
           Expanded(
             // 侧栏清单同样按状态与筛选签名交叉淡入。
@@ -453,25 +419,20 @@ class _TodosPageState extends ConsumerState<TodosPage> {
                         child: NotemarkSkeletonList(rows: 5),
                       )
                     : visible.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(AppSpacing.lg),
-                          child: Text(
-                            _filter == _TodoFilter.all
-                                ? (query.isEmpty ? '暂无待办' : '没有匹配的待办')
-                                : '没有符合条件的待办',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
+                    ? SidebarEmptyState(
+                        message: _filter == _TodoFilter.all
+                            ? (query.isEmpty ? '暂无待办' : '没有匹配的待办')
+                            : '没有符合条件的待办',
+                        hint: _filter == _TodoFilter.all && query.isEmpty
+                            ? '点击右上角 + 新建待办'
+                            : null,
                       )
                     : NotemarkScrollbar(
                         child: ListView(
                           controller: _listScroll,
                           // 紧凑列表是页面主滚动区：右侧留出滚动条间距。
                           padding: const EdgeInsets.only(
+                            top: AppSpacing.xs,
                             bottom: AppSpacing.sm,
                             right: AppScrollbar.gap,
                           ),
@@ -495,71 +456,9 @@ class _TodosPageState extends ConsumerState<TodosPage> {
               ),
             ),
           ),
-          Divider(height: 1, color: scheme.outlineVariant),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-            child: SizedBox(
-              height: AppControlHeight.regular,
-              child: TextField(
-                controller: _input,
-                focusNode: _inputFocus,
-                style: theme.textTheme.bodySmall,
-                decoration: InputDecoration(
-                  hintText: '添加任务，按 Enter 确认',
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                  prefixIcon: const LucideIcon('plus', size: 15),
-                  prefixIconConstraints: const BoxConstraints(minWidth: 30),
-                ),
-                onSubmitted: _add,
-              ),
-            ),
-          ),
         ],
       ),
     );
-  }
-
-  Future<void> _add(String value) async {
-    if (_adding) {
-      return;
-    }
-    final String title = value.trim();
-    if (title.isEmpty) {
-      return;
-    }
-    setState(() {
-      _adding = true;
-      _filter = _TodoFilter.all;
-      _query = '';
-      _search.clear();
-    });
-    try {
-      final TodoItem created = await ref
-          .read(todosProvider.notifier)
-          .add(title: title, projectId: _projectId ?? 'default');
-      if (!mounted) {
-        return;
-      }
-      _input.clear();
-      _inputFocus.requestFocus();
-      _scrollToLatest();
-      NotemarkToast.show(
-        context,
-        '已添加「${created.title}」',
-        tone: NotemarkTone.success,
-        actionLabel: '撤销',
-        onAction: () => ref.read(todosProvider.notifier).remove(created.id),
-      );
-    } catch (error) {
-      if (mounted) {
-        NotemarkToast.show(context, '添加失败：$error');
-        _inputFocus.requestFocus();
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _adding = false);
-      }
-    }
   }
 
   void _toggle(TodoItem item) {
@@ -574,24 +473,6 @@ class _TodosPageState extends ConsumerState<TodosPage> {
         NotemarkToast.show(context, '更新失败：$error');
       }
     }
-  }
-
-  /// 新项按 order_index 排在末尾；列表出现后滚动到底部让它可见。
-  void _scrollToLatest() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_listScroll.hasClients) {
-        return;
-      }
-      final ScrollPosition position = _listScroll.position;
-      if (position.maxScrollExtent <= position.pixels) {
-        return;
-      }
-      _listScroll.animateTo(
-        position.maxScrollExtent,
-        duration: AppDuration.normal,
-        curve: AppDuration.easeStandard,
-      );
-    });
   }
 
   Future<void> _remove(TodoItem item) async {
@@ -709,69 +590,6 @@ class _TodosPageState extends ConsumerState<TodosPage> {
       return;
     }
     await ref.read(todosProvider.notifier).rename(item.id, title);
-  }
-}
-
-/// 录入框：占据一整行，提示文案说明回车行为。
-class _Composer extends StatelessWidget {
-  const _Composer({
-    required this.controller,
-    required this.focusNode,
-    required this.busy,
-    required this.onSubmit,
-  });
-
-  final TextEditingController controller;
-  final FocusNode focusNode;
-  final bool busy;
-  final ValueChanged<String> onSubmit;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    return Container(
-      decoration: BoxDecoration(
-        color: context.surfaces.raised,
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: context.surfaces.line),
-      ),
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.lg,
-        AppSpacing.sm + 2,
-        AppSpacing.sm,
-        AppSpacing.sm + 2,
-      ),
-      child: Row(
-        children: <Widget>[
-          LucideIcon('circle-plus', size: 18, color: scheme.primary),
-          const SizedBox(width: AppSpacing.sm + 2),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              focusNode: focusNode,
-              decoration: InputDecoration(
-                hintText: '添加一项待办，按 Enter 确认…',
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                hintStyle: theme.textTheme.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
-                ),
-              ),
-              style: theme.textTheme.bodyMedium,
-              onSubmitted: busy ? null : onSubmit,
-            ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          FilledButton.icon(
-            onPressed: busy ? null : () => onSubmit(controller.text),
-            icon: const LucideIcon('plus', size: 15),
-            label: const Text('添加'),
-          ),
-        ],
-      ),
-    );
   }
 }
 
@@ -1172,65 +990,6 @@ class _CheckCircleState extends State<_CheckCircle> {
   }
 }
 
-/// 左侧导航面板的筛选片：标题 + 计数。
-class _CompactFilter extends StatelessWidget {
-  const _CompactFilter({
-    required this.label,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final int count;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: AnimatedContainer(
-          duration: AppMotion.of(context, AppDuration.fast),
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.sm,
-            vertical: 3,
-          ),
-          decoration: BoxDecoration(
-            color: selected
-                ? AppSelectionStyle.rowBackground(context)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppRadius.sm),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Text(
-                label,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                  color: selected ? scheme.primary : scheme.onSurfaceVariant,
-                ),
-              ),
-              Text(
-                '$count',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// 左侧导航面板的清单行：勾选框、标题与行内操作。
 class _CompactTodoRow extends StatefulWidget {
   const _CompactTodoRow({
@@ -1305,13 +1064,22 @@ class _CompactTodoRowState extends State<_CompactTodoRow> {
         behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
           duration: AppMotion.of(context, AppDuration.fast),
+          curve: AppDuration.easeStandard,
           margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-          padding: const EdgeInsets.fromLTRB(6, 7, 4, 7),
+          padding: const EdgeInsets.fromLTRB(8, 7, 4, 7),
           decoration: BoxDecoration(
             color: _hovering
-                ? scheme.onSurface.withValues(alpha: 0.04)
+                ? AppSelectionStyle.hoverBackground(context)
                 : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppRadius.sm),
+            borderRadius: BorderRadius.circular(AppRadius.xs),
+            border: Border(
+              left: BorderSide(
+                color: item.completed
+                    ? scheme.outlineVariant
+                    : Colors.transparent,
+                width: 2,
+              ),
+            ),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1341,7 +1109,9 @@ class _CompactTodoRowState extends State<_CompactTodoRow> {
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurface,
+                              color: item.completed
+                                  ? scheme.onSurfaceVariant
+                                  : scheme.onSurface,
                               decoration: item.completed
                                   ? TextDecoration.lineThrough
                                   : null,
@@ -1349,23 +1119,13 @@ class _CompactTodoRowState extends State<_CompactTodoRow> {
                             ),
                           ),
                           const SizedBox(height: 2),
-                          Row(
-                            children: <Widget>[
-                              IconTheme(
-                                data: IconThemeData(
-                                  size: 11,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                                child: const LucideIcon('calendar'),
+                          Text(
+                            formatTimestamp(item.updatedMs),
+                            style: PaneChrome.mono(theme, size: 10).copyWith(
+                              color: scheme.onSurfaceVariant.withValues(
+                                alpha: 0.85,
                               ),
-                              const SizedBox(width: 3),
-                              Text(
-                                formatTimestamp(item.updatedMs),
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
                         ],
                       ),

@@ -28,5 +28,8 @@ abstract final class AppRoutes {
 
   static String todo(String id) => '$todos/$id';
 
+  /// 新建待办的二级页面：不在列表里就地录入，而是打开独立表单页。
+  static const String todoNew = '$todos/new';
+
   static String assistantConversation(String id) => '$conversations/$id';
 }

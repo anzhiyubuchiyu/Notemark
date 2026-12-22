@@ -1,4 +1,5 @@
 import 'package:notemark_desktop/features/shell/desktop_activity_bar.dart';
+
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -627,7 +628,9 @@ void main() {
         .read(workbenchTabsProvider)
         .activeColumn!
         .tabs
-        .firstWhere((WorkbenchTab tab) => tab.kind == WorkbenchTabKind.terminal);
+        .firstWhere(
+          (WorkbenchTab tab) => tab.kind == WorkbenchTabKind.terminal,
+        );
     final Finder tabFinder = find.byWidgetPredicate(
       (Widget widget) =>
           widget is Tooltip && widget.message == terminalTab.title,
@@ -702,10 +705,11 @@ void main() {
         .read(workbenchTabsProvider)
         .activeColumn!
         .tabs
-        .firstWhere((WorkbenchTab tab) => tab.kind == WorkbenchTabKind.remoteFiles);
+        .firstWhere(
+          (WorkbenchTab tab) => tab.kind == WorkbenchTabKind.remoteFiles,
+        );
     final Finder tabFinder = find.byWidgetPredicate(
-      (Widget widget) =>
-          widget is Tooltip && widget.message == remoteTab.title,
+      (Widget widget) => widget is Tooltip && widget.message == remoteTab.title,
     );
     expect(tabFinder, findsWidgets);
     await tester.tap(tabFinder.first);
@@ -944,7 +948,7 @@ void main() {
     expect(find.text('1 条引用'), findsOneWidget);
   });
 
-  testWidgets('待办可新建并出现在列表中', (WidgetTester tester) async {
+  testWidgets('待办可从面板进入新建页面，创建后出现在列表中', (WidgetTester tester) async {
     final ProviderContainer container = await pumpApp(tester);
     // 活动栏只切左侧导航域，不新增标签；待办面板在左侧呈现。
     await tester.tap(find.byTooltip('待办'));
@@ -957,15 +961,18 @@ void main() {
     );
     expect(find.byType(TodosPage), findsOneWidget);
 
-    final Finder composer = find.byWidgetPredicate(
-      (Widget widget) =>
-          widget is TextField &&
-          widget.decoration?.hintText == '添加任务，按 Enter 确认',
-    );
-    expect(composer, findsOneWidget);
+    // 新建入口在面板头部：点击进入独立二级页面，不在面板内就地输入。
+    final Finder newTask = find.byKey(const ValueKey<String>('todos-new-task'));
+    expect(newTask, findsOneWidget);
+    await tester.tap(newTask);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('NEW TASK · 新建待办'), findsOneWidget);
 
-    await tester.enterText(composer, '测试待办');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    final Finder title = find.byKey(const ValueKey<String>('todo-new-title'));
+    expect(title, findsOneWidget);
+    await tester.enterText(title, '测试待办');
+    await tester.tap(find.byKey(const ValueKey<String>('todo-new-submit')));
     for (int index = 0; index < 10; index += 1) {
       await tester.pump(const Duration(milliseconds: 60));
     }
@@ -1015,14 +1022,19 @@ void main() {
       expect(tester.takeException(), isNull, reason: '$route 在上下分栏中溢出');
     }
 
-    final Finder composer = find.byWidgetPredicate(
-      (Widget widget) =>
-          widget is TextField &&
-          widget.decoration?.hintText == '添加一项待办，按 Enter 确认…',
+    // 新建待办走二级页面：从待办面板点新建进入表单页。
+    final Finder newTask = find.byKey(const ValueKey<String>('todos-new-task'));
+    expect(newTask, findsOneWidget);
+    await tester.tap(newTask);
+    for (int index = 0; index < 10; index += 1) {
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+    final Finder composer = find.byKey(
+      const ValueKey<String>('todo-new-title'),
     );
     expect(composer, findsOneWidget);
     await tester.enterText(composer, '分栏中的待办');
-    await tester.tap(find.widgetWithText(FilledButton, '添加'));
+    await tester.tap(find.byKey(const ValueKey<String>('todo-new-submit')));
     for (int index = 0; index < 10; index += 1) {
       await tester.pump(const Duration(milliseconds: 60));
     }
@@ -1426,8 +1438,11 @@ void main() {
     expect(hasIndicator, isTrue, reason: '活动标签应有底部选中指示线');
 
     // 扁平风下悬停只换底色，不做缩放弹跳，也不改变 render box 的布局尺寸。
-    expect(find.descendant(of: chip, matching: find.byType(AnimatedScale)), findsNothing,
-      reason: '标签不应保留悬停/按下的缩放弹跳');
+    expect(
+      find.descendant(of: chip, matching: find.byType(AnimatedScale)),
+      findsNothing,
+      reason: '标签不应保留悬停/按下的缩放弹跳',
+    );
     final ui.Size before = tester.getSize(chip);
     final Offset center = tester.getCenter(chip);
     final TestGesture gesture = await tester.createGesture(
@@ -1445,9 +1460,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('标签命中区与可见背景一致，上方空隙不触发拖动', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('标签命中区与可见背景一致，上方空隙不触发拖动', (WidgetTester tester) async {
     final ProviderContainer container = await pumpApp(tester);
     final WorkbenchTabsController tabs = container.read(
       workbenchTabsProvider.notifier,
@@ -1472,7 +1485,8 @@ void main() {
     final RenderBox visibleBox = tester.renderObject<RenderBox>(
       find.descendant(of: chip, matching: find.byType(AnimatedContainer)).first,
     );
-    final Rect visible = visibleBox.localToGlobal(Offset.zero) & visibleBox.size;
+    final Rect visible =
+        visibleBox.localToGlobal(Offset.zero) & visibleBox.size;
     // 命中区与可见标签同高：标签上方的透明 margin 已移除，点外围不再算到标签上。
     expect(
       chipBox.size.height,
@@ -1481,10 +1495,7 @@ void main() {
     );
 
     // 在可见背景正上方 2px 的空隙按下并拖动，不应把标签拖成半透明灰。
-    final Offset outside = Offset(
-      visible.center.dx,
-      visible.top - 2,
-    );
+    final Offset outside = Offset(visible.center.dx, visible.top - 2);
     final TestGesture gesture = await tester.createGesture(
       kind: PointerDeviceKind.mouse,
     );
@@ -1544,9 +1555,8 @@ void main() {
     final ProviderContainer container = await pumpApp(
       tester,
       extraOverrides: <dynamic>[
-        documentEditorProvider(
-          'doc1',
-        ).overrideWith(() => _DirtyDocumentEditor()),
+        documentEditorProvider('doc1')
+            .overrideWith(() => _DirtyDocumentEditor()),
       ],
     );
     final WorkbenchTabsController tabs = container.read(

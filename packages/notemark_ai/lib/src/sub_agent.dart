@@ -53,7 +53,7 @@ class AssistantSubAgentSpec {
 
 /// 父代理派发子代理的行为规范。
 String subAgentDelegationInstructionFor({bool canPersist = false}) =>
-    '只有相互独立、可并行的工作才派发子代理。用 tasks 写清目标、边界、附件和交付物。按 run_id 核对每次运行。'
+    '只有相互独立、可并行的工作才派发 subagent 。在 tasks 写清目标、边界、附件和交付物。按 run_id 核对每次运行。'
     '${canPersist ? '需长期联系时用团队成员管理工具注册常驻成员。' : ''}'
     '交付前核对子代理结果、文件冲突和验证证据。';
 
@@ -351,7 +351,7 @@ class _WhitelistExecutor implements AssistantToolExecutor {
   Future<String> execute(AssistantToolCall call) async {
     if (!acceptsCallback()) throw const AssistantChatException('运行已结束。');
     if (!whitelist.contains(call.name)) {
-      return '子代理未获准调用工具：${call.name}';
+      return 'subagent 未获准调用工具：${call.name}';
     }
     // 权限（只读 / 写入 / 确认）由父执行器内的 AssistantPermissionGate 按父 config 裁决。
     return parent.execute(call);

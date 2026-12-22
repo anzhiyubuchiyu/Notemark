@@ -14,6 +14,7 @@ import 'package:notemark_design_system/notemark_design_system.dart';
 import '../../infrastructure/external_link_launcher.dart';
 import '../../infrastructure/local_file_workspace.dart';
 import '../../shared/file_drop_target.dart';
+import '../../shared/sidebar_chrome.dart';
 import '../knowledge/knowledge_providers.dart';
 import '../shell/desktop_navigation_controller.dart';
 import '../workbench/workbench_controller.dart';
@@ -192,9 +193,8 @@ class _FilesPageState extends ConsumerState<FilesPage>
       );
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('无法在本机打开该路径：$path\n$error')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('无法在本机打开该路径：$path\n$error')));
       }
     }
   }
@@ -219,9 +219,8 @@ class _FilesPageState extends ConsumerState<FilesPage>
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('无法在本机打开该路径：$path\n$error')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('无法在本机打开该路径：$path\n$error')));
       }
     }
   }
@@ -231,9 +230,8 @@ class _FilesPageState extends ConsumerState<FilesPage>
       await Clipboard.setData(ClipboardData(text: path));
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('复制路径失败，请重试。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('复制路径失败，请重试。')));
       }
     }
   }
@@ -578,153 +576,152 @@ class _FilesPageState extends ConsumerState<FilesPage>
           );
         },
         child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: context.surfaces.chrome,
-            border: _dragging
-                ? Border.all(color: colors.primary, width: 2)
-                : Border(right: BorderSide(color: context.surfaces.line)),
-          ),
+          decoration: _dragging
+              ? BoxDecoration(
+                  color: context.surfaces.chrome,
+                  border: Border.all(color: colors.primary, width: 2),
+                )
+              : PaneChrome.surface(context),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              SizedBox(
-                height: AppControlHeight.tabStrip,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            isDense: true,
-                            isExpanded: true,
-                            value: _projectId ?? '',
-                            style: Theme.of(context).textTheme.bodySmall,
-                            items: <DropdownMenuItem<String>>[
-                              const DropdownMenuItem<String>(
-                                value: '',
+              SidebarHeader(
+                title: '本地文件',
+                meta: _projectId == null ? '${roots.length} 个工作目录' : '项目文件',
+                actions: <Widget>[
+                  _compactAction(
+                    icon: 'refresh-cw',
+                    tooltip: '刷新目录与磁盘版本',
+                    onPressed: _busy
+                        ? null
+                        : () {
+                            setState(() => _revision++);
+                            unawaited(
+                              ref
+                                  .read(localFilesControllerProvider.notifier)
+                                  .checkExternalChanges(),
+                            );
+                          },
+                  ),
+                  _compactAction(
+                    icon: _treeVisible ? 'chevron-up' : 'chevron-down',
+                    tooltip: _treeVisible ? '收起目录树' : '展开目录树',
+                    onPressed: () =>
+                        setState(() => _treeVisible = !_treeVisible),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 10, 2),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          isDense: true,
+                          isExpanded: true,
+                          value: _projectId ?? '',
+                          style: Theme.of(context).textTheme.bodySmall,
+                          icon: const LucideIcon('chevron-down', size: 14),
+                          items: <DropdownMenuItem<String>>[
+                            const DropdownMenuItem<String>(
+                              value: '',
+                              child: Text(
+                                '全部工作目录',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            for (final project in projects)
+                              DropdownMenuItem<String>(
+                                value: project.id,
                                 child: Text(
-                                  '全部工作目录',
+                                  project.title,
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                              for (final project in projects)
-                                DropdownMenuItem<String>(
-                                  value: project.id,
-                                  child: Text(
-                                    project.title,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
+                          ],
+                          onChanged: _busy
+                              ? null
+                              : (String? value) => setState(
+                                  () => _projectId = value == '' ? null : value,
                                 ),
-                            ],
-                            onChanged: _busy
-                                ? null
-                                : (String? value) => setState(
-                                    () =>
-                                        _projectId = value == '' ? null : value,
-                                  ),
-                          ),
                         ),
                       ),
+                    ),
+                    if (_projectId != null)
                       _compactAction(
-                        icon: 'file-plus',
-                        tooltip: '新建文件',
-                        onPressed: _busy || workspace == null || roots.isEmpty
-                            ? null
-                            : () => unawaited(
-                                _entryAction(
-                                  LocalFileEntry(
-                                    path: roots.first,
-                                    directory: true,
-                                  ),
-                                  'newFile',
-                                  root: true,
-                                ),
-                              ),
+                        icon: 'link',
+                        tooltip: '关联文件夹（每行一个）',
+                        onPressed: _busy ? null : _associate,
                       ),
-                      _compactAction(
-                        icon: 'folder-plus',
-                        tooltip: '新建文件夹',
-                        onPressed: _busy || workspace == null || roots.isEmpty
-                            ? null
-                            : () => unawaited(
-                                _entryAction(
-                                  LocalFileEntry(
-                                    path: roots.first,
-                                    directory: true,
-                                  ),
-                                  'newDirectory',
-                                  root: true,
-                                ),
-                              ),
+                    _compactAction(
+                      icon: 'folder-plus',
+                      tooltip: '添加工作目录',
+                      onPressed: _busy || workspace == null ? null : _addFolder,
+                    ),
+                    _compactAction(
+                      icon: 'file-plus',
+                      tooltip: '打开文件',
+                      onPressed: _busy || workspace == null
+                          ? null
+                          : _openPicker,
+                    ),
+                    if (workspace != null && roots.isNotEmpty)
+                      PopupMenuButton<String>(
+                        tooltip: '新建',
+                        padding: EdgeInsets.zero,
+                        iconSize: 15,
+                        position: PopupMenuPosition.under,
+                        onSelected: (String value) => unawaited(
+                          _entryAction(
+                            LocalFileEntry(path: roots.first, directory: true),
+                            value,
+                            root: true,
+                          ),
+                        ),
+                        itemBuilder: (_) => const <PopupMenuEntry<String>>[
+                          PopupMenuItem<String>(
+                            value: 'newFile',
+                            child: Text('新建文件'),
+                          ),
+                          PopupMenuItem<String>(
+                            value: 'newDirectory',
+                            child: Text('新建文件夹'),
+                          ),
+                        ],
+                        icon: IconTheme(
+                          data: IconThemeData(
+                            size: 15,
+                            color: colors.onSurfaceVariant,
+                          ),
+                          child: const LucideIcon('plus'),
+                        ),
                       ),
-                      _compactAction(
-                        icon: 'refresh-cw',
-                        tooltip: '刷新目录与磁盘版本',
-                        onPressed: _busy
-                            ? null
-                            : () {
-                                setState(() => _revision++);
-                                unawaited(
-                                  ref
-                                      .read(
-                                        localFilesControllerProvider.notifier,
-                                      )
-                                      .checkExternalChanges(),
-                                );
-                              },
-                      ),
-                      _compactAction(
-                        icon: _treeVisible ? 'chevron-up' : 'chevron-down',
-                        tooltip: _treeVisible ? '收起目录树' : '展开目录树',
-                        onPressed: () =>
-                            setState(() => _treeVisible = !_treeVisible),
-                      ),
-                    ],
-                  ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: PaneChrome.controlPadding,
+                child: SidebarSearchField(
+                  controller: _filter,
+                  hintText: '搜索所有文件…',
+                  onChanged: (_) => setState(() {}),
+                  onClear: () {
+                    _filter.clear();
+                    setState(() {});
+                  },
                 ),
               ),
               if (_busy || workspaceValue.isLoading)
                 const LinearProgressIndicator(minHeight: 2),
               if (_error != null)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
                   child: Text(
                     _error!,
                     style: TextStyle(color: colors.error, fontSize: 12),
                   ),
                 ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-                child: SizedBox(
-                  height: AppControlHeight.listSearch,
-                  child: TextField(
-                    controller: _filter,
-                    style: Theme.of(context).textTheme.bodySmall,
-                    decoration: InputDecoration(
-                      hintText: '搜索所有文件…',
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                      ),
-                      prefixIcon: const LucideIcon('search', size: 15),
-                      prefixIconConstraints: const BoxConstraints(minWidth: 30),
-                      suffixIconConstraints: const BoxConstraints(minWidth: 28),
-                      suffixIcon: _filter.text.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: '清空搜索',
-                              padding: EdgeInsets.zero,
-                              icon: const LucideIcon('x', size: 14),
-                              onPressed: () {
-                                _filter.clear();
-                                setState(() {});
-                              },
-                            ),
-                    ),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ),
-              ),
               Divider(height: 1, color: context.surfaces.line),
               Expanded(
                 child: workspace == null
@@ -988,12 +985,9 @@ class _FilesPageState extends ConsumerState<FilesPage>
       tooltip: tooltip,
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(
-        width: AppControlHeight.iconButton,
-        height: AppControlHeight.iconButton,
-      ),
+      constraints: const BoxConstraints.tightFor(width: 28, height: 28),
       onPressed: onPressed,
-      icon: LucideIcon(icon, size: 16),
+      icon: LucideIcon(icon, size: 15),
     );
   }
 
@@ -1102,33 +1096,40 @@ class _FilesPageState extends ConsumerState<FilesPage>
 
   Widget _tree(LocalFileWorkspace workspace, List<String> roots) {
     if (roots.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const LucideIcon('folder-open', size: 32),
-            const SizedBox(height: 12),
-            Text(
-              _projectId == null ? '打开一个文件夹开始浏览' : '尚未关联文件夹',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              _projectId == null ? '添加一个本地工作目录，开始第一个项目。' : '关联本地目录后，可在此浏览项目文件。',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton(
-              onPressed: _busy
-                  ? null
-                  : _projectId == null
-                  ? _addFolder
-                  : _associate,
-              child: Text(_projectId == null ? '添加工作目录' : '关联文件夹'),
-            ),
-          ],
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const LucideIcon('folder-open', size: 28),
+              const SizedBox(height: 12),
+              Text(
+                _projectId == null ? '打开一个文件夹开始浏览' : '尚未关联文件夹',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _projectId == null
+                    ? '添加一个本地工作目录，开始第一个项目。'
+                    : '关联本地目录后，可在此浏览项目文件。',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 14),
+              OutlinedButton(
+                onPressed: _busy
+                    ? null
+                    : _projectId == null
+                    ? _addFolder
+                    : _associate,
+                child: Text(_projectId == null ? '添加工作目录' : '关联文件夹'),
+              ),
+            ],
+          ),
         ),
       );
     }

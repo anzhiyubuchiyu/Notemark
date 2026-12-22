@@ -12,6 +12,7 @@ import '../features/recent_notes/recent_notes_page.dart';
 import '../features/assistant/recent_messages_page.dart';
 
 import '../features/todos/todo_detail_page.dart';
+import '../features/todos/todo_new_page.dart';
 import '../features/dashboard/dashboard_page.dart';
 import '../features/documents/document_editor_page.dart';
 import '../features/documents/documents_page.dart';
@@ -62,6 +63,11 @@ final GoRouter appRouter = GoRouter(
           pageBuilder: (BuildContext context, GoRouterState state) =>
               const NoTransitionPage<void>(child: TodosPage()),
           routes: <RouteBase>[
+            GoRoute(
+              path: 'new',
+              pageBuilder: (BuildContext context, GoRouterState state) =>
+                  const NoTransitionPage<void>(child: TodoNewPage()),
+            ),
             GoRoute(
               path: ':id',
               pageBuilder: (BuildContext context, GoRouterState state) =>

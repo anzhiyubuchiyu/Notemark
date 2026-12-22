@@ -11,6 +11,7 @@ import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:path/path.dart' as p;
 
 import '../workbench/workbench_controller.dart';
+import '../../shared/sidebar_chrome.dart';
 import 'assistant_run_activity.dart';
 import 'assistant_service.dart';
 
@@ -93,7 +94,6 @@ class _AssistantNavigationPaneState
 
   String? _error;
   bool _creating = false;
-  bool _expanded = true;
   int _visible = 50;
 
   /// 本次会话新建时选定的工作目录；为空表示沿用列表中的目录。
@@ -214,7 +214,6 @@ class _AssistantNavigationPaneState
       }
       ref.invalidate(assistantNavigationConversationsProvider);
       if (!mounted) return;
-      setState(() => _expanded = true);
       widget.onOpenConversation(conversation.id);
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -260,7 +259,6 @@ class _AssistantNavigationPaneState
     setState(() {
       _localWorkspace = directory;
       _extraWorkspaces.add(directory);
-      _expanded = true;
       _error = failure;
     });
   }
@@ -407,42 +405,34 @@ class _AssistantNavigationPaneState
     final List<ProjectDescriptor> workspaceProjects =
         ref.watch(assistantNavigationWorkspaceProjectsProvider).value ??
         const <ProjectDescriptor>[];
-    return Material(
-      color: context.surfaces.chrome,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          SizedBox(
-            height: 50,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+    final int totalConversations = data.value?.length ?? 0;
+    return DecoratedBox(
+      decoration: PaneChrome.surface(context),
+      child: Material(
+        color: Colors.transparent,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            SidebarHeader(
+              title: space?.name ?? '会话',
+              meta: space == null ? null : '$totalConversations 个会话',
+            ),
+            Padding(
+              padding: PaneChrome.controlPadding,
               child: Row(
                 children: <Widget>[
                   Expanded(
-                    child: SizedBox(
-                      height: 30,
-                      child: TextField(
-                        key: const ValueKey<String>(
-                          'assistant-navigation-search',
-                        ),
-                        controller: _search,
-                        onChanged: (_) => setState(() => _visible = 50),
-                        style: theme.textTheme.bodySmall,
-                        decoration: InputDecoration(
-                          hintText: '搜索…',
-                          prefixIcon: const LucideIcon('search'),
-                          prefixIconConstraints: const BoxConstraints(
-                            minWidth: 30,
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          isDense: true,
-                        ),
+                    child: SidebarSearchField(
+                      fieldKey: const ValueKey<String>(
+                        'assistant-navigation-search',
                       ),
+                      controller: _search,
+                      hintText: '搜索会话…',
+                      onChanged: (_) => setState(() => _visible = 50),
+                      onClear: () {
+                        _search.clear();
+                        setState(() => _visible = 50);
+                      },
                     ),
                   ),
                   _action(
@@ -464,177 +454,134 @@ class _AssistantNavigationPaneState
                 ],
               ),
             ),
-          ),
-          if (space != null)
-            InkWell(
-              onTap: () => setState(() => _expanded = !_expanded),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
+            Divider(height: 1, color: context.surfaces.line),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Text(
+                  _error!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
                 ),
-                child: Row(
-                  children: <Widget>[
-                    // 折叠箭头旋转，目录图标在开/合之间淡入淡出。
-                    NotemarkChevron(
-                      expanded: _expanded,
-                      size: 14,
-                      color: theme.colorScheme.onSurfaceVariant,
+              ),
+            Expanded(
+              child: data.when(
+                loading: () => const Center(
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+                error: (Object error, StackTrace stackTrace) => Center(
+                  child: TextButton(
+                    onPressed: () => ref.invalidate(
+                      assistantNavigationConversationsProvider,
                     ),
-                    const SizedBox(width: 6),
-                    IconTheme(
-                      data: IconThemeData(
-                        size: 17,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                      child: NotemarkIconSwap(
-                        name: _expanded ? 'folder-open' : 'folder',
-                        size: 17,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        space.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ],
+                    child: const Text('加载失败，重试'),
+                  ),
                 ),
-              ),
-            ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Text(
-                _error!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
-            ),
-          Expanded(
-            child: data.when(
-              loading: () => const Center(
-                child: SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-              error: (Object error, StackTrace stackTrace) => Center(
-                child: TextButton(
-                  onPressed: () =>
-                      ref.invalidate(assistantNavigationConversationsProvider),
-                  child: const Text('加载失败，重试'),
-                ),
-              ),
-              data: (List<AssistantConversation> all) {
-                if (!_expanded || space == null) return const SizedBox.shrink();
-                final String query = _search.text.trim().toLowerCase();
-                // 空查询显示所有会话，供额外空分组露出；有查询时只显示命中的目录。
-                final bool showExtra = query.isEmpty;
-                final List<AssistantConversation> matches = all
-                    .where(
-                      (AssistantConversation item) =>
-                          query.isEmpty ||
-                          item.title.toLowerCase().contains(query) ||
-                          item.workspaceDirectory.toLowerCase().contains(query),
-                    )
-                    .toList();
-                final Map<String, List<AssistantConversation>> groups =
-                    _groupByWorkspace(
-                      matches,
-                      showExtra
-                          ? workspaceProjects
-                          : const <ProjectDescriptor>[],
+                data: (List<AssistantConversation> all) {
+                  if (space == null) return const SizedBox.shrink();
+                  final String query = _search.text.trim().toLowerCase();
+                  // 空查询显示所有会话，供额外空分组露出；有查询时只显示命中的目录。
+                  final bool showExtra = query.isEmpty;
+                  final List<AssistantConversation> matches = all
+                      .where(
+                        (AssistantConversation item) =>
+                            query.isEmpty ||
+                            item.title.toLowerCase().contains(query) ||
+                            item.workspaceDirectory.toLowerCase().contains(
+                              query,
+                            ),
+                      )
+                      .toList();
+                  final Map<String, List<AssistantConversation>> groups =
+                      _groupByWorkspace(
+                        matches,
+                        showExtra
+                            ? workspaceProjects
+                            : const <ProjectDescriptor>[],
+                      );
+                  if (showExtra) {
+                    for (final String workspace in _extraWorkspaces) {
+                      groups.putIfAbsent(
+                        workspace,
+                        () => <AssistantConversation>[],
+                      );
+                    }
+                    // 额外空分组排在「未指定工作目录」之前，兜底分组始终在最后。
+                    final List<AssistantConversation>? unset = groups.remove(
+                      _unsetWorkspaceLabel,
                     );
-                if (showExtra) {
-                  for (final String workspace in _extraWorkspaces) {
-                    groups.putIfAbsent(
-                      workspace,
-                      () => <AssistantConversation>[],
+                    if (unset != null) groups[_unsetWorkspaceLabel] = unset;
+                  }
+                  if (groups.isEmpty) {
+                    return SidebarEmptyState(
+                      message: query.isEmpty ? '还没有会话' : '未找到会话',
+                      hint: query.isEmpty ? '点击右上角 + 添加工作目录' : null,
                     );
                   }
-                  // 额外空分组排在「未指定工作目录」之前，兜底分组始终在最后。
-                  final List<AssistantConversation>? unset = groups.remove(
-                    _unsetWorkspaceLabel,
-                  );
-                  if (unset != null) groups[_unsetWorkspaceLabel] = unset;
-                }
-                if (groups.isEmpty) {
-                  return Align(
-                    alignment: Alignment.topLeft,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 30,
-                        vertical: 4,
+                  _scheduleReveal();
+                  return NotemarkScrollbar(
+                    child: ListView(
+                      // 会话目录是页面主列表：右侧留出滚动条间距，
+                      // 会话行的悬停底色不会被拇指压住。
+                      padding: const EdgeInsets.only(
+                        left: AppSpacing.sm,
+                        right: AppScrollbar.gap,
+                        bottom: AppSpacing.md,
                       ),
-                      child: Text(
-                        query.isEmpty ? '还没有会话' : '未找到会话',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ),
-                  );
-                }
-                _scheduleReveal();
-                return NotemarkScrollbar(
-                  child: ListView(
-                    // 会话目录是页面主列表：右侧留出滚动条间距，
-                    // 会话行的悬停底色不会被拇指压住。
-                    padding: const EdgeInsets.only(
-                      left: 8,
-                      right: AppScrollbar.gap,
-                    ),
-                    children: <Widget>[
-                      for (final MapEntry<String, List<AssistantConversation>>
-                          group
-                          in groups.entries) ...<Widget>[
-                        _workspaceHeader(theme, group.key, group.value.length),
-                        // 分组内容保持挂载：收起只是裁剪与淡出，展开不重建会话行。
-                        NotemarkAnimatedExpand(
-                          expanded: !_collapsedGroups.contains(group.key),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              for (final AssistantConversation conversation
-                                  in group.value.take(_visible))
-                                KeyedSubtree(
-                                  key:
-                                      conversation.id ==
-                                          widget.selectedConversationId
-                                      ? _selectedRowKey
-                                      : null,
-                                  child: _conversationRow(
-                                    theme,
-                                    conversation,
-                                    running: runningConversationIds.contains(
-                                      conversation.id,
+                      children: <Widget>[
+                        for (final MapEntry<String, List<AssistantConversation>>
+                            group
+                            in groups.entries) ...<Widget>[
+                          _workspaceHeader(
+                            theme,
+                            group.key,
+                            group.value.length,
+                          ),
+                          // 分组内容保持挂载：收起只是裁剪与淡出，展开不重建会话行。
+                          NotemarkAnimatedExpand(
+                            expanded: !_collapsedGroups.contains(group.key),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                for (final AssistantConversation conversation
+                                    in group.value.take(_visible))
+                                  KeyedSubtree(
+                                    key:
+                                        conversation.id ==
+                                            widget.selectedConversationId
+                                        ? _selectedRowKey
+                                        : null,
+                                    child: _conversationRow(
+                                      theme,
+                                      conversation,
+                                      running: runningConversationIds.contains(
+                                        conversation.id,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              if (group.value.length > _visible)
-                                TextButton(
-                                  onPressed: () =>
-                                      setState(() => _visible += 50),
-                                  child: const Text('加载更多'),
-                                ),
-                            ],
+                                if (group.value.length > _visible)
+                                  TextButton(
+                                    onPressed: () =>
+                                        setState(() => _visible += 50),
+                                    child: const Text('加载更多'),
+                                  ),
+                              ],
+                            ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
-                  ),
-                );
-              },
+                    ),
+                  );
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1035,14 +982,14 @@ class _AssistantNavigationPaneState
   }
 
   Widget _action(String label, Widget icon, VoidCallback? callback) => SizedBox(
-    width: 30,
-    height: 30,
+    width: 28,
+    height: 28,
     child: IconButton(
       tooltip: label,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(),
+      constraints: const BoxConstraints.tightFor(width: 28, height: 28),
       onPressed: callback,
-      icon: IconTheme(data: const IconThemeData(size: 17), child: icon),
+      icon: IconTheme(data: const IconThemeData(size: 15), child: icon),
     ),
   );
 }

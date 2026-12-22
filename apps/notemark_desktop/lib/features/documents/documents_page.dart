@@ -6,6 +6,7 @@ import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
 import '../../shared/format.dart';
+import '../../shared/sidebar_chrome.dart';
 import '../shell/desktop_destination_menu.dart';
 import '../workbench/workbench_controller.dart';
 import '../shell/desktop_navigation_controller.dart';
@@ -416,6 +417,62 @@ class _DocumentsPageState extends ConsumerState<DocumentsPage> {
     );
   }
 
+  Widget _compactBreadcrumbs(
+    BuildContext context,
+    List<ContentEntity> ancestors,
+    String? currentFolderId,
+  ) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+    return Wrap(
+      spacing: 2,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        InkWell(
+          onTap: currentFolderId == null
+              ? null
+              : () => setState(() => _folderId = null),
+          borderRadius: BorderRadius.circular(AppRadius.xs),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+            child: Text(
+              '全部',
+              style: PaneChrome.mono(theme, size: 10.5).copyWith(
+                color: currentFolderId == null
+                    ? colors.onSurface
+                    : colors.primary,
+              ),
+            ),
+          ),
+        ),
+        for (final ContentEntity folder in ancestors) ...<Widget>[
+          LucideIcon(
+            'chevron-right',
+            size: 11,
+            color: colors.onSurfaceVariant.withValues(alpha: 0.7),
+          ),
+          InkWell(
+            onTap: folder.id == currentFolderId
+                ? null
+                : () => setState(() => _folderId = folder.id),
+            borderRadius: BorderRadius.circular(AppRadius.xs),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+              child: Text(
+                folder.title,
+                style: PaneChrome.mono(theme, size: 10.5).copyWith(
+                  color: folder.id == currentFolderId
+                      ? colors.onSurface
+                      : colors.primary,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _compactList(
     BuildContext context,
     AsyncValue<List<ContentEntity>> value,
@@ -432,120 +489,90 @@ class _DocumentsPageState extends ConsumerState<DocumentsPage> {
     final ColorScheme colors = theme.colorScheme;
     final String query = _filter.text.trim();
     _scheduleReveal();
+    final String countLabel = query.isNotEmpty
+        ? '${folders.length + documents.length} 条结果'
+        : '$totalDocuments 篇';
     return DecoratedBox(
-      decoration: BoxDecoration(
-        color: context.surfaces.chrome,
-        border: Border(right: BorderSide(color: context.surfaces.line)),
-      ),
+      decoration: PaneChrome.surface(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          SizedBox(
-            height: AppControlHeight.tabStrip,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: SizedBox(
-                      height: AppControlHeight.listSearch,
-                      child: TextField(
-                        controller: _filter,
-                        style: theme.textTheme.bodySmall,
-                        decoration: InputDecoration(
-                          hintText: _notesMode ? '搜索笔记…' : '搜索知识库…',
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                          ),
-                          prefixIcon: const LucideIcon('search', size: 16),
-                          prefixIconConstraints: const BoxConstraints(
-                            minWidth: 30,
-                          ),
-                          suffixIconConstraints: const BoxConstraints(
-                            minWidth: 28,
-                          ),
-                          suffixIcon: _filter.text.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: '清空搜索',
-                                  padding: EdgeInsets.zero,
-                                  icon: const LucideIcon('x', size: 14),
-                                  onPressed: () {
-                                    _filter.clear();
-                                    setState(() {});
-                                  },
-                                ),
-                        ),
-                        onChanged: (_) => setState(() {}),
-                      ),
-                    ),
-                  ),
-                  if (!_notesMode) _toolsMenu(),
-                  PopupMenuButton<String>(
-                    tooltip: _notesMode ? '新建笔记' : '新建内容',
-                    icon: const LucideIcon('plus', size: 18),
-                    onSelected: (String value) {
-                      if (value == 'folder') {
-                        _createFolder();
-                      } else if (value == 'note') {
-                        _createDocument(kind: ContentKind.note);
-                      } else {
-                        _createDocument(kind: ContentKind.document);
-                      }
-                    },
-                    itemBuilder: (_) => <PopupMenuEntry<String>>[
-                      if (_notesMode)
-                        const PopupMenuItem<String>(
-                          value: 'note',
-                          child: Text('新建笔记'),
-                        )
-                      else ...<PopupMenuEntry<String>>[
-                        const PopupMenuItem<String>(
-                          value: 'folder',
-                          child: Text('新建文件夹'),
-                        ),
-                        const PopupMenuItem<String>(
-                          value: 'document',
-                          child: Text('新建文档'),
-                        ),
-                      ],
-                    ],
-                  ),
+          SidebarHeader(
+            title: _notesMode ? '笔记' : '知识库',
+            meta: countLabel,
+            actions: <Widget>[
+              PopupMenuButton<String>(
+                tooltip: '排序方式',
+                initialValue: _sort,
+                padding: EdgeInsets.zero,
+                iconSize: 16,
+                position: PopupMenuPosition.under,
+                onSelected: (String value) => setState(() => _sort = value),
+                itemBuilder: (_) => const <PopupMenuEntry<String>>[
+                  PopupMenuItem<String>(value: 'updated', child: Text('最近修改')),
+                  PopupMenuItem<String>(value: 'created', child: Text('最近创建')),
+                  PopupMenuItem<String>(value: 'title', child: Text('按标题')),
                 ],
+                icon: IconTheme(
+                  data: IconThemeData(size: 16, color: colors.onSurfaceVariant),
+                  child: const LucideIcon('arrow-up-down'),
+                ),
               ),
-            ),
-          ),
-          if (!_notesMode) ...<Widget>[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: _breadcrumbs(context, ancestors, currentFolderId),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-          ],
-
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    query.isEmpty
-                        ? (_notesMode
-                              ? '共 $totalDocuments 篇'
-                              : '$totalDocuments 篇 · $totalFolders 个文件夹')
-                        : '${folders.length + documents.length} 条结果',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
+              if (!_notesMode) _toolsMenu(),
+              PopupMenuButton<String>(
+                tooltip: _notesMode ? '新建笔记' : '新建内容',
+                padding: EdgeInsets.zero,
+                iconSize: 16,
+                onSelected: (String value) {
+                  if (value == 'folder') {
+                    _createFolder();
+                  } else if (value == 'note') {
+                    _createDocument(kind: ContentKind.note);
+                  } else {
+                    _createDocument(kind: ContentKind.document);
+                  }
+                },
+                itemBuilder: (_) => <PopupMenuEntry<String>>[
+                  if (_notesMode)
+                    const PopupMenuItem<String>(
+                      value: 'note',
+                      child: Text('新建笔记'),
+                    )
+                  else ...<PopupMenuEntry<String>>[
+                    const PopupMenuItem<String>(
+                      value: 'folder',
+                      child: Text('新建文件夹'),
                     ),
-                  ),
+                    const PopupMenuItem<String>(
+                      value: 'document',
+                      child: Text('新建文档'),
+                    ),
+                  ],
+                ],
+                icon: IconTheme(
+                  data: IconThemeData(size: 16, color: colors.onSurfaceVariant),
+                  child: const LucideIcon('plus'),
                 ),
-                _SortMenu(
-                  value: _sort,
-                  onChanged: (String value) => setState(() => _sort = value),
-                ),
-              ],
+              ),
+            ],
+          ),
+          Padding(
+            padding: PaneChrome.controlPadding,
+            child: SidebarSearchField(
+              controller: _filter,
+              hintText: _notesMode ? '搜索笔记…' : '搜索知识库…',
+              onChanged: (_) => setState(() {}),
+              onClear: () {
+                _filter.clear();
+                setState(() {});
+              },
             ),
           ),
+          if (!_notesMode && ancestors.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 2, 8, 0),
+              child: _compactBreadcrumbs(context, ancestors, currentFolderId),
+            ),
           Divider(height: 1, color: colors.outlineVariant),
           Expanded(
             // 侧栏同样按状态交叉淡入，刷新沿用旧列表时不闪骨架。
@@ -567,25 +594,15 @@ class _DocumentsPageState extends ConsumerState<DocumentsPage> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : value.hasError
-                    ? Center(
-                        child: Text('内容加载失败', style: theme.textTheme.bodySmall),
-                      )
+                    ? SidebarEmptyState(message: '内容加载失败')
                     : folders.isEmpty && documents.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text(
-                            _notesMode
-                                ? (query.isEmpty ? '还没有笔记' : '没有匹配的笔记')
-                                : (currentFolder == null
-                                      ? '知识库还是空的'
-                                      : '这个文件夹还是空的'),
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
+                    ? SidebarEmptyState(
+                        message: _notesMode
+                            ? (query.isEmpty ? '还没有笔记' : '没有匹配的笔记')
+                            : (currentFolder == null ? '知识库还是空的' : '这个文件夹还是空的'),
+                        hint: query.isEmpty && _notesMode
+                            ? '点击右上角 + 新建笔记'
+                            : null,
                       )
                     : _ResultFade(
                         signature:
@@ -1240,107 +1257,109 @@ class _CompactEntryTileState extends State<_CompactEntryTile> {
           child: AnimatedContainer(
             duration: AppMotion.of(context, AppDuration.fast),
             curve: AppDuration.easeStandard,
-            margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-            decoration: AppSelectionStyle.rowDecoration(
-              context,
-              selected: widget.selected,
-              hovered: _hovering,
-              radius: AppRadius.sm,
+            margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            decoration: BoxDecoration(
+              color: widget.selected
+                  ? AppSelectionStyle.rowBackground(context)
+                  : (_hovering
+                        ? AppSelectionStyle.hoverBackground(context)
+                        : Colors.transparent),
+              borderRadius: BorderRadius.circular(AppRadius.xs),
+              border: Border(
+                left: BorderSide(
+                  color: widget.selected
+                      ? AppSelectionStyle.indicator(context)
+                      : Colors.transparent,
+                  width: 2,
+                ),
+              ),
             ),
-            child: Stack(
-              children: <Widget>[
-                // 选中墨条：紧凑列表行高只有 30 出头，描边之外再加一条左侧
-                // 品牌色竖条，才能与悬停一眼分开。
-                if (widget.selected)
-                  Positioned(
-                    left: 0,
-                    top: 4,
-                    bottom: 4,
-                    width: 3,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: AppSelectionStyle.indicator(context),
-                          borderRadius: const BorderRadius.horizontal(
-                            right: Radius.circular(2),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 6, 2, 6),
+              child: Row(
+                children: <Widget>[
+                  IconTheme(
+                    data: IconThemeData(
+                      size: 15,
+                      color: widget.selected
+                          ? colors.primary
+                          : colors.onSurfaceVariant,
+                    ),
+                    child: widget.icon,
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          widget.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: widget.selected
+                                ? colors.primary
+                                : colors.onSurface,
+                            fontWeight: widget.selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
                           ),
                         ),
+                        const SizedBox(height: 1),
+                        Text(
+                          widget.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PaneChrome.mono(theme, size: 10).copyWith(
+                            color: colors.onSurfaceVariant.withValues(
+                              alpha: 0.85,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(
+                    width: 26,
+                    height: 26,
+                    child: PopupMenuButton<String>(
+                      tooltip: isFolder
+                          ? '文件夹操作'
+                          : widget.entity.kind == ContentKind.note
+                          ? '笔记操作'
+                          : '文档操作',
+                      padding: EdgeInsets.zero,
+                      iconSize: 14,
+                      onSelected: widget.onMenu,
+                      itemBuilder: (_) => <PopupMenuEntry<String>>[
+                        const PopupMenuItem<String>(
+                          value: 'rename',
+                          child: Text('重命名'),
+                        ),
+                        if (!isFolder &&
+                            widget.entity.kind !=
+                                ContentKind.note) ...<PopupMenuEntry<String>>[
+                          const PopupMenuDivider(),
+                          const PopupMenuItem<String>(
+                            value: 'move',
+                            child: Text('移动到文件夹'),
+                          ),
+                        ],
+                        const PopupMenuItem<String>(
+                          value: 'delete',
+                          child: Text('删除'),
+                        ),
+                      ],
+                      icon: LucideIcon(
+                        'more-horizontal',
+                        size: 14,
+                        color: colors.onSurfaceVariant,
                       ),
                     ),
                   ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-                  child: Row(
-                    children: <Widget>[
-                      IconTheme(
-                        data: IconThemeData(
-                          size: 16,
-                          color: widget.selected
-                              ? colors.primary
-                              : colors.onSurfaceVariant,
-                        ),
-                        child: widget.icon,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              widget.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: widget.selected
-                                    ? colors.primary
-                                    : colors.onSurface,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              widget.subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      PopupMenuButton<String>(
-                        tooltip: isFolder
-                            ? '文件夹操作'
-                            : widget.entity.kind == ContentKind.note
-                            ? '笔记操作'
-                            : '文档操作',
-                        icon: const LucideIcon('more-horizontal', size: 16),
-                        onSelected: widget.onMenu,
-                        itemBuilder: (_) => <PopupMenuEntry<String>>[
-                          const PopupMenuItem<String>(
-                            value: 'rename',
-                            child: Text('重命名'),
-                          ),
-                          if (!isFolder &&
-                              widget.entity.kind !=
-                                  ContentKind.note) ...<PopupMenuEntry<String>>[
-                            const PopupMenuDivider(),
-                            const PopupMenuItem<String>(
-                              value: 'move',
-                              child: Text('移动到文件夹'),
-                            ),
-                          ],
-                          const PopupMenuItem<String>(
-                            value: 'delete',
-                            child: Text('删除'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1472,35 +1491,23 @@ class _SortMenu extends StatelessWidget {
         PopupMenuItem<String>(value: 'created', child: Text('最近创建')),
         PopupMenuItem<String>(value: 'title', child: Text('按标题')),
       ],
-      child: Container(
-        height: AppControlHeight.chip + 2,
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(AppRadius.pill),
-          border: Border.all(color: scheme.outlineVariant),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            LucideIcon(
-              'arrow-up-down',
-              size: 14,
-              color: scheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: AppSpacing.xs),
-            Text(
-              switch (value) {
-                'title' => '按标题',
-                'created' => '最近创建',
-                _ => '最近修改',
-              },
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontSize: AppTextSize.callout,
-                color: scheme.onSurface,
-              ),
-            ),
-          ],
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            switch (value) {
+              'title' => '按标题',
+              'created' => '最近创建',
+              _ => '最近修改',
+            },
+            style: PaneChrome.mono(
+              theme,
+              size: 10.5,
+            ).copyWith(color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          LucideIcon('chevron-down', size: 12, color: scheme.onSurfaceVariant),
+        ],
       ),
     );
   }

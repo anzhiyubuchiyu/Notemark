@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
+import '../../shared/hover_action.dart';
 import 'ssh_hosts.dart';
 import 'terminal_reconnect.dart';
 import 'terminal_session.dart';
@@ -19,6 +20,7 @@ class TerminalSessionList extends StatelessWidget {
     required this.onNew,
     this.savedHosts = const <SshHost>[],
     this.onConnectHost,
+    this.onEditHost,
     this.onDeleteHost,
     this.activeId,
   });
@@ -33,6 +35,9 @@ class TerminalSessionList extends StatelessWidget {
   /// 已保存的 SSH 主机：点击直接用保存的连接新建会话。
   final List<SshHost> savedHosts;
   final ValueChanged<SshHost>? onConnectHost;
+
+  /// 编辑一条已保存主机；为空时不显示编辑入口。
+  final ValueChanged<SshHost>? onEditHost;
 
   /// 删除一条已保存主机；为空时不显示删除入口。
   final ValueChanged<SshHost>? onDeleteHost;
@@ -112,6 +117,7 @@ class TerminalSessionList extends StatelessWidget {
           _SavedHostSection(
             hosts: savedHosts,
             onConnect: onConnectHost,
+            onEdit: onEditHost,
             onDelete: onDeleteHost,
           ),
         ],
@@ -169,11 +175,13 @@ class _SavedHostSection extends StatefulWidget {
   const _SavedHostSection({
     required this.hosts,
     required this.onConnect,
+    required this.onEdit,
     required this.onDelete,
   });
 
   final List<SshHost> hosts;
   final ValueChanged<SshHost>? onConnect;
+  final ValueChanged<SshHost>? onEdit;
   final ValueChanged<SshHost>? onDelete;
 
   @override
@@ -241,6 +249,9 @@ class _SavedHostSectionState extends State<_SavedHostSection> {
                   onConnect: widget.onConnect == null
                       ? null
                       : () => widget.onConnect!.call(host),
+                  onEdit: widget.onEdit == null
+                      ? null
+                      : () => widget.onEdit!.call(host),
                   onDelete: widget.onDelete == null
                       ? null
                       : () => widget.onDelete!.call(host),
@@ -258,11 +269,13 @@ class _SavedHostRow extends StatelessWidget {
   const _SavedHostRow({
     required this.host,
     required this.onConnect,
-    required this.onDelete,
+    this.onEdit,
+    this.onDelete,
   });
 
   final SshHost host;
   final VoidCallback? onConnect;
+  final VoidCallback? onEdit;
   final VoidCallback? onDelete;
 
   @override
@@ -334,31 +347,26 @@ class _SavedHostRow extends StatelessWidget {
                   ],
                 ),
               ),
-              // 右侧固定槽位：有删除入口时悬停淡入垃圾桶，否则显示连接箭头。
-              // 固定宽高让淡入淡出不改变行宽与行高。
-              if (onDelete != null)
-                SizedBox(
-                  width: 26,
-                  height: 26,
-                  child: AnimatedOpacity(
-                    opacity: hover > 0.35 ? 1 : 0,
-                    duration: AppMotion.of(context, AppDuration.fast),
-                    curve: AppDuration.easeStandard,
-                    child: IgnorePointer(
-                      ignoring: hover <= 0.35,
-                      child: IconButton(
-                        tooltip: '删除连接',
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 26,
-                          height: 26,
-                        ),
-                        onPressed: onDelete,
-                        icon: const LucideIcon('trash-2', size: 14),
+              // 右侧固定槽位：有操作入口时悬停淡入，否则显示连接箭头。
+              if (onEdit != null || onDelete != null)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (onEdit != null)
+                      HoverAction(
+                        visible: hover > 0.35,
+                        tooltip: '编辑连接',
+                        icon: 'pencil',
+                        onPressed: onEdit!,
                       ),
-                    ),
-                  ),
+                    if (onDelete != null)
+                      HoverAction(
+                        visible: hover > 0.35,
+                        tooltip: '删除连接',
+                        icon: 'trash-2',
+                        onPressed: onDelete!,
+                      ),
+                  ],
                 )
               else
                 SizedBox(

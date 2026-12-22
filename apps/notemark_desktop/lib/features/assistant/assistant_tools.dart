@@ -123,11 +123,11 @@ String agentIdentityInstruction({
   if (isRoot) {
     buffer.write('你是主代理“$self”。核实结果并向用户交付。');
     if (canUseTeam) {
-      buffer.write('协作时明确分工和依赖，分配任务默认不唤醒成员，notify 开启时依赖完成后投递。');
+      buffer.write('协作须明确分工与依赖；派发默认不唤醒成员，notify 开启则于依赖完成后投递。');
     }
   } else {
     buffer
-      ..write('你是代理“$parent”派发的子代理“$self”，协作树根为“lead”。\n')
+      ..write('你是代理“$parent”派发的 subagent “$self”，协作树根为“lead”。\n')
       ..write('继承主代理本轮权限，只用当前可见工具完成分工。不要再派发、管理团队或直接向用户提问。缺信息或权限时向上报告。')
       ..write('再次唤醒时只报新增结论。');
   }
@@ -1432,7 +1432,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
   }) async {
     if (parentId == null) return null;
     if (parentId == selfId) {
-      return toolFailure('invalid_arguments', '移动失败：不能把待办放到自己下面。');
+      return toolFailure('invalid_arguments', '父待办不能为自身：“$parentId”。');
     }
     final TodoItem? parent = await todos.findById(parentId);
     if (parent == null || parent.isDeleted) {
@@ -1447,7 +1447,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
     final Set<String> seen = <String>{parent.id};
     while (cursor != null && seen.add(cursor)) {
       if (cursor == selfId) {
-        return toolFailure('invalid_arguments', '移动失败：不能把待办移动到自己的子项下。');
+        return toolFailure('invalid_arguments', '移动失败：不能将待办移至其下级“$parentId”。');
       }
       cursor = (await todos.findById(cursor))?.parentId;
     }

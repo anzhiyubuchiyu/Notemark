@@ -494,13 +494,10 @@ class _QuickStartGrid extends ConsumerWidget {
         // 只滚动到本页的最近打开卡片：不切导航域、不开标签。
         onScrollToRecent?.call();
       case QuickStartKind.newTodo:
-        // 新建待办同理：建完进新待办详情。
-        final TodoItem item = await ref
-            .read(todosProvider.notifier)
-            .add(title: '新待办', projectId: 'default');
+        // 新建待办走独立的二级页面：先选所属项目、父任务与标签，再创建。
         if (context.mounted) {
           selectSection(AppRoutes.todos);
-          context.go(AppRoutes.todo(item.id));
+          context.go(AppRoutes.todoNew);
         }
       case QuickStartKind.assistant:
         // 新会话是真实实体操作，建完进该会话。

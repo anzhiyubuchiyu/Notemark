@@ -133,8 +133,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         ref.read(appSettingsProvider).value?.saveMode ?? SaveMode.onPageSwitch;
     final String? docId = documentIdForTab(leaving);
     if (docId != null) {
-      final DocumentEditorState? state =
-          ref.read(documentEditorProvider(docId)).value;
+      final DocumentEditorState? state = ref
+          .read(documentEditorProvider(docId))
+          .value;
       if (state == null || (!state.dirty && !state.saving)) return;
       final DocumentEditorController editor = ref.read(
         documentEditorProvider(docId).notifier,
@@ -147,8 +148,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       return;
     }
     if (leaving.kind == WorkbenchTabKind.files) {
-      final LocalFileBuffer? active =
-          ref.read(localFilesControllerProvider).active;
+      final LocalFileBuffer? active = ref
+          .read(localFilesControllerProvider)
+          .active;
       if (active == null || (!active.dirty && !active.saving)) return;
       if (mode == SaveMode.onPageSwitch) {
         await saveLocalFile(context, ref, active.path);
@@ -274,6 +276,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             : content.title,
       for (final todo in ref.watch(todosProvider).value ?? const <TodoItem>[])
         AppRoutes.todo(todo.id): todo.title,
+      AppRoutes.todoNew: '新建待办',
       for (final conversation
           in ref.watch(assistantNavigationConversationsProvider).value ??
               const [])
@@ -494,9 +497,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         // 入口；笔记、知识库、待办、本地文件等内容标签不驱动左侧导航域，
         // 左侧入口保持用户从活动栏或枢纽路由选定的值。
         final List<String> segments = uri.pathSegments;
-        final bool terminalOrRemote = uri.path == AppRoutes.terminal ||
-            uri.path == AppRoutes.remoteFiles;
-        final bool conversation = segments.isNotEmpty &&
+        final bool terminalOrRemote =
+            uri.path == AppRoutes.terminal || uri.path == AppRoutes.remoteFiles;
+        final bool conversation =
+            segments.isNotEmpty &&
             (segments.first == 'conversations' ||
                 segments.first == 'ai-remote');
         if (terminalOrRemote || conversation) {

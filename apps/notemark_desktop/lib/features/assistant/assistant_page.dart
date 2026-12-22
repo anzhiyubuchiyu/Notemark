@@ -52,6 +52,13 @@ const String _noAnswerTruncatedNotice = '本轮只产出了思考，没有正文
 /// 剪贴板读不到内容时的提示：这是短暂的粘贴反馈，应以浮窗出现，不占正文布局。
 const String _clipboardPasteNotice = '未读到可粘贴的文件、图片或文本，请重新复制后再试。';
 
+/// 活动栏贴边徽标的边长。
+const double _activitiesBadgeSize = 32;
+
+/// 活动栏浮层的顶边：排在徽标下方，不遮挡徽标。
+const double _activitiesPanelTop =
+    AppSpacing.sm + _activitiesBadgeSize + AppSpacing.xs;
+
 /// 判断一条错误是否为剪贴板空提示，决定是否走浮窗而不是行内占位。
 bool isClipboardPasteNotice(String? message) =>
     message == _clipboardPasteNotice;
@@ -193,11 +200,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
   final AssistantConversationScroll _scrollState =
       AssistantConversationScroll();
 
-  /// 活动栏浮层是否展开；默认收起，悬停贴边徽标或点击时打开。
+  /// 活动栏浮层是否展开；默认收起，点击贴边徽标切换。
   bool _showActivities = false;
-
-  /// 悬停展开后指针离开浮层的延迟收起计时器：在徽标与浮层间移动时不闪关。
-  Timer? _activityCloseTimer;
 
   /// 活动栏浮层要展示的用量：每次构建时按当前消息重算后写入。
   int _activityPromptTokens = 0;
@@ -287,8 +291,6 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
 
   @override
   void dispose() {
-    // 滚动位置由消息区在每次滚动时写回记忆，销毁时无需再写一次。
-    _activityCloseTimer?.cancel();
     // 运行托管在服务层：这里只取消订阅，生成继续到最后并照常落库。
     _detachTurnRunner();
     // 先注销页面回调再交回未答提问：注销后再挂起，服务不会把提问重新交给
@@ -2712,65 +2714,54 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
                             child: Stack(
                               children: <Widget>[
                                 Positioned.fill(child: _buildMessages()),
-                                // 活动栏浮层：不占消息区宽度，收起时只留一枚贴边徽标。
-                                // 右侧让出 [AppScrollbar.floatingInset]：消息滚动条的
-                                // 拇指贴在最外缘，浮层只按通用留白摆会压在拇指上。
+                                // 活动栏浮层：不占消息区宽度，点击贴边徽标切换展开。
+                                // 浮层排在徽标下方，不遮挡徽标；右侧让出
+                                // [AppScrollbar.floatingInset]：消息滚动条的拇指贴在最外缘，
+                                // 浮层只按通用留白摆会压在拇指上。
                                 if (space != null &&
                                     _config != null &&
                                     _spaceId != null &&
                                     showActivities)
                                   Positioned(
-                                    top: AppSpacing.sm,
+                                    top: _activitiesPanelTop,
                                     right: AppScrollbar.floatingInset,
-                                    // 拖拽感知的悬停区：拖动消息滚动条划过浮层不算
-                                    // 离开，浮层不会被拖动带得闪关。
-                                    child: NotemarkHoverRegion(
-                                      onEnter: (_) =>
-                                          _cancelCloseActivitiesSidebar(),
-                                      onExit: (_) =>
-                                          _scheduleCloseActivitiesSidebar(),
-                                      child: TweenAnimationBuilder<double>(
-                                        tween: Tween<double>(begin: 0, end: 1),
-                                        duration: AppMotion.of(
-                                          context,
-                                          AppDuration.fast,
-                                        ),
-                                        curve: AppDuration.easeEnter,
-                                        child: _buildActivitiesPanel(
-                                          theme,
-                                          space,
-                                        ),
-                                        builder:
-                                            (
-                                              BuildContext context,
-                                              double value,
-                                              Widget? child,
-                                            ) => Opacity(
-                                              opacity: value,
-                                              child: Transform.translate(
-                                                offset: Offset(
-                                                  10 * (1 - value),
-                                                  0,
-                                                ),
-                                                child: child,
-                                              ),
-                                            ),
+                                    child: TweenAnimationBuilder<double>(
+                                      tween: Tween<double>(begin: 0, end: 1),
+                                      duration: AppMotion.of(
+                                        context,
+                                        AppDuration.fast,
                                       ),
+                                      curve: AppDuration.easeEnter,
+                                      child: _buildActivitiesPanel(
+                                        theme,
+                                        space,
+                                      ),
+                                      builder:
+                                          (
+                                            BuildContext context,
+                                            double value,
+                                            Widget? child,
+                                          ) => Opacity(
+                                            opacity: value,
+                                            child: Transform.translate(
+                                              offset: Offset(
+                                                10 * (1 - value),
+                                                0,
+                                              ),
+                                              child: child,
+                                            ),
+                                          ),
                                     ),
                                   ),
                                 if (_config != null &&
                                     _spaceId != null &&
-                                    canShowActivities &&
-                                    !showActivities)
+                                    canShowActivities)
                                   Positioned(
                                     top: AppSpacing.sm,
                                     right: AppScrollbar.floatingInset,
                                     child: _ActivitiesBadge(
-                                      onPressed: () => _openActivitiesSidebar(),
-                                      onHoverEnter: () =>
-                                          _openActivitiesSidebar(
-                                            armFallback: true,
-                                          ),
+                                      expanded: showActivities,
+                                      onPressed: _toggleActivitiesSidebar,
                                     ),
                                   ),
                               ],
@@ -2806,43 +2797,12 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     );
   }
 
-  /// 悬停或点击徽标：打开活动栏浮层。
-  ///
-  /// [armFallback] 只对「hover 徽标」为 true：浮层要下一帧才 mount，若指针在
-  /// 这之前就已移走（hover 后快速划过的竞态），浮层的 MouseRegion 收不到
-  /// onEnter，也就永远不会有 onExit 触发收起，浮层会一直停在屏幕上。因此
-  /// hover 打开时先排一个兜底定时器覆盖这条路径；指针正常进入浮层后由
-  /// onEnter 取消它，之后交给 onExit 收起。点击打开时鼠标稳定停在徽标上，
-  /// 不走兜底，避免把有意打开的浮层误收起。
-  void _openActivitiesSidebar({bool armFallback = false}) {
-    if (!_showActivities) {
-      setState(() => _showActivities = true);
-      if (armFallback) {
-        _scheduleCloseActivitiesSidebar(const Duration(milliseconds: 200));
-      }
-      return;
-    }
-    // 已展开：取消待定的收起（指针在徽标与浮层之间来回移动）。
-    _cancelCloseActivitiesSidebar();
+  /// 点击贴边徽标：展开或收起活动栏浮层。
+  void _toggleActivitiesSidebar() {
+    setState(() => _showActivities = !_showActivities);
   }
 
-  /// 指针离开浮层：延迟一小段时间再收起，避免在徽标与浮层之间移动时闪关。
-  /// [delay] 只给打开时的兜底路径用更长的宽限；离开路径用默认短延迟。
-  void _scheduleCloseActivitiesSidebar([Duration? delay]) {
-    _activityCloseTimer?.cancel();
-    _activityCloseTimer = Timer(delay ?? const Duration(milliseconds: 160), () {
-      _activityCloseTimer = null;
-      if (mounted && _showActivities) setState(() => _showActivities = false);
-    });
-  }
-
-  /// 指针回到浮层：取消待定的收起。
-  void _cancelCloseActivitiesSidebar() {
-    _activityCloseTimer?.cancel();
-    _activityCloseTimer = null;
-  }
-
-  /// 活动栏浮层：贴在内容右上缘，盖在消息区上方，不影响正文可用宽度。
+  /// 活动栏浮层：贴在内容右上缘、徽标下方，盖在消息区上方，不影响正文可用宽度。
   ///
   /// 高度随内容收缩，超出可用高度时内部滚动，因此短内容不会留下成片空白。
   Widget _buildActivitiesPanel(ThemeData theme, SpaceDescriptor space) {
@@ -2875,10 +2835,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
               _openAgentRunDetail(runId: runId),
           onOpenMemberDetail: _openMemberDetail,
           onOpenMemory: () => unawaited(_openMemorySettings()),
-          onClose: () {
-            _cancelCloseActivitiesSidebar();
-            setState(() => _showActivities = false);
-          },
+          onClose: () => setState(() => _showActivities = false),
         ),
       ),
     );
@@ -3480,17 +3437,14 @@ class _ConversationRow extends StatelessWidget {
   }
 }
 
-/// 活动栏收起后的贴边徽标：贴在内容右上缘，悬停或点击展开浮层。
+/// 活动栏的贴边徽标：贴在内容右上缘，点击切换浮层展开与收起。
 ///
-/// 只在浮层收起时出现，是活动栏在窄窗下的唯一入口；展开后由浮层自身的
-/// 关闭按钮或指针离开收起。
+/// 浮层展开时徽标仍在原位，浮层排在它下方，不会遮挡按钮。
 class _ActivitiesBadge extends StatefulWidget {
-  const _ActivitiesBadge({required this.onPressed, this.onHoverEnter});
+  const _ActivitiesBadge({required this.expanded, required this.onPressed});
 
+  final bool expanded;
   final VoidCallback onPressed;
-
-  /// 指针悬停徽标时触发：用于悬停即展开，点开仍可用。
-  final VoidCallback? onHoverEnter;
 
   @override
   State<_ActivitiesBadge> createState() => _ActivitiesBadgeState();
@@ -3501,30 +3455,30 @@ class _ActivitiesBadgeState extends State<_ActivitiesBadge> {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final Color background = _hovered
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final Color background = widget.expanded
+        ? scheme.surfaceContainerHigh
+        : _hovered
         ? scheme.surfaceContainerHigh
         : scheme.surfaceContainerLowest;
     return Tooltip(
-      message: '显示侧栏',
+      message: widget.expanded ? '隐藏侧栏' : '显示侧栏',
       child: NotemarkHoverRegion(
         cursor: SystemMouseCursors.click,
-        onEnter: (_) {
-          setState(() => _hovered = true);
-          widget.onHoverEnter?.call();
-        },
+        onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
         child: AnimatedContainer(
           duration: AppMotion.of(context, AppDuration.fast),
           curve: AppDuration.easeStandard,
-          width: 32,
-          height: 32,
+          width: _activitiesBadgeSize,
+          height: _activitiesBadgeSize,
           decoration: BoxDecoration(
             color: background,
             borderRadius: BorderRadius.circular(AppRadius.md),
             border: Border.all(
-              color: _hovered ? scheme.outline : scheme.outlineVariant,
+              color: _hovered || widget.expanded
+                  ? scheme.outline
+                  : scheme.outlineVariant,
             ),
             boxShadow: AppElevation.card,
           ),
@@ -3536,9 +3490,15 @@ class _ActivitiesBadgeState extends State<_ActivitiesBadge> {
               child: IconTheme(
                 data: IconThemeData(
                   size: 16,
-                  color: _hovered ? scheme.onSurface : scheme.onSurfaceVariant,
+                  color: _hovered || widget.expanded
+                      ? scheme.onSurface
+                      : scheme.onSurfaceVariant,
                 ),
-                child: const Center(child: LucideIcon('panel-right')),
+                child: Center(
+                  child: LucideIcon(
+                    widget.expanded ? 'panel-right-close' : 'panel-right',
+                  ),
+                ),
               ),
             ),
           ),

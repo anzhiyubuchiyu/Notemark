@@ -171,10 +171,7 @@ void main() {
     expect(capsule, findsOneWidget);
     final Container capsuleBox = tester.widget<Container>(capsule);
     final BoxDecoration decoration = capsuleBox.decoration! as BoxDecoration;
-    expect(
-      decoration.borderRadius,
-      BorderRadius.circular(AppRadius.xl),
-    );
+    expect(decoration.borderRadius, BorderRadius.circular(AppRadius.xl));
     expect(decoration.border?.dimensions, const EdgeInsets.all(1));
     expect(decoration.boxShadow, isNull, reason: '胶囊不投影：避免与正文之间出现硬边阴影');
     expect(capsuleBox.clipBehavior, Clip.antiAlias);
@@ -250,7 +247,9 @@ void main() {
         reason: '每个控件都落在胶囊内',
       );
     }
-    final permission = tester.getRect(find.byKey(const ValueKey('assistant-permission-chip')));
+    final permission = tester.getRect(
+      find.byKey(const ValueKey('assistant-permission-chip')),
+    );
     expect(inputRect.bottom, lessThanOrEqualTo(plusRect.top));
     expect(plusRect.right, lessThanOrEqualTo(permission.left));
     expect(permission.right, lessThanOrEqualTo(modelRect.left));
@@ -436,9 +435,7 @@ void main() {
     final CustomScrollView view = tester.widget<CustomScrollView>(
       find.byKey(const ValueKey<String>('assistant-message-list')),
     );
-    final SliverPadding padding = view.slivers
-        .whereType<SliverPadding>()
-        .first;
+    final SliverPadding padding = view.slivers.whereType<SliverPadding>().first;
     expect(
       (padding.padding as EdgeInsets).bottom,
       AppSpacing.xl,
@@ -829,34 +826,29 @@ void main() {
     await tester.tap(find.byTooltip('显示侧栏'));
     await tester.pump();
     expect(find.text('AGENT 状态'), findsOneWidget);
+    // 展开后徽标仍在原位，提示与图标切换为收起态。
+    expect(find.byTooltip('隐藏侧栏'), findsOneWidget);
 
     // 团队协作只有一处：未加入团队时以「团队协作」入口呈现，没有第二处同名入口。
     expect(find.text('团队协作'), findsOneWidget);
     expect(find.text('创建团队'), findsNothing);
 
-    // 指针移出浮层后延迟收起：浮层内容消失、贴边徽标重新出现。
-    final TestGesture mouse = await tester.createGesture(
-      kind: ui.PointerDeviceKind.mouse,
-    );
-    await mouse.addPointer(location: tester.getCenter(find.text('AGENT 状态')));
-    await tester.pump();
-    await mouse.moveTo(const Offset(20, 400));
+    // 再次点击徽标收起浮层。
+    await tester.tap(find.byTooltip('隐藏侧栏'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 320));
     expect(find.text('AGENT 状态'), findsNothing);
     expect(find.byTooltip('显示侧栏'), findsOneWidget);
   });
 
-  testWidgets('悬停徽标后鼠标快速移走，浮层不会停在屏幕上', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('悬停徽标不展开浮层，点击才展开，浮层排在徽标下方不遮挡按钮', (WidgetTester tester) async {
     tester.view.physicalSize = const ui.Size(1100, 820);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final Directory root = Directory.systemTemp.createTempSync(
-      'notemark_assistant_sidebar_race_',
+      'notemark_assistant_sidebar_click_only_',
     );
     addTearDown(() {
       try {
@@ -902,90 +894,34 @@ void main() {
     final TestGesture mouse = await tester.createGesture(
       kind: ui.PointerDeviceKind.mouse,
     );
-    // hover 徽标打开浮层，浮层要下一帧才 mount；在这之前鼠标已快速移走，
-    // 浮层的 MouseRegion 收不到 onEnter，也就不会有 onExit 触发收起。
+    // 悬停徽标不会展开浮层：只有点击才触发。
     await mouse.moveTo(tester.getCenter(badge));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('AGENT 状态'), findsNothing, reason: '悬停不应自动展开活动栏');
+
+    // 点击展开后，浮层排在徽标下方，不遮挡徽标。
+    await tester.tap(badge);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('AGENT 状态'), findsOneWidget);
+    final Rect badgeRect = tester.getRect(find.byTooltip('隐藏侧栏'));
+    final Rect titleRect = tester.getRect(find.text('AGENT 状态'));
+    expect(
+      titleRect.top,
+      greaterThanOrEqualTo(badgeRect.bottom),
+      reason: '浮层在徽标下方，不能压住按钮',
+    );
+
+    // 鼠标离开后浮层保持展开：收起只由点击徽标或面板关闭按钮触发。
     await mouse.moveTo(const Offset(20, 400));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(
-      find.text('AGENT 状态'),
-      findsNothing,
-      reason: '指针从未进入浮层时，打开时的兜底定时器也要把它收起',
-    );
-    expect(find.byTooltip('显示侧栏'), findsOneWidget);
+    expect(find.text('AGENT 状态'), findsOneWidget);
     await mouse.removePointer();
   });
 
-  testWidgets('悬停徽标后鼠标停留，浮层保持展开不被兜底误收', (
-    WidgetTester tester,
-  ) async {
-    tester.view.physicalSize = const ui.Size(1100, 820);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    final Directory root = Directory.systemTemp.createTempSync(
-      'notemark_assistant_sidebar_hover_stay_',
-    );
-    addTearDown(() {
-      try {
-        if (root.existsSync()) root.deleteSync(recursive: true);
-      } on FileSystemException {
-        // 临时目录由系统清理。
-      }
-    });
-    final AppDiagnostics diagnostics = AppDiagnostics();
-    final AppDependencies dependencies = (await tester.runAsync(
-      () => createDependencies(
-        AppEnvironment(
-          dataRoot: root.path,
-          appVersion: 'test',
-          platformLabel: 'test',
-        ),
-        diagnostics,
-      ),
-    ))!;
-    final AssistantService service = AssistantService(
-      paths: dependencies.paths,
-      secureStorage: _MemorySecureStorage(),
-    );
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          appDependenciesProvider.overrideWithValue(dependencies),
-          assistantServiceProvider.overrideWithValue(service),
-        ],
-        child: const MaterialApp(home: Scaffold(body: AssistantPage())),
-      ),
-    );
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    });
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-
-    final TestGesture mouse = await tester.createGesture(
-      kind: ui.PointerDeviceKind.mouse,
-    );
-    // hover 徽标打开浮层后停在原地：浮层 mount 后收到 onEnter，取消兜底。
-    await mouse.moveTo(tester.getCenter(find.byTooltip('显示侧栏')));
-    await tester.pump();
-    await mouse.moveTo(tester.getCenter(find.text('AGENT 状态')));
-    await tester.pump();
-    // 越过兜底时长（200ms）后浮层仍应在。
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(
-      find.text('AGENT 状态'),
-      findsOneWidget,
-      reason: '指针停在浮层内，兜底定时器应被 onEnter 取消',
-    );
-    await mouse.removePointer();
-  });
-
-  testWidgets('窄窗下活动栏不可用时徽标也不显示，放大后行为一致', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('窄窗下活动栏不可用时徽标也不显示，放大后行为一致', (WidgetTester tester) async {
     tester.view.physicalSize = const ui.Size(500, 820);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -1190,8 +1126,7 @@ void main() {
         model: 'deepseek-v4.1-flash-preview-extended-context',
         mode: AssistantPermissionMode.fullAccess,
         reasoningEffort: 'high',
-        workspaceDirectory:
-            r'C:\Users\Administrator\Desktop\Test\unknown-name3\apps\notemark_desktop\build\very-long-workspace-name',
+        workspaceDirectory: r'C:\Users\Administrator\Desktop\Test\unknown-name3\apps\notemark_desktop\build\very-long-workspace-name',
       ),
     );
 
@@ -1280,8 +1215,7 @@ void main() {
         model: 'deepseek-v4.1-flash',
         mode: AssistantPermissionMode.fullAccess,
         reasoningEffort: 'high',
-        workspaceDirectory:
-            r'C:\Users\Administrator\Desktop\Test\unknown-name3\apps\notemark_desktop',
+        workspaceDirectory: r'C:\Users\Administrator\Desktop\Test\unknown-name3\apps\notemark_desktop',
       ),
     );
 
