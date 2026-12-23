@@ -156,7 +156,9 @@ extension _AssistantConversationTools on DesktopToolExecutor {
         spec?.disabledBy(disabled) == true) {
       return false;
     }
-    if (terminalAssistantToolNames.contains(name) &&
+    if ((terminalAssistantToolNames.contains(name) ||
+            name == 'remote_file' ||
+            name == 'terminal_download') &&
         (!dataPermissions.remote || live?.dataPermissions.remote == false)) {
       return false;
     }

@@ -409,6 +409,16 @@ void main() {
     expect(e.cursorVisible, isTrue);
   });
 
+  test('ConPTY 不把焦点上报回写成 shell 输入', () {
+    final e = engine()..conPtyPadding = true;
+    write(e, '\x1b[?1004;1003h');
+    expect(e.reportFocus, isFalse);
+
+    final plain = engine();
+    write(plain, '\x1b[?1004;1003h');
+    expect(plain.reportFocus, isTrue);
+  });
+
   test('响铃回调透传', () {
     int bells = 0;
     final TerminalEngine e = engine()..onBell = () => bells += 1;

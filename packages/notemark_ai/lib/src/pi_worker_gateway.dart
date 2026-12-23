@@ -633,6 +633,7 @@ class PiWorkerGateway
       reasoning: event['reasoning'] as String? ?? '',
       toolName: event['toolName'] as String? ?? '',
       toolCallId: event['toolCallId'] as String? ?? '',
+      parentToolCallId: event['parentToolCallId'] as String? ?? '',
       toolArguments: event['toolArguments'] as String? ?? '',
       toolResult: event['toolResult'] as String? ?? '',
       elapsedMs: whole(event['elapsedMs']),

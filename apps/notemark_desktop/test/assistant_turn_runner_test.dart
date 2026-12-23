@@ -55,6 +55,51 @@ void main() {
     runner.stream.dispose();
   });
 
+  test('嵌套终端活动实时完整显示，结束快照单独保存而不混入模型工具调用', () async {
+    final runner = _start(
+      Stream.fromIterable(const [
+        ChatChunk(
+          toolName: 'codemode',
+          toolCallId: 'batch',
+          toolArguments: '{}',
+          toolStatus: '正在调用工具：codemode',
+        ),
+        ChatChunk(
+          toolName: 'terminal_send',
+          toolCallId: 'batch/1',
+          parentToolCallId: 'batch',
+          toolArguments: '{"text":"echo one"}',
+          toolStatus: '正在调用工具：terminal_send',
+        ),
+        ChatChunk(
+          toolName: 'terminal_send',
+          toolCallId: 'batch/1',
+          parentToolCallId: 'batch',
+          toolResult:
+              '{"input_sent":true,"screen":"one","raw_output":"one\\r\\n"}',
+          toolStatus: '工具完成：terminal_send',
+        ),
+        ChatChunk(
+          toolCallId: 'batch',
+          toolResult: 'Script completed',
+          toolStatus: '工具完成：codemode',
+        ),
+      ]),
+    );
+    addTearDown(runner.stream.dispose);
+    final outcome = await runner.done;
+    expect(outcome.toolCalls.map((call) => call.name), ['codemode']);
+    expect(outcome.terminalSteps, hasLength(1));
+    expect(outcome.terminalSteps.single['parentToolCallId'], 'batch');
+    expect(outcome.terminalSteps.single['toolResult'], contains('raw_output'));
+    final entries = runner.stream.value.entries;
+    expect(entries.map((entry) => entry.activity?.toolCallId), [
+      'batch',
+      'batch/1',
+    ]);
+    expect(entries.last.activity?.isTerminalStep, isTrue);
+  });
+
   test('重试只回退未提交正文，已完成工具和前后分析块仍在原位', () async {
     final runner = _start(
       Stream.fromIterable(const [
@@ -404,11 +449,7 @@ void main() {
 
     // 第二次请求：覆盖为新的完整输入用量，不累加。
     chunks.add(
-      const ChatChunk(
-        promptTokens: 20,
-        cachedTokens: 200,
-        cacheWriteTokens: 0,
-      ),
+      const ChatChunk(promptTokens: 20, cachedTokens: 200, cacheWriteTokens: 0),
     );
     await Future<void>.delayed(Duration.zero);
     expect(runner.usage.value?.contextTokens, 220);

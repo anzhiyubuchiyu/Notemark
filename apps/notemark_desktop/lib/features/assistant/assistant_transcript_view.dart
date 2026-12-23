@@ -8,6 +8,43 @@ import 'assistant_conversation_list.dart';
 import 'assistant_message_view.dart';
 import 'assistant_transcript.dart';
 
+/// 将工具结果里的终端明细挂到对应的展示消息，不改动存储或模型使用的原始消息。
+/// 调用标识可在后续响应复用，因此按顺序匹配最近一次发起者。
+List<AssistantMessage> assistantMessagesWithTerminalSteps(
+  List<AssistantMessage> messages,
+) {
+  if (!messages.any(
+    (m) =>
+        m.role == AssistantRole.tool &&
+        m.providerMetadata['terminalSteps'] is List,
+  )) {
+    return messages;
+  }
+  final projected = List<AssistantMessage>.of(messages);
+  final owners = <String, int>{};
+  for (int i = 0; i < messages.length; i++) {
+    final message = messages[i];
+    if (message.role == AssistantRole.assistant) {
+      for (final call in message.toolCalls) {
+        owners[call.id] = i;
+      }
+    } else if (message.role == AssistantRole.tool) {
+      final index = owners.remove(message.toolCallId);
+      final steps = message.providerMetadata['terminalSteps'];
+      if (index == null || steps is! List || steps.isEmpty) continue;
+      final reply = projected[index];
+      final prior = reply.providerMetadata['terminalSteps'];
+      projected[index] = reply.copyWith(
+        providerMetadata: {
+          ...reply.providerMetadata,
+          'terminalSteps': [if (prior is List) ...prior, ...steps],
+        },
+      );
+    }
+  }
+  return projected;
+}
+
 /// 从完整会话消息里提取工具产物：结果正文与图片都按 toolCallId 归并。
 ///
 /// 工具结果不单独成行，只在对应工具卡里展示；工具产出的图片归并到发起该调用
@@ -21,7 +58,8 @@ assistantToolArtifacts(List<AssistantMessage> messages) {
     if (message.role != AssistantRole.tool || message.toolCallId.isEmpty) {
       continue;
     }
-    results[message.toolCallId] = message.content;
+    final receipt = message.providerMetadata['terminalReceipt'];
+    results[message.toolCallId] = receipt is String ? receipt : message.content;
     if (message.images.isNotEmpty) {
       images[message.toolCallId] = message.images;
     }

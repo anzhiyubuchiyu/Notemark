@@ -331,7 +331,7 @@ class _AssistantPermissionPanelState extends State<AssistantPermissionPanel> {
         colors,
         index: '03',
         title: '远程权限',
-        description: '允许 AI 打开已开启「允许 AI 访问」的 SSH 主机；读取输出与发送输入都归这一项。',
+        description: 'AI 可查看已授权的 SSH 主机、操作终端和浏览远程文件。上传与下载还需工作区写入权限。',
       ),
       _remoteRow(config),
       // 保存失败提示按行展开收起：面板内容整体下移，按钮不会被提示盖住。
@@ -1018,8 +1018,8 @@ class _RemotePermissionRowState extends State<_RemotePermissionRow> {
                         const SizedBox(height: 1),
                         Text(
                           granted
-                              ? '已允许 AI 在授权主机上打开 SSH 后台终端'
-                              : 'AI 无法打开任何 SSH 后台终端',
+                              ? '已允许 AI 使用授权主机的 SSH 终端和 SFTP'
+                              : 'AI 无法查看主机或使用 SSH 终端和 SFTP',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: _hintStyle(theme, colors),

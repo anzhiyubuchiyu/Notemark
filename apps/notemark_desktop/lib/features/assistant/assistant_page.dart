@@ -1079,7 +1079,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
   _projectConversationMessages(List<AssistantMessage> messages) {
     final artifacts = assistantToolArtifacts(messages);
     return (
-      messages: messages
+      messages: assistantMessagesWithTerminalSteps(messages)
           .where(
             (AssistantMessage message) =>
                 message.role != AssistantRole.tool &&
@@ -1586,6 +1586,11 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
             content: outcome.content,
             reasoning: outcome.reasoning,
             toolCalls: outcome.toolCalls,
+            providerMetadata: {
+              ...placeholder.providerMetadata,
+              if (outcome.terminalSteps.isNotEmpty)
+                'terminalSteps': outcome.terminalSteps,
+            },
           ),
         ];
         _toolResults = toolResults;
@@ -2732,10 +2737,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
                                         AppDuration.fast,
                                       ),
                                       curve: AppDuration.easeEnter,
-                                      child: _buildActivitiesPanel(
-                                        theme,
-                                        space,
-                                      ),
+                                      child: _buildActivitiesPanel(space),
                                       builder:
                                           (
                                             BuildContext context,
@@ -2805,16 +2807,15 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
   /// 活动栏浮层：贴在内容右上缘、徽标下方，盖在消息区上方，不影响正文可用宽度。
   ///
   /// 高度随内容收缩，超出可用高度时内部滚动，因此短内容不会留下成片空白。
-  Widget _buildActivitiesPanel(ThemeData theme, SpaceDescriptor space) {
+  Widget _buildActivitiesPanel(SpaceDescriptor space) {
     return ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 520),
       child: Container(
         width: 292,
         decoration: BoxDecoration(
           color: context.surfaces.chrome,
-          borderRadius: BorderRadius.circular(AppRadius.lg),
-          border: Border.all(color: theme.colorScheme.outlineVariant),
-          boxShadow: context.surfaces.popoverShadow,
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          border: Border.all(color: context.surfaces.line),
         ),
         clipBehavior: Clip.antiAlias,
         child: AssistantActivitySidebar(

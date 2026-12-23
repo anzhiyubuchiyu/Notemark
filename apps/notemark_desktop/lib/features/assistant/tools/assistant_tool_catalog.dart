@@ -52,7 +52,14 @@ class AssistantToolSpec {
   final Set<String> aliases;
   String get name => tool.name;
   bool disabledBy(Set<String> disabled) =>
-      disabled.contains(name) || aliases.any(disabled.contains);
+      disabled.contains(name) ||
+      aliases.any(disabled.contains) ||
+      (name == 'remote_file' && disabled.contains('terminal_download'));
+
+  /// 可见性按最小能力判断，实际调用只允许明确的 list 走只读授权。
+  bool mutates(AssistantToolCall? call) => name == 'remote_file'
+      ? call != null && call.arguments['action'] != 'list'
+      : mutating;
 
   /// 供应商仅接收扁平对象；在宿主端补充校验各动作的条件必填参数。
   AssistantToolCall resolve(AssistantToolCall call) {
@@ -76,11 +83,17 @@ class AssistantToolSpec {
     );
   }
 
-  String? unavailableReason(AiProviderConfig config) {
+  String? unavailableReason(
+    AiProviderConfig config, {
+    AssistantToolCall? call,
+  }) {
     if (disabledBy(config.disabledToolNames)) return '已手动关闭';
     final access = dataAccess;
     if (access != null && config.dataPermissions.isClosed(access)) {
       return '${access.label}已关闭';
+    }
+    if (name == 'remote_file' && !config.dataPermissions.remote) {
+      return '远程权限已关闭';
     }
     if (name == 'remember_memory' && !config.runtimeMemoryEnabled) {
       return '运行时记忆已关闭';
@@ -97,7 +110,7 @@ class AssistantToolSpec {
       toolName: name,
       mode: config.mode,
       allowWrites: config.allowWrites,
-      isMutating: mutating,
+      isMutating: mutates(call),
       allowRuntimeMemory: config.runtimeMemoryEnabled,
       allowTeam: true,
       dataPermissions: config.dataPermissions,
@@ -110,6 +123,13 @@ class AssistantToolSpec {
     if (unavailableReason(config) != null) return null;
     if (name == 'terminal_open' && !config.dataPermissions.remote) {
       return _terminalOpen(remote: false).tool;
+    }
+    if (name == 'terminal_read' && !config.dataPermissions.remote) {
+      return _terminalRead(remote: false).tool;
+    }
+    if (name == 'remote_file' &&
+        (!config.allowWrites || config.mode.isReadOnly)) {
+      return _remoteFile(writable: false).tool;
     }
     return tool;
   }
@@ -482,7 +502,48 @@ AssistantToolSpec _terminalOpen({required bool remote}) => _tool(
     ], '默认 powershell'),
     'name': _text,
     'cwd': _text,
-    if (remote) 'host': _hint('kind 为 ssh 时必填；填已保存主机的名称或地址'),
+    if (remote) 'host': _hint('kind 为 ssh 时必填；填 saved_hosts 中的 id、名称或地址'),
+  },
+);
+
+AssistantToolSpec _terminalRead({required bool remote}) => _tool(
+  'terminal_read',
+  '列出本会话终端（list）或读取指定终端屏幕（screen）。'
+      '${remote ? 'list 同时返回允许 AI 访问的已保存 SSH 主机 saved_hosts。' : ''}'
+      'since 传入上次返回的 screen_cursor 可增量读取新增行，屏幕重绘时回退为完整窗口；'
+      'offset 从最新行往前算，0 为最新。',
+  fields: {
+    'sessionId': _text,
+    'since': {..._int, 'minimum': 0},
+    'offset': _offset,
+    'count': {..._int, 'minimum': 1, 'maximum': 200, 'default': 40},
+  },
+  actions: {
+    'list': ('terminal_list', []),
+    'screen': ('terminal_read', ['sessionId']),
+  },
+  defaultAction: 'screen',
+);
+
+AssistantToolSpec _remoteFile({required bool writable}) => _tool(
+  'remote_file',
+  writable
+      ? '通过 SFTP 列目录（list）、上传（upload）或下载（download），无需打开终端。传输只创建新文件，可传 sha256 校验下载。'
+      : '通过 SFTP 列出已授权主机的目录，无需打开终端。',
+  mutating: writable,
+  fields: {
+    'hostId': _hint('取自 terminal_read(action=list) 返回的 saved_hosts[].id'),
+    'remotePath': _hint('远端路径，列目录时默认家目录，传输时包含文件名'),
+    if (writable) 'localPath': _hint('工作目录内的相对文件路径，父目录需已存在'),
+    if (writable) 'sha256': _text,
+    'offset': _offset,
+    'count': {..._int, 'minimum': 1, 'maximum': 200, 'default': 100},
+  },
+  required: ['hostId'],
+  actions: {
+    'list': ('remote_file', []),
+    if (writable) 'upload': ('remote_file', ['remotePath', 'localPath']),
+    if (writable) 'download': ('remote_file', ['remotePath', 'localPath']),
   },
 );
 
@@ -607,29 +668,19 @@ final _workspaceTools = [
     required: ['title'],
   ),
   _terminalOpen(remote: true),
-  _tool(
-    'terminal_read',
-    '列出本会话终端（list）或读取指定终端屏幕（screen）。'
-        'since 传入上次返回的 screen_cursor 可增量读取新增行，屏幕重绘时回退为完整窗口；'
-        'offset 从最新行往前算，0 为最新。',
-    fields: {
-      'sessionId': _text,
-      'since': {..._int, 'minimum': 0},
-      'offset': _offset,
-      'count': {..._int, 'minimum': 1, 'maximum': 200, 'default': 40},
-    },
-    actions: {
-      'list': ('terminal_list', []),
-      'screen': ('terminal_read', ['sessionId']),
-    },
-    defaultAction: 'screen',
-  ),
+  _terminalRead(remote: true),
+  _remoteFile(writable: true),
   _tool(
     'terminal_send',
     '向终端发送输入（默认附带回车），约 500 毫秒后回读。仅确认是否发出，不等待命令结束，'
         '不支持 timeout；用户接管后禁止输入。',
     mutating: true,
-    fields: {'sessionId': _text, 'text': _text, 'submit': _flag},
+    fields: {
+      'sessionId': _text,
+      'text': _text,
+      'submit': _flag,
+      'since': {..._int, 'minimum': 0},
+    },
     required: ['sessionId', 'text'],
   ),
   _tool(
@@ -915,7 +966,7 @@ AssistantDataAccess? assistantToolDataAccess(String name) =>
 /// 将配置中的工具名或动作名归并到所属主工具；未登记的条目原样保留。
 Set<String> canonicalDisabledTools(Set<String> disabled) => {
   for (final name in disabled)
-    if (desktopToolSpec(name) == null) name,
+    if (name != 'terminal_download' && desktopToolSpec(name) == null) name,
   for (final spec in desktopToolSpecs)
     if (spec.disabledBy(disabled)) spec.name,
 };

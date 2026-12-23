@@ -40,6 +40,15 @@ abstract interface class RemoteFileClient {
   Future<void> close();
 }
 
+/// 远端以排他方式创建新文件，不能覆盖已有文件。
+abstract interface class RemoteExclusiveUpload {
+  Future<void> uploadNew(
+    String localPath,
+    String remotePath, {
+    required void Function(int bytes) onProgress,
+  });
+}
+
 /// 支持断点续传的客户端能力。
 ///
 /// 网络抖动会中断一次长传输：能续传的协议从这里接着已写入的偏移量继续，

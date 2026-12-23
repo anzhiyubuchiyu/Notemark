@@ -32,16 +32,24 @@ class _RemoteFilesPageState extends ConsumerState<RemoteFilesPage> {
       remoteFilesWorkspaceProvider,
     );
     final RemoteSession? session = state.session;
-    return NotemarkFadeSwitcher(
-      alignment: Alignment.topCenter,
-      child: KeyedSubtree(
-        key: ValueKey<String>(
-          session == null ? 'remote-empty' : 'remote-browser',
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _TransferQueue(),
+        Expanded(
+          child: NotemarkFadeSwitcher(
+            alignment: Alignment.topCenter,
+            child: KeyedSubtree(
+              key: ValueKey<String>(
+                session == null ? 'remote-empty' : 'remote-browser',
+              ),
+              child: session == null
+                  ? _buildEmptyState(context, state)
+                  : _buildBrowser(context, session, state),
+            ),
+          ),
         ),
-        child: session == null
-            ? _buildEmptyState(context, state)
-            : _buildBrowser(context, session, state),
-      ),
+      ],
     );
   }
 
@@ -93,13 +101,6 @@ class _RemoteFilesPageState extends ConsumerState<RemoteFilesPage> {
   ) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final List<RemoteTransferTask> transfers = ref.watch(
-      remoteTransfersProvider,
-    );
-    final List<RemoteTransferTask> active = <RemoteTransferTask>[
-      for (final RemoteTransferTask task in transfers)
-        if (!task.done) task,
-    ];
     final RemoteFilesWorkspace workspace = ref.read(
       remoteFilesWorkspaceProvider.notifier,
     );
@@ -128,26 +129,6 @@ class _RemoteFilesPageState extends ConsumerState<RemoteFilesPage> {
             Divider(height: 1, color: context.surfaces.line),
             _breadcrumbs(context, session, theme, scheme),
             Divider(height: 1, color: context.surfaces.line),
-            if (active.isNotEmpty)
-              // 传输任务区按有无任务展开收起；任务行在区内的增删即时生效。
-              NotemarkAnimatedExpand(
-                expanded: active.isNotEmpty,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.md,
-                    AppSpacing.sm,
-                    AppSpacing.md,
-                    0,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      for (final RemoteTransferTask task in active)
-                        _transferRow(task, theme, scheme),
-                    ],
-                  ),
-                ),
-              ),
             Expanded(
               // 目录切换与刷新结果交叉淡入：数据到达才换内容，逐帧进度不参与切换。
               child: NotemarkFadeSwitcher(
@@ -394,6 +375,35 @@ class _RemoteFilesPageState extends ConsumerState<RemoteFilesPage> {
       ),
     );
   }
+}
+
+class _TransferQueue extends ConsumerWidget {
+  const _TransferQueue();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final active = ref
+        .watch(remoteTransfersProvider)
+        .where((task) => !task.done);
+    if (active.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 140),
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          AppSpacing.sm,
+          AppSpacing.md,
+          0,
+        ),
+        children: [
+          for (final task in active)
+            _transferRow(task, theme, theme.colorScheme),
+        ],
+      ),
+    );
+  }
 
   Widget _transferRow(
     RemoteTransferTask task,
@@ -408,12 +418,7 @@ class _RemoteFilesPageState extends ConsumerState<RemoteFilesPage> {
       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
       child: Row(
         children: <Widget>[
-          // 失败与进行中的图标切换淡入，不改变行高。
-          NotemarkIconSwap(
-            name: task.failed ? 'circle-alert' : 'arrow-up-down',
-            size: 14,
-            color: task.failed ? scheme.error : scheme.primary,
-          ),
+          LucideIcon('arrow-up-down', size: 14, color: scheme.primary),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Column(
@@ -438,7 +443,9 @@ class _RemoteFilesPageState extends ConsumerState<RemoteFilesPage> {
           ),
           const SizedBox(width: AppSpacing.sm),
           Text(
-            task.totalBytes > 0 ? '${(task.progress * 100).round()}%' : '进行中',
+            task.totalBytes > 0
+                ? '${(task.progress * 100).round()}%'
+                : RemoteFileFormat.bytes(task.transferred),
             style: theme.textTheme.labelSmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),

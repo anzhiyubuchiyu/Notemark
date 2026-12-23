@@ -156,6 +156,81 @@ test('codemode 脚本在沙箱里批量调用宿主工具，只有脚本输出�
   }
 });
 
+test('直接终端回执只向模型提供屏幕增量，带控制序列的原始流仍可在宿主重放', async () => {
+  const workspace = await makeWorkspace();
+  const provider = await startFixtureProvider((_body, index) => index === 0 ? {
+    toolCall: { id: 'send', name: 'terminal_send', arguments: { sessionId: 's1', text: 'echo ok' } },
+    usage: usageFixture,
+  } : { text: '完成', usage: usageFixture });
+  try {
+    const receipt = JSON.stringify({ input_sent: true, screen: 'ok', raw_output: 'raw-before-clear\x1b[2Jok' });
+    const recorder = createHostRecorder({ tool: () => ({ text: receipt }) });
+    const { events, error } = await runOnce(new SessionHost(), {
+      conversationId: 'terminal-direct', agentDir: workspace.dir,
+      config: configFor(provider.baseUrl),
+      request: { model: 'fixture', messages: [], tools: [toolOf('terminal_send')] },
+      input: { text: 'run', images: [] }, maxTurns: 4,
+    }, recorder);
+    assert.equal(error, undefined);
+    assert.equal(JSON.stringify(provider.requests[1].body).includes('raw-before-clear'), false);
+    const saved = recorder.messages.find(m => m.message.role === 'tool').message;
+    assert.equal(JSON.parse(saved.content).screen, 'ok');
+    assert.equal(saved.providerMetadata.terminalReceipt, receipt);
+    assert.equal(events.find(e => e.value?.toolResult).value.toolResult, receipt);
+  } finally {
+    await provider.close();
+    await workspace.cleanup();
+  }
+});
+
+test('终端批次逐条回传并落到外层结果元数据，不污染下一次模型请求', async () => {
+  const workspace = await makeWorkspace();
+  const provider = await startFixtureProvider((_body, index) => index === 0 ? {
+    toolCall: {
+      id: 'batch', name: 'codemode', arguments: {
+        code: 'for (let i = 0; i < 50; i++) await tools.terminal_send({sessionId:"s1",text:`part ${i}`}); return "done";',
+      },
+    }, usage: usageFixture,
+  } : { text: '完成', usage: usageFixture });
+  try {
+    const data = 'A'.repeat(124944);
+    let offset = 0;
+    const recorder = createHostRecorder({ tool: () => {
+      const part = data.slice(offset, offset + 2500);
+      offset += part.length;
+      return { text: JSON.stringify({ input_sent: true, screen: part, command_status: 'unknown' }) };
+    } });
+    const { events, error } = await runOnce(new SessionHost(), {
+      conversationId: 'terminal-batch', agentDir: workspace.dir,
+      config: configFor(provider.baseUrl),
+      request: { model: 'fixture', messages: [], tools: [toolOf('terminal_send')] },
+      input: { text: 'run', images: [] }, maxTurns: 4, codemode: { enabled: true },
+    }, recorder);
+    assert.equal(error, undefined);
+    const calls = recorder.calls.filter(call => call.method === 'tool');
+    assert.equal(calls.length, 50);
+    assert.ok(calls.every(call => call.payload.conversationId === 'terminal-batch'));
+    const live = events.filter(e => e.kind === 'event' && e.value.toolName === 'terminal_send').map(e => e.value);
+    assert.equal(live.length, 100);
+    assert.equal(live.filter(e => e.parentToolCallId === 'batch').length, 100);
+    const saved = recorder.messages.map(m => m.message).filter(m => m.role === 'tool');
+    assert.equal(saved.length, 1);
+    const steps = saved[0].providerMetadata.terminalSteps;
+    assert.equal(steps.length, 50);
+    assert.equal(steps.map(step => JSON.parse(step.toolResult).screen).join('') === data, true);
+    for (const [i, step] of steps.entries()) {
+      assert.equal(step.toolCallId, live[2 * i].toolCallId);
+      assert.equal(step.toolArguments, live[2 * i].toolArguments);
+      assert.equal(step.toolStatus, live[2 * i + 1].toolStatus);
+      assert.equal(step.toolResult === live[2 * i + 1].toolResult, true);
+    }
+    assert.equal(JSON.stringify(provider.requests[1].body).includes('A'.repeat(100)), false);
+  } finally {
+    await provider.close();
+    await workspace.cleanup();
+  }
+});
+
 test('ask_user_question 回答里的图片作为工具结果图片进入下一次模型请求', async () => {
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKDcAAAAASUVORK5CYII=';
   const workspace = await makeWorkspace();

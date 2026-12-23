@@ -113,6 +113,7 @@ void main() {
         'job_list',
         'terminal_open',
         'terminal_read',
+        'remote_file',
       },
     );
     expect(
@@ -124,6 +125,7 @@ void main() {
         'job_list',
         'terminal_open',
         'terminal_read',
+        'remote_file',
       }),
       <String>{'lookup'},
       reason: '子代理会话不在界面里：它启动的任务通知只会落到父会话',

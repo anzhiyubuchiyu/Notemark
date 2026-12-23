@@ -77,10 +77,14 @@ class AssistantCapabilityChange {
   String get notice {
     final List<String> lines = <String>[];
     if (addedTools.isNotEmpty || removedTools.isNotEmpty) {
-      lines.add('工具已更新 · 新增 ${addedTools.length} 个，移除 ${removedTools.length} 个');
+      lines.add(
+        '工具已更新 · 新增 ${addedTools.length} 个，移除 ${removedTools.length} 个',
+      );
     }
     if (addedSkills.isNotEmpty || removedSkills.isNotEmpty) {
-      lines.add('技能已更新 · 新增 ${addedSkills.length} 个，移除 ${removedSkills.length} 个');
+      lines.add(
+        '技能已更新 · 新增 ${addedSkills.length} 个，移除 ${removedSkills.length} 个',
+      );
     }
     return lines.join('\n');
   }
@@ -99,6 +103,7 @@ class AssistantRunEvent {
     this.reasoning = '',
     this.toolName = '',
     this.toolCallId = '',
+    this.parentToolCallId = '',
     this.toolArguments = '',
     this.toolResult = '',
     this.elapsedMs = 0,
@@ -134,6 +139,7 @@ class AssistantRunEvent {
   final String reasoning;
   final String toolName;
   final String toolCallId;
+  final String parentToolCallId;
   final String toolArguments;
   final String toolResult;
   final int elapsedMs;
@@ -311,6 +317,7 @@ class AssistantAgentRuntime {
         reasoning: chunk.reasoning,
         toolName: chunk.toolName,
         toolCallId: chunk.toolCallId,
+        parentToolCallId: chunk.parentToolCallId,
         toolArguments: chunk.toolArguments,
         toolResult: chunk.toolResult,
         elapsedMs: chunk.elapsedMs,

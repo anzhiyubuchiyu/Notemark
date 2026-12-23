@@ -60,6 +60,7 @@ class RemoteConnection {
     this.domain = '',
     this.initialDirectory = '',
     this.updatedMs = 0,
+    this.fromSsh = false,
   });
 
   final String id;
@@ -79,6 +80,10 @@ class RemoteConnection {
   final String initialDirectory;
 
   final int updatedMs;
+
+  /// SSH 派生连接只在内存中存在，与独立保存的同 ID 连接分别管理。
+  final bool fromSsh;
+  String get sourceKey => fromSsh ? 'ssh:$id' : 'files:$id';
 
   String get displayName => name.trim().isEmpty ? host : name.trim();
 
@@ -148,6 +153,7 @@ class RemoteConnection {
       domain: domain ?? this.domain,
       initialDirectory: initialDirectory ?? this.initialDirectory,
       updatedMs: updatedMs ?? this.updatedMs,
+      fromSsh: fromSsh,
     );
   }
 
@@ -235,6 +241,7 @@ class RemoteTransferTask {
     required this.totalBytes,
     this.transferred = 0,
     this.failed = false,
+    this.completed = false,
     this.message,
   });
 
@@ -244,9 +251,10 @@ class RemoteTransferTask {
   final int totalBytes;
   final int transferred;
   final bool failed;
+  final bool completed;
   final String? message;
 
-  bool get done => failed || (totalBytes > 0 && transferred >= totalBytes);
+  bool get done => failed || completed;
 
   double get progress =>
       totalBytes <= 0 ? 0 : (transferred / totalBytes).clamp(0.0, 1.0);
@@ -254,6 +262,7 @@ class RemoteTransferTask {
   RemoteTransferTask copyWith({
     int? transferred,
     bool? failed,
+    bool? completed,
     String? message,
     int? totalBytes,
   }) {
@@ -264,6 +273,7 @@ class RemoteTransferTask {
       totalBytes: totalBytes ?? this.totalBytes,
       transferred: transferred ?? this.transferred,
       failed: failed ?? this.failed,
+      completed: completed ?? this.completed,
       message: message ?? this.message,
     );
   }

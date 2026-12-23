@@ -1049,8 +1049,10 @@ void main() {
     expect(prompt, isNot(contains('覆盖已有文件前先用 read')));
     expect(prompt, isNot(contains('编辑文件前先 read')));
     expect(prompt, isNot(contains('命令非零退出码不一定表示失败')));
-    expect(prompt, isNot(contains('耗时命令使用后台任务')));
-    expect(prompt, contains('只有相互独立、可并行的工作才派发子代理'));
+    expect(prompt, isNot(contains(backgroundExecutionInstruction)));
+    expect(prompt, contains('只有相互独立、可并行的工作才派发 subagent'));
+    final remote = gateway.request!.tools.singleWhere((t) => t.name == 'remote_file');
+    expect(remote.parameters['properties']['action']['enum'], ['list']);
   });
 
   test('完全访问档下发写文件、命令、后台任务与终端约定，运行时上下文不含绝对路径', () async {
@@ -1095,9 +1097,10 @@ void main() {
     expect(prompt, contains('命令非零退出码不一定表示失败'));
     expect(prompt, contains('文件按内容用 grep'));
     expect(prompt, contains('文件按路径用 find'));
-    expect(prompt, contains('耗时命令使用后台任务'));
-    expect(prompt, contains('需要 stdin、TUI、REPL'));
-    expect(prompt, contains('不代输密码、验证码或密钥'));
+    expect(prompt, contains(backgroundExecutionInstruction));
+    final remote = gateway.request!.tools.singleWhere((t) => t.name == 'remote_file');
+    expect(remote.parameters['properties']['action']['enum'], ['list', 'upload', 'download']);
+    expect(prompt, isNot(contains('terminal_download')));
     expect(prompt, contains('环境：Windows'));
     expect(prompt, contains('日期：'));
     expect(prompt, contains('工作目录：rw'));

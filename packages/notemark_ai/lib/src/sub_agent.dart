@@ -136,6 +136,7 @@ class AssistantSubAgentRuntime {
   static bool isNonDelegatable(String name) =>
       _leadOnlyNames.contains(name) ||
       name.startsWith('terminal_') ||
+      name == 'remote_file' ||
       name.startsWith('job_') ||
       name.startsWith('team.');
 
@@ -460,6 +461,7 @@ class _SubAgentGateway implements AssistantAgentGateway {
           reasoning: chunk.reasoning,
           toolName: chunk.toolName,
           toolCallId: chunk.toolCallId,
+          parentToolCallId: chunk.parentToolCallId,
           toolArguments: chunk.toolArguments,
           toolResult: chunk.toolResult,
           elapsedMs: chunk.elapsedMs,

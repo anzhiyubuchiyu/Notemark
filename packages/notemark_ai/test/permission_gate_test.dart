@@ -26,7 +26,12 @@ void main() {
   });
 
   test('自动编辑模式写入放行、命令类工具要求确认', () {
-    for (final name in ['job_start', 'job_kill', 'terminal_send']) {
+    for (final name in [
+      'job_start',
+      'job_kill',
+      'terminal_send',
+      'remote_file',
+    ]) {
       expect(
         gate.decide(
           toolName: name,
@@ -414,23 +419,25 @@ void main() {
   });
 
   test('旧配置缺少模式时按写入开关回退', () {
-    final AiProviderConfig writable =
-        AiProviderConfig.fromJson(<String, dynamic>{
-          'providerId': 'openai',
-          'protocol': 'openai-compatible',
-          'baseUrl': 'https://example.test',
-          'model': 'm',
-          'allowWrites': true,
-        });
+    final AiProviderConfig writable = AiProviderConfig.fromJson(
+      <String, dynamic>{
+        'providerId': 'openai',
+        'protocol': 'openai-compatible',
+        'baseUrl': 'https://example.test',
+        'model': 'm',
+        'allowWrites': true,
+      },
+    );
     expect(writable.mode, AssistantPermissionMode.acceptEdits);
 
-    final AiProviderConfig readOnly =
-        AiProviderConfig.fromJson(<String, dynamic>{
-          'providerId': 'openai',
-          'protocol': 'openai-compatible',
-          'baseUrl': 'https://example.test',
-          'model': 'm',
-        });
+    final AiProviderConfig readOnly = AiProviderConfig.fromJson(
+      <String, dynamic>{
+        'providerId': 'openai',
+        'protocol': 'openai-compatible',
+        'baseUrl': 'https://example.test',
+        'model': 'm',
+      },
+    );
     expect(readOnly.mode, AssistantPermissionMode.readonly);
   });
 }

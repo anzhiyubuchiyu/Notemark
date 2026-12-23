@@ -6805,6 +6805,7 @@ class AssistantService {
             reasoning: event.reasoning,
             toolName: event.toolName,
             toolCallId: event.toolCallId,
+            parentToolCallId: event.parentToolCallId,
             toolArguments: event.toolArguments,
             toolResult: event.toolResult,
             elapsedMs: event.elapsedMs,

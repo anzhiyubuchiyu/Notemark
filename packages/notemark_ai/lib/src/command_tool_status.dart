@@ -20,7 +20,7 @@ String terminalSendStatus(String result) {
   try {
     final receipt = jsonDecode(result);
     if (receipt is Map) {
-      if (receipt['input_partial'] == true) return '输入未完全发送 · 请先检查终端';
+      if (receipt['input_partial'] == true) return '输入仅部分发送 · 请先检查终端';
       if (receipt['ok'] == false || receipt['input_sent'] == false) {
         return '输入未发送';
       }
@@ -36,7 +36,7 @@ String terminalSendStatus(String result) {
 
 /// 工具详情和分析步骤共用错误标记。
 bool isFailedToolStatus(String status) =>
-    status.contains('失败') || status == '输入未发送' || status.startsWith('输入未完全发送');
+    status.contains('失败') || status == '输入未发送' || status.startsWith('输入仅部分发送');
 
 /// 终端写入和一次性命令使用不同的结果文案。
 String commandToolStatus(String status, String result) {

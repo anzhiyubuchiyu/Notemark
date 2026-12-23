@@ -33,10 +33,12 @@ void main() {
       '输入已发送 · 命令结果未确认',
     );
     expect(commandToolStatus(status, '{"ok":false}'), '输入未发送');
+    const partialStatus = '输入仅部分发送 · 请先检查终端';
     expect(
       commandToolStatus(status, '{"ok":false,"input_partial":true}'),
-      '输入仅部分发送 · 请先检查终端',
+      partialStatus,
     );
+    expect(isFailedToolStatus(partialStatus), isTrue);
     expect(commandToolStatus(status, ''), '输入结果未确认');
     expect(commandToolStatus('工具失败：terminal_send', ''), '工具失败：terminal_send');
   });

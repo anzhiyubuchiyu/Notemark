@@ -51,9 +51,19 @@ class _UiBridge implements AssistantUiToolBridge {
   }
 
   @override
+  Future<Map<String, dynamic>> remoteFile(
+    Map<String, dynamic> args, {
+    required String spaceId,
+    required String conversationId,
+    required String workspaceDirectory,
+    required bool Function() allowed,
+  }) async => {'ok': allowed(), 'local_path': args['localPath']};
+
+  @override
   Future<Map<String, dynamic>> readTerminal(
     Map<String, dynamic> args, {
     required String conversationId,
+    String? spaceId,
   }) async => <String, dynamic>{
     'ok': true,
     'sessionId': args['sessionId'],
@@ -64,6 +74,8 @@ class _UiBridge implements AssistantUiToolBridge {
   Future<Map<String, dynamic>> sendTerminalInput(
     Map<String, dynamic> args, {
     required String conversationId,
+    String? spaceId,
+    bool Function()? allowed,
   }) async {
     remoteInputs++;
     return <String, dynamic>{'ok': true, 'screen': 'output'};
@@ -73,16 +85,27 @@ class _UiBridge implements AssistantUiToolBridge {
   Future<Map<String, dynamic>> closeTerminal(
     Map<String, dynamic> args, {
     required String conversationId,
+    String? spaceId,
   }) async => <String, dynamic>{'ok': true, 'closed': true};
 
   @override
   Future<Map<String, dynamic>> listTerminals(
     Map<String, dynamic> args, {
     required String conversationId,
+    String? spaceId,
+    bool includeSavedHosts = false,
   }) async => <String, dynamic>{
     'ok': true,
+    if (includeSavedHosts)
+      'saved_hosts': [
+        {'id': 'demo-1'},
+      ],
     'terminals': <Map<String, dynamic>>[
-      <String, dynamic>{'sessionId': 'remote-1', 'status': '运行中'},
+      <String, dynamic>{
+        'sessionId': 'remote-1',
+        'status': '运行中',
+        'kind': 'ssh',
+      },
     ],
   };
 
@@ -90,6 +113,7 @@ class _UiBridge implements AssistantUiToolBridge {
   bool terminalRequiresRemote(
     String sessionId, {
     required String conversationId,
+    String? spaceId,
   }) => sessionId == 'remote-1';
 
   @override
@@ -277,8 +301,13 @@ void main() {
     );
     expect(read, contains('prompt'));
 
-    final String listed = await allowed.execute(_call('terminal_list'));
+    final list = _call('terminal_read', {'action': 'list'});
+    final String listed = await allowed.execute(list);
     expect(listed, contains('remote-1'));
+    expect(listed, contains('demo-1'));
+    final localOnly = jsonDecode(await denied.execute(list));
+    expect(localOnly['terminals'], isEmpty);
+    expect(localOnly, isNot(contains('saved_hosts')));
   });
 
   test('后台终端写入在只读模式被拒绝，编辑档确认后放行', () async {
@@ -316,6 +345,96 @@ void main() {
     expect(sent, contains('output'));
     expect(confirmations, 1);
     expect(bridge.remoteInputs, 1);
+  });
+
+  test('远程目录只读可查，传输要求远程许可和写入权限，编辑档逐次确认', () async {
+    final denied = executor(
+      dataPermissions: const AssistantDataPermissions(remote: false),
+    );
+    final readOnly = executor(mode: AssistantPermissionMode.readonly);
+    var confirmations = 0;
+    final tools = executor(
+      mode: AssistantPermissionMode.acceptEdits,
+      confirm: (_) async {
+        confirmations++;
+        return true;
+      },
+    );
+    for (final action in ['list', 'upload', 'download']) {
+      final call = _call('remote_file', {
+        'action': action,
+        'hostId': 'demo',
+        if (action != 'list') ...{
+          'remotePath': '/sample.bin',
+          'localPath': 'sample.bin',
+        },
+      });
+      expect(await denied.execute(call), contains('permission_denied'));
+      if (action == 'list') {
+        expect(jsonDecode(await readOnly.execute(call))['ok'], isTrue);
+        expect(jsonDecode(await tools.execute(call))['ok'], isTrue);
+      } else {
+        expect(await readOnly.execute(call), contains('permission_denied'));
+        expect(await tools.execute(call), contains('sample.bin'));
+      }
+    }
+    expect(confirmations, 2);
+    expect(bridge.remoteInputs, 0);
+    expect(
+      await tools.execute(
+        _call('remote_file', {'action': 'upload', 'hostId': 'demo'}),
+      ),
+      contains('invalid_arguments'),
+    );
+    expect(
+      await tools.execute(
+        _call('remote_file', {'action': 'remove', 'hostId': 'demo'}),
+      ),
+      contains('invalid_arguments'),
+    );
+  });
+
+  test('确认上传期间关闭远程权限或降为只读，原工具不能继续上传', () async {
+    const initial = AiProviderConfig(
+      providerId: 'test',
+      protocol: AiProtocol.chatCompletions,
+      baseUrl: '',
+      model: 'test',
+      allowWrites: true,
+      mode: AssistantPermissionMode.acceptEdits,
+    );
+    for (final next in [
+      initial.copyWith(allowWrites: false),
+      initial.copyWith(mode: AssistantPermissionMode.readonly),
+      initial.copyWith(
+        dataPermissions: const AssistantDataPermissions(remote: false),
+      ),
+      initial.copyWith(disabledToolNames: {'remote_file'}),
+    ]) {
+      var live = initial;
+      final tools = DesktopToolExecutor(
+        paths: NotemarkV2PathsImpl('unused-ui-test-root'),
+        spaceId: 's',
+        conversationId: 'c',
+        mode: initial.mode,
+        allowWrites: true,
+        currentConfig: () => live,
+        uiToolBridge: bridge,
+        confirmationPrompter: (_) async {
+          live = next;
+          return true;
+        },
+      );
+      final result = await tools.execute(
+        _call('remote_file', {
+          'action': 'upload',
+          'hostId': 'demo',
+          'remotePath': 'report.bin',
+          'localPath': 'report.bin',
+        }),
+      );
+      expect(result, contains('permission_denied'));
+    }
   });
 
   test('job_start 把会话工作目录传给后台任务桥', () async {

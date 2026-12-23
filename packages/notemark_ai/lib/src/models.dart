@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'attachment.dart';
 
 /// 线上协议。
@@ -457,6 +458,7 @@ class ChatChunk {
     this.toolCalls = const <AssistantToolCall>[],
     this.toolName = '',
     this.toolCallId = '',
+    this.parentToolCallId = '',
     this.toolArguments = '',
     this.toolResult = '',
     this.elapsedMs = 0,
@@ -492,6 +494,7 @@ class ChatChunk {
   final List<AssistantToolCall> toolCalls;
   final String toolName;
   final String toolCallId;
+  final String parentToolCallId;
   final String toolArguments;
   final String toolResult;
   final int elapsedMs;

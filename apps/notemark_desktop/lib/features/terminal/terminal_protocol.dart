@@ -100,6 +100,18 @@ class _EngineTerminal extends Terminal {
   }
 
   @override
+  void eraseDisplay() {
+    super.eraseDisplay();
+    engine._recordClear();
+  }
+
+  @override
+  void eraseDisplayBelow() {
+    super.eraseDisplayBelow();
+    if (buffer.cursorX == 0 && buffer.cursorY == 0) engine._recordClear();
+  }
+
+  @override
   void sendCursorPosition() {
     onOutput?.call('\x1b[${buffer.cursorY + 1};${buffer.cursorX + 1}R');
   }

@@ -34,6 +34,35 @@ void main() {
     return container;
   }
 
+  test('未启动终端时，列表只返回允许 AI 访问的主机摘要', () async {
+    final visible = host(allowAiAccess: true).copyWith(
+      name: '可见',
+      host: 'visible.invalid',
+      privateKeyPath: 'local-only',
+    );
+    final repository = _FakeSshHostRepository([
+      visible,
+      visible.copyWith(id: 'hidden', name: '隐藏', allowAiAccess: false),
+    ]);
+    final bridge = containerWith(repository).read(bridgeProvider);
+    final list = await bridge.listTerminals(
+      {},
+      spaceId: 's',
+      conversationId: 'c',
+      includeSavedHosts: true,
+    );
+    expect(list['terminals'], isEmpty);
+    expect(list['saved_hosts'], [
+      {'id': 'host-1', 'name': '可见', 'host': 'visible.invalid', 'port': 22},
+    ]);
+    expect(repository.loads, 1);
+    expect(
+      (await bridge.listTerminals({}, conversationId: 'c')),
+      isNot(contains('saved_hosts')),
+    );
+    expect(repository.loads, 1);
+  });
+
   test('未开启「允许 AI 访问」的主机拒绝打开 SSH 终端', () async {
     final ProviderContainer container = containerWith(
       _FakeSshHostRepository(<SshHost>[host(allowAiAccess: false)]),
@@ -340,6 +369,182 @@ void main() {
     await controller.closeAll();
   });
 
+  Future<
+    ({
+      TerminalSession session,
+      DesktopAssistantUiToolBridge bridge,
+      _EchoBackend backend,
+    })
+  >
+  fixture() async {
+    final backend = _EchoBackend();
+    final session = TerminalSession(
+      id: 'batch',
+      title: 'sample',
+      kind: TerminalKind.commandPrompt,
+      columns: 80,
+      lines: 4,
+      origin: TerminalOrigin.agent,
+      ownerConversationId: 'c',
+    );
+    addTearDown(session.dispose);
+    await session.start(backend: backend);
+    final container = ProviderContainer(
+      overrides: [
+        terminalSessionsProvider.overrideWith(() => _ScreenSessions(session)),
+      ],
+    );
+    addTearDown(container.dispose);
+    return (
+      session: session,
+      bridge: container.read(bridgeProvider),
+      backend: backend,
+    );
+  }
+
+  testWidgets('同一终端的并发发送逐条回读，旧屏不重复且序号连续', (tester) async {
+    final f = await fixture();
+    Future<Map<String, dynamic>> send(String text) =>
+        f.bridge.sendTerminalInput({
+          'sessionId': f.session.id,
+          'text': text,
+        }, conversationId: 'c');
+    final one = send('one');
+    final two = send('two');
+    await tester.pump();
+    expect(f.backend.commands, ['one']);
+    await tester.pump(const Duration(milliseconds: 500));
+    final first = await one;
+    expect(first['screen'], 'one');
+    expect(f.backend.commands, ['one', 'two']);
+    await tester.pump(const Duration(milliseconds: 500));
+    final second = await two;
+    expect(second['screen_mode'], 'append');
+    expect(second['screen'], 'two');
+    expect(second['command_sequence'], 2);
+    expect(second['command_status'], 'unknown');
+    expect(second['raw_output'], 'two\r\n');
+    f.session.dispose();
+  });
+
+  testWidgets('后台清屏与稍后抵达的新画面合并发布，孤立清屏仍可见', (tester) async {
+    final f = await fixture();
+    final frames = <String>[];
+    f.session.addListener(() => frames.add(f.session.screenTail()));
+    void emit(String text) =>
+        f.backend._output.add(Uint8List.fromList(text.codeUnits));
+    emit('old');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    emit('\x1b[2J\x1b[H');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 35));
+    emit('fresh');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(frames, ['old', 'fresh']);
+    emit('\x1b[2J');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(frames.last, isEmpty);
+    f.session.dispose();
+  });
+
+  testWidgets('跨空间查找与已取消的排队命令均不能写入', (tester) async {
+    final f = await fixture();
+    final args = {'sessionId': f.session.id, 'text': 'one'};
+    final hidden = await f.bridge.listTerminals(
+      {},
+      conversationId: 'c',
+      spaceId: 'other',
+    );
+    expect(hidden['terminals'], isEmpty);
+    final foreign = await f.bridge.sendTerminalInput(
+      args,
+      conversationId: 'c',
+      spaceId: 'other',
+    );
+    expect(foreign['input_sent'], isFalse);
+    var allowed = true;
+    final one = f.bridge.sendTerminalInput(args, conversationId: 'c');
+    final two = f.bridge.sendTerminalInput(
+      args,
+      conversationId: 'c',
+      allowed: () => allowed,
+    );
+    allowed = false;
+    await tester.pump(const Duration(milliseconds: 500));
+    expect((await one)['input_sent'], isTrue);
+    expect((await two)['input_sent'], isFalse);
+    expect(f.backend.commands, ['one']);
+    f.session.dispose();
+  });
+
+  test('远程文件只能使用已授权的主机 ID，拒绝终端会话和已撤权的主机', () async {
+    final repository = _FakeSshHostRepository([host(allowAiAccess: false)]);
+    final bridge = containerWith(repository).read(bridgeProvider);
+    for (final args in [
+      {'sessionId': 'other'},
+      {'hostId': 'host-1'},
+      {'hostId': 'missing'},
+    ]) {
+      final result = await bridge.remoteFile(
+        {'action': 'list', ...args},
+        spaceId: 's',
+        conversationId: 'c',
+        workspaceDirectory: '',
+        allowed: () => true,
+      );
+      expect(result['ok'], isFalse);
+      expect(result.toString(), isNot(contains('autotrate')));
+    }
+  });
+
+  testWidgets('排队时接管阻止第二次写入和第一条回执泄漏', (tester) async {
+    final f = await fixture();
+    final pending = [
+      for (final text in ['a', 'b'])
+        f.bridge.sendTerminalInput({
+          'sessionId': f.session.id,
+          'text': text,
+        }, conversationId: 'c'),
+    ];
+    f.session.markUserControl();
+    f.session.screen.write('private'.codeUnits);
+    await tester.pump(const Duration(milliseconds: 500));
+    final receipts = await Future.wait(pending);
+    expect(f.backend.commands, ['a']);
+    expect(receipts.last['input_sent'], isFalse);
+    for (final receipt in receipts) {
+      expect(receipt.containsKey('screen'), isFalse);
+      expect(receipt.containsKey('raw_output'), isFalse);
+    }
+    f.session.dispose();
+  });
+
+  test('清屏分包后仅回读新屏，回滚仍可翻页，重复文本不当成未变化', () async {
+    final f = await fixture();
+    Future<Map<String, dynamic>> read({int? since, int offset = 0}) =>
+        f.bridge.readTerminal({
+          'sessionId': f.session.id,
+          'since': since,
+          'offset': offset,
+        }, conversationId: 'c');
+    f.session.screen.write('old\r\n1\r\n2\r\n3\r\n4\r\n5'.codeUnits);
+    final first = await read();
+    f.session.screen.write('\x1b[2'.codeUnits);
+    f.session.screen.write('J\x1b[Hfresh'.codeUnits);
+    final next = await read(since: first['screen_cursor']);
+    expect(next['screen'], 'fresh');
+    expect(next['screen_reset'], 'clear');
+    expect((await read(offset: 1))['screen'], contains('old'));
+    f.session.screen.write('\x1b[2J\x1b[Hfresh'.codeUnits);
+    final repeated = await read(since: next['screen_cursor']);
+    expect(repeated['screen_mode'], 'full');
+    expect(repeated['screen_reset'], 'clear');
+    expect(repeated['screen'], 'fresh');
+  });
+
   test('只能在发起它的会话里读写后台终端', () async {
     final ProviderContainer container = containerWith(
       _FakeSshHostRepository(const <SshHost>[]),
@@ -396,6 +601,18 @@ class _ShortWriteBackend extends Fake implements TerminalBackend {
   void dispose() => unawaited(_output.close());
 }
 
+class _EchoBackend extends _ShortWriteBackend {
+  final commands = <String>[];
+
+  @override
+  int writeBytes(List<int> data) {
+    final text = String.fromCharCodes(data).trim();
+    commands.add(text);
+    _output.add(Uint8List.fromList('$text\r\n'.codeUnits));
+    return data.length;
+  }
+}
+
 class _ScreenSessions extends TerminalSessionsController {
   _ScreenSessions(this.session);
   final TerminalSession session;
@@ -410,7 +627,12 @@ class _FakeSshHostRepository implements SshHostRepository {
   final List<SshHost> hosts;
 
   @override
-  Future<List<SshHost>> loadHosts() async => hosts;
+  Future<List<SshHost>> loadHosts() async {
+    loads++;
+    return hosts;
+  }
+
+  int loads = 0;
 
   @override
   Future<void> saveHost(

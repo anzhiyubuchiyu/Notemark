@@ -118,7 +118,7 @@ void main() {
     expect(find.text('远程权限'), findsOneWidget);
     expect(find.text('远程'), findsOneWidget);
     expect(
-      find.text('允许 AI 打开已开启「允许 AI 访问」的 SSH 主机；读取输出与发送输入都归这一项。'),
+      find.text('AI 可查看已授权的 SSH 主机、操作终端和浏览远程文件。上传与下载还需工作区写入权限。'),
       findsOneWidget,
     );
     expect(find.byKey(_closeKey), findsOneWidget);

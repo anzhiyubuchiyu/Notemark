@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
+import '../remote_files/remote_files_launch.dart';
+import '../remote_files/remote_files_providers.dart';
 import 'terminal_launch.dart';
 import 'terminal_page_session_list.dart';
 import 'terminal_providers.dart';
@@ -50,6 +52,15 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
       children: <Widget>[
         _SessionToolbar(
           session: active,
+          onFiles: active.sshHost == null
+              ? null
+              : () => unawaited(
+                  RemoteFilesLaunch.connectSaved(
+                    context,
+                    ref,
+                    connectionFromSshHost(active.sshHost!),
+                  ),
+                ),
           onClear: () {
             active.clearScreen();
           },
@@ -133,6 +144,7 @@ class _SessionToolbar extends StatelessWidget {
   const _SessionToolbar({
     required this.session,
     required this.onClear,
+    required this.onFiles,
     required this.onCopyAll,
     required this.onClose,
     required this.onReconnect,
@@ -140,6 +152,7 @@ class _SessionToolbar extends StatelessWidget {
 
   final TerminalSession session;
   final VoidCallback onClear;
+  final VoidCallback? onFiles;
   final Future<void> Function() onCopyAll;
   final VoidCallback onClose;
 
@@ -283,6 +296,13 @@ class _SessionToolbar extends StatelessWidget {
                   onPressed: onReconnect,
                   icon: const LucideIcon('refresh-cw', size: 14),
                   label: const Text('重连'),
+                ),
+              if (onFiles != null)
+                IconButton(
+                  key: const ValueKey<String>('terminal-remote-files'),
+                  tooltip: '远程文件',
+                  onPressed: onFiles,
+                  icon: const LucideIcon('folder-open', size: 16),
                 ),
               if (session.userControlled)
                 PopupMenuButton<Object>(

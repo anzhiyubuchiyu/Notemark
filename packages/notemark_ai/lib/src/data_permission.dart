@@ -78,7 +78,7 @@ class AssistantDataPermissions {
   final Set<AssistantDataDomain> read;
   final Set<AssistantDataDomain> write;
 
-  /// 是否允许 AI 打开 SSH 后台终端：读取输出与发送输入都归这一项，不再区分读写。
+  /// 是否允许 AI 查看授权主机、使用 SSH 终端及 SFTP。文件传输还需工作区写入权限。
   final bool remote;
 
   bool canRead(AssistantDataDomain domain) => read.contains(domain);

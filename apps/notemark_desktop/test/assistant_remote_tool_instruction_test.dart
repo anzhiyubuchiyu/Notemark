@@ -6,9 +6,9 @@ void main() {
     for (final String expected in <String>[
       '后台任务',
       '持久终端',
-      '任务退出即结算',
+      '后台任务（退出即结算）',
       '用户接管后只读',
-      '终端没有新输出不代表命令结束',
+      '终端无新输出不代表命令结束',
     ]) {
       expect(
         backgroundExecutionInstruction,

@@ -39,6 +39,7 @@ class AssistantSubAgentEvent {
     this.textReplacement,
     this.toolName = '',
     this.toolCallId = '',
+    this.parentToolCallId = '',
     this.toolArguments = '',
     this.toolResult = '',
     this.toolStatus = '',
@@ -58,6 +59,7 @@ class AssistantSubAgentEvent {
   final String? textReplacement;
   final String toolName;
   final String toolCallId;
+  final String parentToolCallId;
   final String toolArguments;
   final String toolResult;
   final String toolStatus;
@@ -74,6 +76,7 @@ class AssistantSubAgentEvent {
     if (textReplacement != null) 'textReplacement': textReplacement,
     'toolName': toolName,
     if (toolCallId.isNotEmpty) 'toolCallId': toolCallId,
+    if (parentToolCallId.isNotEmpty) 'parentToolCallId': parentToolCallId,
     if (toolArguments.isNotEmpty) 'toolArguments': toolArguments,
     if (toolResult.isNotEmpty) 'toolResult': toolResult,
     'toolStatus': toolStatus,
@@ -609,6 +612,7 @@ class AssistantSubAgentRegistry {
     String? textReplacement,
     String toolName = '',
     String toolCallId = '',
+    String parentToolCallId = '',
     String toolArguments = '',
     String toolResult = '',
     String toolStatus = '',
@@ -626,6 +630,7 @@ class AssistantSubAgentRegistry {
         textReplacement: textReplacement,
         toolName: toolName,
         toolCallId: toolCallId,
+        parentToolCallId: parentToolCallId,
         toolArguments: toolArguments,
         toolResult: toolResult,
         toolStatus: toolStatus,
@@ -710,9 +715,9 @@ class AssistantSubAgentRegistry {
         (kind != 'response' && kind != 'reasoning' && kind != 'usage');
     run.lastEvent = kind;
     run.lastEventAtMs = DateTime.now().millisecondsSinceEpoch;
-    final bool toolFinished = AssistantActivity.isTerminalStatus(
-      event.toolStatus,
-    );
+    final bool toolFinished =
+        event.toolResult.isNotEmpty ||
+        AssistantActivity.isTerminalStatus(event.toolStatus);
     if (hasToolCall) run.evidence.observe(event, finished: toolFinished);
     if (hasToolCall && !toolFinished) {
       // 一次工具的完整投影保留在事件里：面板据 toolCallId 稳定识别同一张卡，
@@ -723,6 +728,7 @@ class AssistantSubAgentRegistry {
         kind: 'tool_start',
         toolName: event.toolName,
         toolCallId: event.toolCallId,
+        parentToolCallId: event.parentToolCallId,
         toolArguments: event.toolArguments,
         toolResult: event.toolResult,
         toolStatus: event.toolStatus,
@@ -733,6 +739,7 @@ class AssistantSubAgentRegistry {
         'tool_start',
         toolName: event.toolName,
         toolCallId: event.toolCallId,
+        parentToolCallId: event.parentToolCallId,
         toolArguments: event.toolArguments,
         toolResult: event.toolResult,
         toolStatus: event.toolStatus,
@@ -750,6 +757,7 @@ class AssistantSubAgentRegistry {
       textReplacement: event.textReplacement,
       toolName: event.toolName,
       toolCallId: event.toolCallId,
+      parentToolCallId: event.parentToolCallId,
       toolArguments: event.toolArguments,
       toolResult: event.toolResult,
       toolStatus: event.toolStatus,
@@ -866,6 +874,7 @@ class AssistantSubAgentRegistry {
           textReplacement: event['textReplacement'] as String?,
           toolName: event['toolName'] as String? ?? '',
           toolCallId: event['toolCallId'] as String? ?? '',
+          parentToolCallId: event['parentToolCallId'] as String? ?? '',
           toolArguments: event['toolArguments'] as String? ?? '',
           toolResult: event['toolResult'] as String? ?? '',
           toolStatus: event['toolStatus'] as String? ?? '',

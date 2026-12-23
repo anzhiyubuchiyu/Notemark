@@ -1,8 +1,8 @@
-# Notemark
+# Cubird
 
 简体中文 | [English](README.en.md)
 
-Notemark 是一款本地优先的 Windows 桌面知识管理应用：把笔记、知识库文档、待办和 AI 会话放进同一个工作空间，数据全部留在本机，不联网也能读写。核心是内置的 AGENT——它在你自己的资料上工作，既能查、也能改，还能替你跑命令。
+Cubird 是一款本地优先的 Windows 桌面知识管理应用：把笔记、知识库文档、待办和 AI 会话放进同一个工作空间，数据全部留在本机，不联网也能读写。核心是内置的 AGENT——它在你自己的资料上工作，既能查、也能改，还能替你跑命令。
 
 **适合谁**：想把个人知识长期积累在一个地方，又希望 AI 能读到这些资料、替你整理和执行的人。
 
@@ -103,7 +103,7 @@ cd apps/notemark_desktop
 flutter run -d windows
 
 # 指定数据目录运行
-flutter run -d windows -- --data-root=D:\NotemarkData
+flutter run -d windows -- --data-root=D:\CubirdData
 ```
 
 发布构建须开启标识符混淆并携带单文件 Pi worker；`exe` 不能单独分发。生成安装包：

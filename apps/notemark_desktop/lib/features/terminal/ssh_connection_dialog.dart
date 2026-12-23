@@ -307,9 +307,8 @@ class _SshConnectionDialogState extends State<SshConnectionDialog> {
       if (!mounted) {
         return;
       }
-      Navigator.of(
-        context,
-      ).pop(SshDialogOutcome(SshDialogAction.deleted, host: host));
+      Navigator.of(context)
+          .pop(SshDialogOutcome(SshDialogAction.deleted, host: host));
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -601,11 +600,9 @@ class _SshConnectionDialogState extends State<SshConnectionDialog> {
         Text(
           _authMethod == SshAuthMethod.password
               ? '点击“保存”或“保存并连接”后，密码保存到本机系统安全存储。后续连接自动使用；'
-                    '未保存密码时仍可在终端输入。首次密码直连需在本 Tab 核验指纹，'
-                    '确认后保存为本机信任记录（独立于 OpenSSH）。'
+                    '未保存密码时可在连接时输入。终端和远程文件共用此主机的指纹记录。'
               : '点击“保存”或“保存并连接”后，私钥路径随主机配置保存，不会保存任何口令；'
-                    '口令由 OpenSSH 在终端里向你询问。首次直连需在本 Tab 核验指纹，'
-                    '确认后保存为本机信任记录（独立于 OpenSSH）。',
+                    '终端支持 ssh-agent，远程文件可使用指定的私钥。两者共用此主机的指纹记录。',
           style: theme.textTheme.bodyMedium?.copyWith(
             height: 1.75,
             color: scheme.onSurfaceVariant,
@@ -782,7 +779,7 @@ class _SshConnectionDialogState extends State<SshConnectionDialog> {
               ),
               const SizedBox(height: AppSpacing.xs + 2),
               Text(
-                '默认关闭；仍需开启对话远程权限。仅提供连接能力，不向 AI 暴露配置或凭据。'
+                '开启后，具有远程权限的 AI 可查看主机名称、地址和端口，使用 SSH 终端和 SFTP。凭据保留在本机。'
                 '关闭并保存后终止 AI 连接。',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   height: 1.75,
@@ -937,9 +934,8 @@ class _SshConnectionDialogState extends State<SshConnectionDialog> {
           TextButton(
             onPressed: _busy
                 ? null
-                : () => Navigator.of(
-                    context,
-                  ).pop(const SshDialogOutcome(SshDialogAction.canceled)),
+                : () => Navigator.of(context)
+                      .pop(const SshDialogOutcome(SshDialogAction.canceled)),
             style: TextButton.styleFrom(
               foregroundColor: scheme.primary,
               textStyle: theme.textTheme.bodyMedium,

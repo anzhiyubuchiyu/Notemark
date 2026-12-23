@@ -64,6 +64,17 @@ class SshHost {
   /// 连接目标：[userName]@[host]。
   String get target => userName.trim().isEmpty ? host : '$userName@$host';
 
+  /// 连接存续期间据此识别目标、凭据或授权的变更。
+  bool sameConfiguration(SshHost other) =>
+      id == other.id &&
+      host == other.host &&
+      userName == other.userName &&
+      port == other.port &&
+      authMethod == other.authMethod &&
+      privateKeyPath == other.privateKeyPath &&
+      allowAiAccess == other.allowAiAccess &&
+      updatedMs == other.updatedMs;
+
   SshHost copyWith({
     String? id,
     String? name,
@@ -209,9 +220,8 @@ class FileSshHostRepository implements SshHostRepository {
 
   Future<void> _writeHosts(List<SshHost> hosts) async {
     await Directory(_terminalDirectory).create(recursive: true);
-    final String payload = const JsonEncoder.withIndent(
-      '  ',
-    ).convert(<String, dynamic>{'version': 1, 'hosts': hosts});
+    final String payload = const JsonEncoder.withIndent('  ')
+        .convert(<String, dynamic>{'version': 1, 'hosts': hosts});
     final File temporary = File('${_hostsFile.path}.tmp');
     await temporary.writeAsString(payload, flush: true);
     await temporary.rename(_hostsFile.path);

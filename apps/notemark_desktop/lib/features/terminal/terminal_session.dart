@@ -359,9 +359,10 @@ class TerminalSession extends ChangeNotifier {
     final tail = <String>[];
     TerminalLine? last;
     int skip = offset < 0 ? 0 : offset;
+    final startRow = offset == 0 ? screen.windowStart : 0;
     for (
       int row = screen.scrollbackLength + screen.lines - 1;
-      row >= 0 && tail.length < limit;
+      row >= startRow && tail.length < limit;
       row--
     ) {
       final current = screen.lineAt(row);
@@ -386,13 +387,16 @@ class TerminalSession extends ChangeNotifier {
     int count,
     int columns,
     int rows,
+    int generation,
     String text,
     TerminalLine? last,
   })?
   _lastRead;
 
+  int? get lastScreenCursor => _lastRead?.cursor;
+
   /// 按上一次尾屏的末行定位新增行。重绘、换屏、分页或缺少锚点时返回完整窗口。
-  ({String text, String mode, int? cursor}) readScreen({
+  ({String text, String mode, int? cursor, String? reset}) readScreen({
     required int count,
     int offset = 0,
     int? since,
@@ -402,8 +406,11 @@ class TerminalSession extends ChangeNotifier {
       maxChars: 8000,
       offset: offset,
     );
-    if (offset != 0) return (text: frame.text, mode: 'full', cursor: null);
+    if (offset != 0) {
+      return (text: frame.text, mode: 'full', cursor: null, reset: null);
+    }
     final previous = _lastRead;
+    final cleared = (previous?.generation ?? 0) != screen.clearGeneration;
     final cursor = screen.revision;
     _lastRead = screen.isAlternateScreen
         ? null
@@ -412,17 +419,19 @@ class TerminalSession extends ChangeNotifier {
             count: count,
             columns: columns,
             rows: lines,
+            generation: screen.clearGeneration,
             text: frame.text,
             last: frame.last,
           );
-    if (previous != null &&
+    if (!cleared &&
+        previous != null &&
         _lastRead != null &&
         previous.cursor == since &&
         previous.count == count &&
         previous.columns == columns &&
         previous.rows == lines) {
       if (previous.cursor == cursor) {
-        return (text: '', mode: 'unchanged', cursor: cursor);
+        return (text: '', mode: 'unchanged', cursor: cursor, reset: null);
       }
       final anchor = previous.last == null
           ? null
@@ -438,12 +447,22 @@ class TerminalSession extends ChangeNotifier {
               text: rows.skip(overlap).join('\n'),
               mode: added == 0 ? 'unchanged' : 'append',
               cursor: cursor,
+              reset: null,
             );
           }
         }
       }
     }
-    return (text: frame.text, mode: 'full', cursor: cursor);
+    return (
+      text: frame.text,
+      mode: 'full',
+      cursor: cursor,
+      reset: cleared
+          ? 'clear'
+          : since != null
+          ? 'reset'
+          : null,
+    );
   }
 
   /// 启动终端进程。
@@ -525,9 +544,24 @@ class TerminalSession extends ChangeNotifier {
 
   void _handleOutput(Uint8List data) {
     _lastActivityAtMs = _clockMs();
+    final generation = screen.clearGeneration;
     final text = screen.write(data);
     if (_closing != null || _disposed) return;
-    if (text.isNotEmpty) _maybeAutoFillPassword(text);
+    if (text.isNotEmpty) {
+      if (agentControlled) _inputOutput?.write(text);
+      _maybeAutoFillPassword(text);
+    }
+    // 清屏与重绘可能分两个 PTY 包到达。只延后空白帧，不阻塞解析、回执和日志。
+    if (agentControlled &&
+        !screen.synchronized &&
+        (generation != screen.clearGeneration || _holdingClear)) {
+      final empty = screenTail(maxLines: 1).isEmpty;
+      if (_holdingClear != empty) {
+        _notifyTimer?.cancel();
+        _notifyTimer = null;
+        _holdingClear = empty;
+      }
+    }
     _markDirty();
     _applyPolling();
   }
@@ -734,6 +768,7 @@ class TerminalSession extends ChangeNotifier {
     _syncTimeout = null;
     _notifyTimer?.cancel();
     _notifyTimer = null;
+    _holdingClear = false;
     screen.publishFrame();
     _pollingReviewTimer?.cancel();
     _pollingReviewTimer = null;
@@ -845,13 +880,19 @@ class TerminalSession extends ChangeNotifier {
     }
   }
 
+  bool _holdingClear = false;
+
   void _markDirty() {
     if (_disposed || screen.synchronized) return;
-    _notifyTimer ??= Timer(const Duration(milliseconds: 16), () {
-      _notifyTimer = null;
-      if (!screen.synchronized) screen.publishFrame();
-      if (!_disposed) notifyListeners();
-    });
+    _notifyTimer ??= Timer(
+      Duration(milliseconds: _holdingClear ? 100 : 16),
+      () {
+        _notifyTimer = null;
+        _holdingClear = false;
+        if (!screen.synchronized) screen.publishFrame();
+        if (!_disposed) notifyListeners();
+      },
+    );
   }
 
   /// SSH 口令自动填充：只在终端提示符落在输入行末尾时发送一次。
@@ -889,6 +930,29 @@ class TerminalSession extends ChangeNotifier {
 
   void writeBytes(List<int> data) {
     if (acceptsUserInput) _write(data);
+  }
+
+  Future<void>? _sendTail;
+  int _commandSequence = 0;
+  StringBuffer? _inputOutput;
+
+  /// 队列归属于终端而非单次工具执行器。首条同步写入，后续等待前条回读完毕。
+  Future<T> queueAgentSend<T>(
+    Future<T> Function(int sequence, StringBuffer output) send,
+  ) async {
+    final previous = _sendTail;
+    final release = Completer<void>();
+    _sendTail = release.future;
+    if (previous != null) await previous;
+    final output = StringBuffer();
+    _inputOutput = output;
+    try {
+      return await send(++_commandSequence, output);
+    } finally {
+      _inputOutput = null;
+      if (identical(_sendTail, release.future)) _sendTail = null;
+      release.complete();
+    }
   }
 
   TerminalInputResult sendAgentInput(String text) {

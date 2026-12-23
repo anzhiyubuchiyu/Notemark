@@ -15,7 +15,38 @@ import 'package:notemark_desktop/features/remote_files/remote_files_page.dart';
 import 'package:notemark_desktop/features/remote_files/remote_files_navigation_pane.dart';
 import 'package:notemark_desktop/features/remote_files/remote_files_providers.dart';
 import 'package:notemark_desktop/features/remote_files/remote_trust_store.dart';
+import 'package:notemark_desktop/features/remote_files/remote_files_workspace.dart';
 import 'package:notemark_desktop/features/terminal/ssh_hosts.dart';
+import 'package:notemark_desktop/features/terminal/terminal_kind.dart';
+import 'package:notemark_desktop/features/terminal/terminal_session.dart';
+import 'package:notemark_desktop/features/terminal/terminal_page.dart';
+import 'package:notemark_desktop/features/terminal/terminal_providers.dart';
+
+class _SavedHosts extends Fake implements SshHostRepository {
+  final hosts = <SshHost>[];
+  @override
+  Future<List<SshHost>> loadHosts() async => List.of(hosts);
+  @override
+  Future<String?> readPassword(String id) async => 'ssh-only';
+  @override
+  String knownHostsPath(String id) => 'ssh/$id.known_hosts';
+}
+
+class _Sessions extends TerminalSessionsController {
+  _Sessions(this.session);
+  final TerminalSession session;
+  @override
+  TerminalSessionsState build() =>
+      TerminalSessionsState(sessions: [session], activeId: session.id);
+}
+
+const _shared = SshHost(
+  id: 'saved-1',
+  name: '共享主机',
+  host: 'shared.invalid',
+  userName: 'demo',
+  port: 2222,
+);
 
 const Key _captureKey = ValueKey<String>('remote-files-capture');
 
@@ -199,7 +230,9 @@ void main() {
     }
   });
 
+  late _SavedHosts ssh;
   setUp(() {
+    ssh = _SavedHosts();
     repository = _MemoryRepository(
       initial: <RemoteConnection>[
         const RemoteConnection(
@@ -223,6 +256,7 @@ void main() {
   }) {
     return ProviderScope(
       overrides: [
+        sshHostRepositoryProvider.overrideWithValue(ssh),
         remoteConnectionRepositoryProvider.overrideWithValue(repository),
         remoteTrustStoreProvider.overrideWithValue(trustStore),
         remoteFileClientFactoryProvider.overrideWithValue(
@@ -649,12 +683,11 @@ void main() {
       );
       final Directory output = Directory('../../dshtmp/visual-baseline/visual')
         ..createSync(recursive: true);
-      File(
-        '${output.path}/remote-narrow-actions-1000x760.png',
-      ).writeAsBytesSync(
-        data!.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-        flush: true,
-      );
+      File('${output.path}/remote-narrow-actions-1000x760.png')
+          .writeAsBytesSync(
+            data!.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+            flush: true,
+          );
       image.dispose();
     });
     expect(tester.takeException(), isNull);
@@ -694,9 +727,7 @@ void main() {
       );
       final Directory output = Directory('../../dshtmp/visual-baseline/visual')
         ..createSync(recursive: true);
-      File(
-        '${output.path}/remote-browser-1280x800.png',
-      ).writeAsBytesSync(
+      File('${output.path}/remote-browser-1280x800.png').writeAsBytesSync(
         data!.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
         flush: true,
       );
@@ -728,7 +759,90 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('从 SSH 主机派生连接复用同一份凭据与信任记录', (WidgetTester tester) async {
+  testWidgets('同 ID 的 SSH 主机与独立 SFTP 并存，派生项随主机同步', (tester) async {
+    ssh.hosts.add(_shared);
+    await pumpPage(tester);
+    await expandSaved(tester);
+    expect(find.text('测试服务器'), findsOneWidget);
+    expect(find.text('共享主机'), findsOneWidget);
+    expect(find.byTooltip('管理 SSH 主机'), findsOneWidget);
+    expect(find.byTooltip('删除连接'), findsOneWidget);
+    await tester.tap(find.text('共享主机'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final request = requests.single;
+    expect(request.connection.fromSsh, isTrue);
+    expect(request.password, 'ssh-only');
+    expect(request.sshAccess!.knownHostsPath, 'ssh/saved-1.known_hosts');
+    expect(request.askTrust, isNotNull);
+    expect(request.connection.port, 2222);
+    expect(repository.connections, hasLength(1));
+    expect(repository.passwords['saved-1'], 'secret');
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(RemoteFilesPage)),
+      listen: false,
+    );
+    ssh.hosts.clear();
+    await container.read(sshHostsProvider.notifier).reload();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(container.read(remoteFilesWorkspaceProvider).session, isNull);
+    expect(client.closed, isTrue);
+    expect(find.text('共享主机'), findsNothing);
+    expect(find.text('测试服务器'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('终端工具栏按 SSH 来源打开远程文件并保留同主机连接', (tester) async {
+    ssh.hosts.add(_shared);
+    final terminal = TerminalSession(
+      id: 's',
+      kind: TerminalKind.ssh,
+      title: '测试终端',
+      sshHost: _shared,
+      columns: 80,
+      lines: 24,
+    )..status = TerminalSessionStatus.running;
+    addTearDown(terminal.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sshHostRepositoryProvider.overrideWithValue(ssh),
+          terminalSessionsProvider.overrideWith(() => _Sessions(terminal)),
+          remoteFileClientFactoryProvider.overrideWithValue((req) async {
+            requests.add(req);
+            return client;
+          }),
+        ],
+        child: MaterialApp(
+          theme: NotemarkTheme.dark(),
+          home: const Scaffold(
+            body: SizedBox(width: 310, child: TerminalPage()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final entry = find.byKey(const ValueKey<String>('terminal-remote-files'));
+    expect(entry, findsOneWidget);
+    await tester.tap(entry);
+    await tester.pump();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(TerminalPage)),
+      listen: false,
+    );
+    final session = container.read(remoteFilesWorkspaceProvider).session;
+    expect(session?.connection.sourceKey, 'ssh:saved-1');
+    await tester.tap(entry);
+    await tester.pump();
+    expect(container.read(remoteFilesWorkspaceProvider).session, same(session));
+    expect(requests, hasLength(1));
+    expect(terminal.isRunning, isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('从 SSH 主机派生连接保留连接参数', (WidgetTester tester) async {
     final RemoteConnection derived = connectionFromSshHost(
       const SshHost(
         id: 'ssh-1',

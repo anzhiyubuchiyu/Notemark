@@ -51,9 +51,7 @@ abstract final class RemoteFilesLaunch {
       final BuildContext? anchor = anchorKey?.currentContext;
       protocol = await showRemoteProtocolMenu(
         context,
-        position: anchor == null
-            ? null
-            : remoteProtocolMenuPosition(anchor),
+        position: anchor == null ? null : remoteProtocolMenuPosition(anchor),
       );
     } finally {
       _opening = false;
@@ -99,7 +97,7 @@ abstract final class RemoteFilesLaunch {
           final RemoteFilesWorkspaceState workspace = ref.read(
             remoteFilesWorkspaceProvider,
           );
-          if (workspace.session?.connection.id == deleted.id) {
+          if (workspace.session?.connection.sourceKey == deleted.sourceKey) {
             await ref.read(remoteFilesWorkspaceProvider.notifier).disconnect();
           }
         }
@@ -131,9 +129,15 @@ abstract final class RemoteFilesLaunch {
     WidgetRef ref,
     RemoteConnection connection,
   ) async {
+    final workspace = ref.read(remoteFilesWorkspaceProvider.notifier);
+    final current = ref.read(remoteFilesWorkspaceProvider).session?.connection;
+    // 切换标签后原终端的页面可能已卸载，认证交互由工作台导航器承载。
+    final anchor = Navigator.of(context, rootNavigator: true).context;
     openWorkspace(context);
-    await ref
-        .read(remoteFilesWorkspaceProvider.notifier)
-        .selectConnection(context, connection);
+    if (current?.sourceKey == connection.sourceKey &&
+        current?.updatedMs == connection.updatedMs) {
+      return;
+    }
+    await workspace.selectConnection(anchor, connection);
   }
 }

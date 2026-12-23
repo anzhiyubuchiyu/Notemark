@@ -11,6 +11,7 @@ import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:path/path.dart' as p;
 
 import '../library/theme_library.dart';
+import 'assistant_remote_files.dart';
 import '../terminal/ssh_hosts.dart';
 import '../terminal/terminal_kind.dart';
 import '../terminal/terminal_providers.dart';
@@ -44,34 +45,50 @@ abstract interface class AssistantUiToolBridge {
     String workspaceDirectory = '',
   });
 
+  /// 按授权主机执行 SFTP 操作，连接与界面和终端会话相互独立。
+  Future<Map<String, dynamic>> remoteFile(
+    Map<String, dynamic> args, {
+    required String spaceId,
+    required String conversationId,
+    required String workspaceDirectory,
+    required bool Function() allowed,
+  });
+
   /// 读取本次会话自己打开的后台终端屏幕。
   Future<Map<String, dynamic>> readTerminal(
     Map<String, dynamic> args, {
     required String conversationId,
+    String? spaceId,
   });
 
   /// 向本次会话自己打开的后台终端写入输入。
   Future<Map<String, dynamic>> sendTerminalInput(
     Map<String, dynamic> args, {
     required String conversationId,
+    String? spaceId,
+    bool Function()? allowed,
   });
 
   /// 关闭本次会话自己打开的后台终端。
   Future<Map<String, dynamic>> closeTerminal(
     Map<String, dynamic> args, {
     required String conversationId,
+    String? spaceId,
   });
 
-  /// 列出本次会话自己打开的后台终端。
+  /// 仅在有远程授权时附带已保存的 SSH 主机摘要。
   Future<Map<String, dynamic>> listTerminals(
     Map<String, dynamic> args, {
     required String conversationId,
+    String? spaceId,
+    bool includeSavedHosts = false,
   });
 
   /// 目标会话是否需要「远程」许可（SSH 终端）。
   bool terminalRequiresRemote(
     String sessionId, {
     required String conversationId,
+    String? spaceId,
   });
 
   /// 启动一个后台任务：把一条命令作为独立子进程运行，立即返回，不阻塞模型。
@@ -208,9 +225,8 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
         for (final MapEntry<dynamic, dynamic> entry in colors.entries) {
           if (entry.value != null &&
               (entry.value is! String ||
-                  !RegExp(
-                    r'^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$',
-                  ).hasMatch(entry.value as String))) {
+                  !RegExp(r'^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$')
+                      .hasMatch(entry.value as String))) {
             throw FormatException('颜色无效：$mode.${entry.key}');
           }
         }
@@ -264,6 +280,9 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
     if (needle.isEmpty) {
       return null;
     }
+    for (final host in hosts) {
+      if (host.id == wanted) return host;
+    }
     SshHost? byName;
     SshHost? byAddress;
     for (final SshHost host in hosts) {
@@ -293,11 +312,13 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
     'alternate_screen': session.screen.isAlternateScreen,
     if (session.sshHost != null) ...{
       'host': session.sshHost!.displayName,
+      'host_id': session.sshHost!.id,
       'reconnect_state': session.reconnectState.phase.name,
       'reconnect_attempt': session.reconnectState.attempt,
     },
     if (session.hasEnded && session.exitCode != null)
       'exit_code': session.exitCode,
+    if (session.endReason != null) 'end_reason': session.endReason!.name,
     'idle_ms': session.idleMs,
     'idle': session.isIdle,
     'polling_tier': session.pollingTier.name,
@@ -323,22 +344,34 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
       if (session.errorMessage != null) 'error': session.errorMessage,
       if (frame.cursor != null) 'screen_cursor': frame.cursor,
       'screen_mode': frame.mode,
+      if (frame.reset != null) 'screen_reset': frame.reset,
       'screen': frame.text,
     };
   }
 
-  /// 只允许读写本次会话自己打开的后台终端，避免访问用户手工打开的会话。
-  TerminalSession? _ownedTerminal(String sessionId, String conversationId) {
-    if (sessionId.isEmpty) {
-      return null;
-    }
-    for (final TerminalSession session
-        in ref.read(terminalSessionsProvider).sessions) {
-      if (session.id == sessionId &&
-          session.isAgentOwned &&
-          session.ownerConversationId == conversationId) {
-        return session;
-      }
+  Iterable<TerminalSession> _ownedTerminals(
+    String conversationId,
+    String? spaceId,
+  ) => ref
+      .read(terminalSessionsProvider)
+      .sessions
+      .where(
+        (session) =>
+            conversationId.isNotEmpty &&
+            session.isAgentOwned &&
+            (spaceId == null || session.ownerSpaceId == spaceId) &&
+            session.ownerConversationId == conversationId,
+      );
+
+  /// 列表、权限检查与实际输入从同一组可见终端查找，不按标题或默认会话回退。
+  TerminalSession? _ownedTerminal(
+    String sessionId,
+    String conversationId, [
+    String? spaceId,
+  ]) {
+    if (sessionId.isEmpty) return null;
+    for (final session in _ownedTerminals(conversationId, spaceId)) {
+      if (session.id == sessionId) return session;
     }
     return null;
   }
@@ -346,10 +379,11 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
   /// 异步启动或写入后只在控制权仍属于原对话时附带画面。
   Map<String, dynamic>? _controlChangeAfterWait(
     TerminalSession session,
-    String conversationId,
-  ) {
+    String conversationId, {
+    String? spaceId,
+  }) {
     final linked = identical(
-      _ownedTerminal(session.id, conversationId),
+      _ownedTerminal(session.id, conversationId, spaceId),
       session,
     );
     if (linked && session.agentControlled) return null;
@@ -384,6 +418,7 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
     required String conversationId,
     String workspaceDirectory = '',
   }) async {
+    if (conversationId.isEmpty) return _terminalError('终端需要明确的会话归属。');
     // `kind` 决定后端；省略时按默认的 PowerShell 处理。
     final String rawKind = '${args['kind'] ?? ''}'.trim();
     final String kindName = rawKind.isEmpty ? 'powershell' : rawKind;
@@ -439,7 +474,11 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
             title: name.isEmpty ? null : name,
           );
       await _awaitRemoteReady(session);
-      final change = _controlChangeAfterWait(session, conversationId);
+      final change = _controlChangeAfterWait(
+        session,
+        conversationId,
+        spaceId: spaceId,
+      );
       if (change != null) return {'ok': true, ...change};
       if (session.status == TerminalSessionStatus.failed) {
         return <String, dynamic>{
@@ -483,11 +522,16 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
       i++
     ) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
-      if (session.agentControlled && session.screenTail(maxLines: 1).isNotEmpty) {
+      if (session.agentControlled &&
+          session.screenTail(maxLines: 1).isNotEmpty) {
         break;
       }
     }
-    final change = _controlChangeAfterWait(session, conversationId);
+    final change = _controlChangeAfterWait(
+      session,
+      conversationId,
+      spaceId: spaceId,
+    );
     if (change != null) return {'ok': true, ...change};
     if (session.status == TerminalSessionStatus.failed) {
       return <String, dynamic>{
@@ -514,13 +558,34 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
   }
 
   @override
+  Future<Map<String, dynamic>> remoteFile(
+    Map<String, dynamic> args, {
+    required String spaceId,
+    required String conversationId,
+    required String workspaceDirectory,
+    required bool Function() allowed,
+  }) async {
+    if (conversationId.isEmpty || spaceId.isEmpty) {
+      return _terminalError('远程文件需要明确的工作空间和会话。');
+    }
+    return runAssistantRemoteFile(
+      ref,
+      args,
+      workspace: workspaceDirectory,
+      allowed: allowed,
+    );
+  }
+
+  @override
   Future<Map<String, dynamic>> readTerminal(
     Map<String, dynamic> args, {
     required String conversationId,
+    String? spaceId,
   }) async {
     final TerminalSession? session = _ownedTerminal(
       '${args['sessionId'] ?? args['session_id'] ?? ''}'.trim(),
       conversationId,
+      spaceId,
     );
     if (session == null) {
       return _terminalError('没有找到本次对话打开的后台终端。');
@@ -540,16 +605,16 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
   Future<Map<String, dynamic>> sendTerminalInput(
     Map<String, dynamic> args, {
     required String conversationId,
+    String? spaceId,
+    bool Function()? allowed,
   }) async {
     final TerminalSession? session = _ownedTerminal(
       '${args['sessionId'] ?? args['session_id'] ?? ''}'.trim(),
       conversationId,
+      spaceId,
     );
     if (session == null) {
-      return {
-        ..._terminalError('没有找到本次对话打开的后台终端。'),
-        'input_sent': false,
-      };
+      return {..._terminalError('没有找到本次对话打开的后台终端。'), 'input_sent': false};
     }
     final String input = '${args['text'] ?? args['input'] ?? ''}';
     if (input.isEmpty) {
@@ -568,39 +633,78 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
     final bool submit = args.containsKey('submit')
         ? args['submit'] != false
         : args['press_enter'] != false;
-    final result = session.sendAgentInput(submit ? '$input\r' : input);
-    if (result != TerminalInputResult.sent) {
-      final partial = result == TerminalInputResult.partial;
+    return session.queueAgentSend((sequence, output) async {
+      // 排队期间用户可能接管或关闭，不能把待写入的命令转交给新控制者。
+      if (allowed?.call() == false ||
+          (spaceId != null && spaceId != session.ownerSpaceId)) {
+        return {
+          ..._terminalError('操作已取消或不再允许输入。'),
+          'input_sent': false,
+          'command_sequence': sequence,
+        };
+      }
+      final changed = _controlChangeAfterWait(
+        session,
+        conversationId,
+        spaceId: spaceId,
+      );
+      if (changed != null) {
+        return {
+          ...changed,
+          ..._terminalError('终端已关闭或由用户接管，输入未发送。'),
+          'input_sent': false,
+          'command_sequence': sequence,
+        };
+      }
+      final since =
+          (args['since'] as num?)?.toInt() ?? session.lastScreenCursor;
+      final result = session.sendAgentInput(submit ? '$input\r' : input);
+      if (result != TerminalInputResult.sent) {
+        final partial = result == TerminalInputResult.partial;
+        return {
+          ..._terminalSummary(session),
+          ..._terminalError(
+            partial
+                ? '终端只收到部分输入，请先检查屏幕和输入行，不要直接重发。'
+                : '终端未接收输入（${session.statusLabel}），请先读取最新状态。',
+          ),
+          'input_sent': false,
+          if (partial) 'input_partial': true,
+          'command_sequence': sequence,
+          'command_status': 'unknown',
+        };
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      final change = _controlChangeAfterWait(
+        session,
+        conversationId,
+        spaceId: spaceId,
+      );
       return {
-        ..._terminalSummary(session),
-        ..._terminalError(
-          partial
-              ? '终端只收到部分输入，请先检查屏幕和输入行，不要直接重发。'
-              : '终端未接收输入（${session.statusLabel}），请先读取最新状态。',
-        ),
-        'input_sent': false,
-        if (partial) 'input_partial': true,
+        'ok': true,
+        'input_sent': true,
+        'command_sequence': sequence,
         'command_status': 'unknown',
+        if (change != null)
+          ...change
+        else ...{
+          ..._terminalState(session, lines: _terminalLines(args), since: since),
+          if (output.isNotEmpty) 'raw_output': output.toString(),
+        },
       };
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 500));
-    final change = _controlChangeAfterWait(session, conversationId);
-    return {
-      'ok': true,
-      'input_sent': true,
-      'command_status': 'unknown',
-      ...change ?? _terminalState(session, lines: _terminalLines(args)),
-    };
+    });
   }
 
   @override
   Future<Map<String, dynamic>> closeTerminal(
     Map<String, dynamic> args, {
     required String conversationId,
+    String? spaceId,
   }) async {
     final TerminalSession? session = _ownedTerminal(
       '${args['sessionId'] ?? args['session_id'] ?? ''}'.trim(),
       conversationId,
+      spaceId,
     );
     if (session == null) {
       return _terminalError('没有找到本次对话打开的后台终端。');
@@ -631,16 +735,26 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
   Future<Map<String, dynamic>> listTerminals(
     Map<String, dynamic> args, {
     required String conversationId,
+    String? spaceId,
+    bool includeSavedHosts = false,
   }) async {
-    final List<TerminalSession> sessions = <TerminalSession>[
-      for (final TerminalSession session
-          in ref.read(terminalSessionsProvider).sessions)
-        if (session.isAgentOwned &&
-            session.ownerConversationId == conversationId)
-          session,
-    ];
+    final hosts = includeSavedHosts && conversationId.isNotEmpty
+        ? await ref.read(sshHostRepositoryProvider).loadHosts()
+        : const <SshHost>[];
+    final sessions = _ownedTerminals(conversationId, spaceId);
     return <String, dynamic>{
       'ok': true,
+      if (includeSavedHosts)
+        'saved_hosts': [
+          for (final host in hosts)
+            if (host.allowAiAccess && host.id.isNotEmpty)
+              {
+                'id': host.id,
+                'name': host.displayName,
+                'host': host.host,
+                'port': host.port,
+              },
+        ],
       'terminals': [
         for (final session in sessions)
           {..._terminalSummary(session), 'started_at': session.startedAtMs},
@@ -652,8 +766,13 @@ class DesktopAssistantUiToolBridge implements AssistantUiToolBridge {
   bool terminalRequiresRemote(
     String sessionId, {
     required String conversationId,
+    String? spaceId,
   }) {
-    final TerminalSession? session = _ownedTerminal(sessionId, conversationId);
+    final TerminalSession? session = _ownedTerminal(
+      sessionId,
+      conversationId,
+      spaceId,
+    );
     return session?.sshHost != null;
   }
 

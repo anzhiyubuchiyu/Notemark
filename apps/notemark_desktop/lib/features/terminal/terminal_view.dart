@@ -236,6 +236,8 @@ class _TerminalViewState extends State<TerminalView>
       _terminalFocusOwner = focused ? _imeFocus : null;
       unawaited(_terminalFocus.send(focused));
     }
+    // ConPTY 的 reportFocus 恒为 true，但焦点序列回写进 ConPTY 会泄漏到 shell
+    // 输入行；引擎已对 ConPTY 关闭该上报，这里按引擎结果执行。
     if (!widget.session.acceptsUserInput || !_screen.reportFocus) {
       _reportedFocus = null;
       return;

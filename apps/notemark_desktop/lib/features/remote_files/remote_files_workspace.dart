@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,10 +7,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:path/path.dart' as p;
 
+import '../terminal/terminal_providers.dart';
+import '../terminal/ssh_hosts.dart';
 import 'remote_connection.dart';
 import 'remote_file_client.dart';
 import 'remote_files_providers.dart';
 import 'remote_trust_store.dart';
+import 'remote_transfer_service.dart';
 
 /// 远程文件工作区的界面状态。
 @immutable
@@ -63,6 +65,13 @@ class RemoteFilesWorkspace extends Notifier<RemoteFilesWorkspaceState> {
 
   @override
   RemoteFilesWorkspaceState build() {
+    ref.listen(sshHostsProvider, (_, next) {
+      final connection = _liveSession?.connection;
+      if (connection == null || !connection.fromSsh || !next.hasValue) return;
+      if (!next.requireValue.any((host) => _matches(connection, host))) {
+        unawaited(disconnect());
+      }
+    });
     ref.onDispose(() {
       final RemoteSession? session = _liveSession;
       _liveSession = null;
@@ -79,6 +88,13 @@ class RemoteFilesWorkspace extends Notifier<RemoteFilesWorkspaceState> {
     super.state = next;
   }
 
+  bool _matches(RemoteConnection connection, SshHost host) =>
+      host.id == connection.id &&
+      host.host == connection.host &&
+      host.port == connection.port &&
+      host.userName == connection.userName &&
+      host.updatedMs == connection.updatedMs;
+
   void clearError() => state = state.copyWith(clearError: true);
 
   /// 选中一条已保存连接：直接用保存的配置与口令建连。
@@ -89,6 +105,7 @@ class RemoteFilesWorkspace extends Notifier<RemoteFilesWorkspaceState> {
     BuildContext context,
     RemoteConnection connection,
   ) async {
+    if (state.connecting) return;
     if (state.session != null) {
       await disconnect();
     }
@@ -110,35 +127,57 @@ class RemoteFilesWorkspace extends Notifier<RemoteFilesWorkspaceState> {
     }
     state = state.copyWith(connecting: true, clearError: true);
     try {
-      final String? password = await ref
-          .read(remoteConnectionRepositoryProvider)
-          .readPassword(connection.id);
+      Future<RemoteHostTrust?> askTrust(
+        String host,
+        RemoteHostTrust offered, {
+        required RemoteHostTrust? known,
+      }) => _askTrust(context, connection.id, host, offered, known: known);
+      Future<String?> askPassword() => _askPasswordInline(context);
 
-      final RemoteSession session = await openRemoteSession(
-        ref.read(remoteFileClientFactoryProvider),
-        'remote-session-${connection.id}',
-        RemoteConnectRequest(
+      final RemoteConnectRequest request;
+      if (connection.fromSsh) {
+        final repository = ref.read(sshHostRepositoryProvider);
+        final host = (await repository.loadHosts())
+            .where((h) => _matches(connection, h))
+            .firstOrNull;
+        if (host == null) {
+          throw const RemoteFileException('SSH 主机已变更或删除，请重新选择已保存的连接。');
+        }
+        request = await sshFileRequest(
+          repository,
+          host,
+          askTrust: askTrust,
+          askPassword: askPassword,
+        );
+      } else {
+        request = RemoteConnectRequest(
           connection: connection,
-          password: password,
-          askTrust:
-              (
-                String host,
-                RemoteHostTrust offered, {
-                required RemoteHostTrust? known,
-              }) => _askTrust(
-                context,
-                connection.id,
-                host,
-                offered,
-                known: known,
-              ),
-          askPassword: () => _askPasswordInline(context),
-        ),
+          password: await ref
+              .read(remoteConnectionRepositoryProvider)
+              .readPassword(connection.id),
+          askTrust: askTrust,
+          askPassword: askPassword,
+        );
+      }
+      final session = await openRemoteSession(
+        ref.read(remoteFileClientFactoryProvider),
+        'remote-session-${connection.sourceKey}',
+        request,
       );
+      if (!ref.mounted) {
+        await session.client.close();
+        return;
+      }
+      if (connection.fromSsh &&
+          !(await ref.read(sshHostRepositoryProvider).loadHosts()).any(
+            (h) => _matches(connection, h),
+          )) {
+        await session.client.close();
+        throw const RemoteFileException('SSH 主机已变更或删除。');
+      }
       state = state.copyWith(session: session, connecting: false);
-    } on RemoteFileException catch (error) {
-      state = state.copyWith(connecting: false, error: error.toString());
     } catch (error) {
+      if (!ref.mounted) return;
       state = state.copyWith(
         connecting: false,
         error: describeFailure(error, action: '连接').toString(),
@@ -257,41 +296,25 @@ class RemoteFilesWorkspace extends Notifier<RemoteFilesWorkspaceState> {
     if (paths.isEmpty) {
       return;
     }
-    final RemoteTransfersController transfers = ref.read(
-      remoteTransfersProvider.notifier,
-    );
+    final transfers = ref.read(remoteTransferServiceProvider);
     for (final String localPath in paths) {
+      if (!identical(state.session?.client, session.client)) break;
       final String name = p.basename(localPath);
       final String remotePath = RemotePath.join(
         session.connection.protocol,
         session.path,
         name,
       );
-      int total = 0;
       try {
-        total = await File(localPath).length();
-      } catch (_) {
-        // 取不到大小也继续尝试，进度条退化为不确定态。
-      }
-      final String taskId = transfers.begin(
-        direction: RemoteTransferDirection.upload,
-        name: name,
-        totalBytes: total,
-      );
-      transfers.update(taskId, transferred: 0);
-      try {
-        await _uploadWithResume(
-          session.client,
-          localPath,
-          remotePath,
-          total: total,
-          onProgress: (int bytes) {
-            transfers.update(taskId, transferred: bytes);
-          },
+        await transfers.transfer(
+          client: session.client,
+          direction: RemoteTransferDirection.upload,
+          localPath: localPath,
+          remotePath: remotePath,
+          allowed: () =>
+              ref.mounted && identical(state.session?.client, session.client),
         );
-        transfers.update(taskId, transferred: total);
       } catch (error) {
-        transfers.fail(taskId, describeFailure(error, action: '上传').message);
         if (context.mounted) {
           _toast(
             context,
@@ -302,112 +325,9 @@ class RemoteFilesWorkspace extends Notifier<RemoteFilesWorkspaceState> {
         continue;
       }
     }
-    if (context.mounted) {
+    if (context.mounted && identical(state.session?.client, session.client)) {
       await refresh(context);
     }
-  }
-
-  /// 单次传输的中断重试上限：一次网络抖动就整体失败代价太大，但无限重试
-  /// 会把坏连接变成永远转不完的进度条。
-  static const int _transferAttempts = 3;
-
-  /// 上传，失败后按远端已有字节续传。
-  ///
-  /// 远端支持 stat 时才续传：远端大小小于本地文件时，从该偏移继续写，
-  /// 已传部分不会重来；远端大小已等于文件长度说明上一次其实写完了，
-  /// 直接按成功返回。
-  Future<void> _uploadWithResume(
-    RemoteFileClient client,
-    String localPath,
-    String remotePath, {
-    required int total,
-    required void Function(int bytes) onProgress,
-  }) async {
-    final RemoteTransferResume? resumable = client is RemoteTransferResume
-        ? client as RemoteTransferResume
-        : null;
-    int offset = 0;
-    Object? lastError;
-    for (int attempt = 0; attempt < _transferAttempts; attempt += 1) {
-      try {
-        if (resumable != null) {
-          await resumable.uploadResumable(
-            localPath,
-            remotePath,
-            startOffset: offset,
-            onProgress: onProgress,
-          );
-        } else {
-          await client.upload(localPath, remotePath, onProgress: onProgress);
-        }
-        return;
-      } catch (error) {
-        lastError = error;
-        if (resumable == null) {
-          rethrow;
-        }
-        final int? size = await resumable.remoteSize(remotePath);
-        if (size != null && total > 0 && size >= total) {
-          // 断在最后一包之后：文件其实已经完整。
-          onProgress(total);
-          return;
-        }
-        offset = size ?? 0;
-        if (attempt == _transferAttempts - 1) {
-          break;
-        }
-        await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
-      }
-    }
-    throw lastError ?? const RemoteFileException('上传失败。');
-  }
-
-  /// 下载，失败后从本地已落盘的字节续传。
-  Future<void> _downloadWithResume(
-    RemoteFileClient client,
-    String remotePath,
-    String localPath, {
-    required int total,
-    required void Function(int bytes) onProgress,
-  }) async {
-    final RemoteTransferResume? resumable = client is RemoteTransferResume
-        ? client as RemoteTransferResume
-        : null;
-    Object? lastError;
-    for (int attempt = 0; attempt < _transferAttempts; attempt += 1) {
-      int offset = 0;
-      if (resumable != null) {
-        try {
-          offset = await File(localPath).length();
-        } catch (_) {
-          offset = 0;
-        }
-        if (total > 0 && offset >= total) {
-          onProgress(total);
-          return;
-        }
-      }
-      try {
-        if (resumable != null) {
-          await resumable.downloadResumable(
-            remotePath,
-            localPath,
-            startOffset: offset,
-            onProgress: onProgress,
-          );
-        } else {
-          await client.download(remotePath, localPath, onProgress: onProgress);
-        }
-        return;
-      } catch (error) {
-        lastError = error;
-        if (resumable == null || attempt == _transferAttempts - 1) {
-          break;
-        }
-        await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
-      }
-    }
-    throw lastError ?? const RemoteFileException('下载失败。');
   }
 
   /// 下载：把远端文件存到用户选定的位置。
@@ -427,30 +347,22 @@ class RemoteFilesWorkspace extends Notifier<RemoteFilesWorkspaceState> {
     if (location == null || !context.mounted) {
       return;
     }
-    final RemoteTransfersController transfers = ref.read(
-      remoteTransfersProvider.notifier,
-    );
-    final String taskId = transfers.begin(
-      direction: RemoteTransferDirection.download,
-      name: entry.name,
-      totalBytes: entry.size ?? 0,
-    );
     try {
-      await _downloadWithResume(
-        session.client,
-        remotePath,
-        location.path,
-        total: entry.size ?? 0,
-        onProgress: (int bytes) {
-          transfers.update(taskId, transferred: bytes);
-        },
-      );
-      transfers.update(taskId, transferred: entry.size ?? 0);
+      await ref
+          .read(remoteTransferServiceProvider)
+          .transfer(
+            client: session.client,
+            direction: RemoteTransferDirection.download,
+            localPath: location.path,
+            remotePath: remotePath,
+            size: entry.size,
+            allowed: () =>
+                ref.mounted && identical(state.session?.client, session.client),
+          );
       if (context.mounted) {
         _toast(context, '已下载到 ${location.path}', failed: false);
       }
     } catch (error) {
-      transfers.fail(taskId, describeFailure(error, action: '下载').message);
       if (context.mounted) {
         _toast(
           context,

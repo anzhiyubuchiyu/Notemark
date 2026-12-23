@@ -810,31 +810,31 @@ export class SessionHost {
         }
         break;
       }
-      case 'tool_execution_start': {
-        // Pi 事件的工具名是供应商可接受名；宿主与界面始终用原名。
+      case 'tool_execution_start':
+      case 'tool_execution_end': {
+        if (!run) break;
         const toolName = runtime.originalToolName(event.toolName);
-        run?.emit('event', {
-          toolName,
-          toolCallId: event.toolCallId,
+        const { toolCallId, parentToolCallId } = event;
+        const started = event.type === 'tool_execution_start';
+        const update = started ? {
           toolArguments: safeString(event.args),
           toolStatus: `正在调用工具：${toolName}`,
-          conversationId: runtime.conversationId,
-        });
-        break;
-      }
-      case 'tool_execution_end': {
-        const toolName = runtime.originalToolName(event.toolName);
-        run?.emit('event', {
-          toolName,
-          toolCallId: event.toolCallId,
-          toolResult: textOf(event.result),
+        } : {
+          toolResult: run.terminalReceipts?.get(toolCallId) ?? textOf(event.result),
           elapsedMs: event.durationMs || 0,
-          // 失败与成功分开报状态：界面不会把超时/中止当成正常完成。
-          toolStatus: event.isError === true
-            ? `工具失败：${toolName}`
-            : `工具完成：${toolName}`,
-          conversationId: runtime.conversationId,
-        });
+          toolStatus: event.isError === true ? `工具失败：${toolName}` : `工具完成：${toolName}`,
+        };
+        const activity = { toolName, toolCallId, ...update };
+        if (parentToolCallId && toolName.startsWith('terminal_')) {
+          // Pi 的 nestedCalls 不保留输出，且会按数量和参数长度裁剪。按开始顺序记录完整事件。
+          activity.parentToolCallId = parentToolCallId;
+          const batches = run.terminalBatches ??= new Map();
+          let steps = batches.get(parentToolCallId);
+          if (!steps) batches.set(parentToolCallId, steps = new Map());
+          steps.set(toolCallId, { ...steps.get(toolCallId), ...activity });
+          if (!started) run.terminalReceipts?.delete(toolCallId);
+        }
+        run.emit('event', { ...activity, conversationId: runtime.conversationId });
         break;
       }
       case 'queue_update':
@@ -910,6 +910,19 @@ export class SessionHost {
     const run = runtime.run;
     if (!run) return;
     const payload = fromPi(this.restoreToolNames(runtime, message));
+    if (message.role === 'toolResult') {
+      const receipt = run.terminalReceipts?.get(message.toolCallId);
+      if (receipt) {
+        payload.providerMetadata.terminalReceipt = receipt;
+        run.terminalReceipts.delete(message.toolCallId);
+      }
+      const steps = run.terminalBatches?.get(message.toolCallId);
+      if (steps) {
+        // 只扩充宿主投影，不修改 Pi 消息、脚本返回值或模型工具调用序列。
+        payload.providerMetadata.terminalSteps = [...steps.values()];
+        run.terminalBatches.delete(message.toolCallId);
+      }
+    }
     let isNewInput = false;
     if (message.role === 'user') {
       const text = textOf(message);
@@ -1044,6 +1057,16 @@ export class SessionHost {
     const result = await run.host('tool', {
       id: callId, name, arguments: hostArguments(runtime, name, args), conversationId: runtime.conversationId,
     }, signal);
+    // PTY 原始流供宿主查看。脚本与模型只消费结构化回执，不把清屏前的文本再读一遍。
+    if (name === 'terminal_send' || name === 'terminal_read') {
+      let receipt;
+      try { receipt = JSON.parse(result?.text); } catch { /* 非结构化错误原样返回。 */ }
+      if (typeof receipt?.raw_output === 'string') {
+        (run.terminalReceipts ??= new Map()).set(callId, result.text);
+        delete receipt.raw_output;
+        return { ...result, text: JSON.stringify(receipt) };
+      }
+    }
     return result ?? { text: '' };
   }
 

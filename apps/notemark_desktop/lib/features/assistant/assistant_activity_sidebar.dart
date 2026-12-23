@@ -8,6 +8,7 @@ import 'package:notemark_core/notemark_core.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
 import '../shell/desktop_navigation_controller.dart';
+import '../../shared/sidebar_chrome.dart';
 import '../terminal/terminal_providers.dart';
 import '../terminal/terminal_session.dart';
 import 'assistant_service.dart';
@@ -314,37 +315,63 @@ class _AssistantActivitySidebarState
     final int used = widget.contextTokens;
     final double ratio = budget <= 0 ? 0 : (used / budget).clamp(0, 1);
     return Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Container(
-          height: 40,
+          height: 46,
           padding: const EdgeInsets.only(
             left: AppSpacing.md,
             right: AppSpacing.xs,
           ),
           decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
+            border: Border(
+              bottom: BorderSide(
+                color: scheme.outlineVariant.withValues(alpha: 0.8),
+              ),
+            ),
           ),
           child: Row(
             children: <Widget>[
-              IconTheme(
-                data: IconThemeData(size: 14, color: scheme.onSurfaceVariant),
-                child: const LucideIcon('activity'),
-              ),
-              const SizedBox(width: 8),
+              Container(width: 6, height: 6, color: scheme.primary),
+              const SizedBox(width: AppSpacing.sm),
               Expanded(
-                child: Text(
-                  'AGENT 状态',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.4,
+                child: Text.rich(
+                  TextSpan(
+                    children: <InlineSpan>[
+                      TextSpan(
+                        text: 'AGENT',
+                        style:
+                            PaneChrome.mono(
+                              theme,
+                              size: 9.5,
+                              color: scheme.primary,
+                            ).copyWith(
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 1.8,
+                            ),
+                      ),
+                      TextSpan(
+                        text: ' 状态',
+                        style: PaneChrome.serif(theme, size: 17),
+                      ),
+                    ],
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
+              ),
+              AssistantPanelIconButton(
+                icon: 'x',
+                tooltip: '关闭侧栏',
+                onPressed: widget.onClose,
+                dimension: 24,
+                size: 13,
               ),
             ],
           ),
         ),
-        Expanded(
+        Flexible(
           child: NotemarkScrollbar(
             child: SingleChildScrollView(
               // 侧栏内容是可滚动面板：右侧留出滚动条间距。
@@ -357,6 +384,7 @@ class _AssistantActivitySidebarState
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   _SideSection(
+                    index: '01',
                     title: '环境',
                     children: <Widget>[
                       _SideRow(
@@ -372,75 +400,97 @@ class _AssistantActivitySidebarState
                     ],
                   ),
                   _SideSection(
+                    index: '02',
                     title: '上下文',
                     trailing: AssistantPanelIconButton(
                       icon: 'brain',
                       tooltip: '记忆设置',
                       onPressed: widget.onOpenMemory,
+                      dimension: 22,
+                      size: 12,
                     ),
                     children: <Widget>[
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          12,
-                          AppSpacing.xs,
-                          12,
-                          AppSpacing.sm,
-                        ),
+                        padding: const EdgeInsets.only(top: 2, bottom: 6),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(4),
-                              // 占用变化时进度条平滑过渡、颜色随占用升高变暖，
-                              // 不再瞬时跳变：视觉上更顺。
-                              child: TweenAnimationBuilder<double>(
-                                tween: Tween<double>(end: ratio),
-                                duration: AppMotion.of(
-                                  context,
-                                  AppDuration.normal,
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: <Widget>[
+                                Text(
+                                  _compactTokens(used),
+                                  style: PaneChrome.serif(
+                                    theme,
+                                    size: 30,
+                                    weight: FontWeight.w400,
+                                  ).copyWith(height: 1, letterSpacing: -0.6),
                                 ),
-                                curve: AppDuration.easeStandard,
-                                builder:
-                                    (
-                                      BuildContext context,
-                                      double value,
-                                      Widget? child,
-                                    ) {
-                                      final Color barColor = Color.lerp(
-                                        scheme.primary,
-                                        scheme.error,
-                                        ((value - 0.5) / 0.5).clamp(0.0, 1.0) *
-                                            0.85,
-                                      )!;
-                                      return LinearProgressIndicator(
-                                        minHeight: 4,
-                                        value: value,
-                                        backgroundColor:
-                                            scheme.surfaceContainerHighest,
-                                        valueColor:
-                                            AlwaysStoppedAnimation<Color>(
-                                              barColor,
-                                            ),
-                                      );
-                                    },
+                                const SizedBox(width: 6),
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 3),
+                                  child: Text(
+                                    '/ ${_compactTokens(budget)} tokens',
+                                    style: PaneChrome.mono(theme, size: 9.5),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 9),
+                            // 占用变化时进度条平滑过渡、颜色随占用升高变暖，
+                            // 不再瞬时跳变：视觉上更顺。
+                            TweenAnimationBuilder<double>(
+                              tween: Tween<double>(end: ratio),
+                              duration: AppMotion.of(
+                                context,
+                                AppDuration.normal,
                               ),
+                              curve: AppDuration.easeStandard,
+                              builder:
+                                  (
+                                    BuildContext context,
+                                    double value,
+                                    Widget? child,
+                                  ) {
+                                    final Color barColor = Color.lerp(
+                                      scheme.primary,
+                                      scheme.error,
+                                      ((value - 0.5) / 0.5).clamp(0.0, 1.0) *
+                                          0.85,
+                                    )!;
+                                    return LinearProgressIndicator(
+                                      minHeight: 2,
+                                      value: value,
+                                      backgroundColor: scheme.outlineVariant
+                                          .withValues(alpha: 0.35),
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        barColor,
+                                      ),
+                                    );
+                                  },
                             ),
                             const SizedBox(height: 6),
-                            Text(
-                              '${_compactTokens(used)} / ${_compactTokens(budget)} tokens',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              formatCacheHitRate(
-                                used: used,
-                                cached: widget.cachedTokens,
-                              ),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
+                            Row(
+                              children: <Widget>[
+                                Text(
+                                  'CONTEXT',
+                                  style: PaneChrome.mono(
+                                    theme,
+                                    size: 8.5,
+                                    color: scheme.onSurfaceVariant.withValues(
+                                      alpha: 0.7,
+                                    ),
+                                  ).copyWith(letterSpacing: 1.4),
+                                ),
+                                const Spacer(),
+                                Text(
+                                  formatCacheHitRate(
+                                    used: used,
+                                    cached: widget.cachedTokens,
+                                  ),
+                                  style: PaneChrome.mono(theme, size: 10),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -453,9 +503,19 @@ class _AssistantActivitySidebarState
                     ],
                   ),
                   _SideSection(
+                    index: '03',
                     title: '后台任务',
                     trailing: TextButton(
                       onPressed: widget.onOpenSubAgent,
+                      style: TextButton.styleFrom(
+                        foregroundColor: scheme.primary,
+                        minimumSize: const Size(0, 24),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.xs,
+                        ),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        textStyle: PaneChrome.mono(theme, size: 10),
+                      ),
                       child: const Text('查看'),
                     ),
                     children: <Widget>[
@@ -570,28 +630,31 @@ class _GroupLabel extends StatelessWidget {
         2,
       ),
       child: Text(
-        label,
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
-        ),
+        '— $label',
+        style: PaneChrome.mono(
+          theme,
+          size: 9.5,
+          color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.75),
+        ).copyWith(letterSpacing: 0.6),
       ),
     );
   }
 }
 
-/// 侧栏分组卡片：标题行带折叠箭头，内容用 [NotemarkAnimatedExpand] 展开收起。
+/// 侧栏分组：顶部一条发丝分隔线，标题行由等宽序号、衬线分组名与折叠箭头组成。
 ///
 /// 收起后子件仍挂在树上，展开不需要重建后台任务与上下文进度；
 /// 收起只裁剪可视区域并暂停指针命中，标题与尾部操作保持可用。
 class _SideSection extends StatefulWidget {
   const _SideSection({
+    required this.index,
     required this.title,
     required this.children,
     this.trailing,
   });
 
+  /// 两位序号，例如 `01`；像杂志栏目编号一样提供阅读节奏。
+  final String index;
   final String title;
   final List<Widget> children;
   final Widget? trailing;
@@ -607,41 +670,51 @@ class _SideSectionState extends State<_SideSection> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
-      ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
+          Container(
+            height: 1,
+            color: scheme.outlineVariant.withValues(alpha: 0.55),
+          ),
           Material(
             color: Colors.transparent,
             child: InkWell(
               onTap: () => setState(() => _expanded = !_expanded),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(8)),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 6, 6, 2),
+                padding: const EdgeInsets.fromLTRB(0, 10, 0, 6),
                 child: Row(
                   children: <Widget>[
-                    NotemarkChevron(
-                      expanded: _expanded,
-                      size: 12,
-                      color: scheme.onSurfaceVariant,
+                    Text(
+                      widget.index,
+                      style:
+                          PaneChrome.mono(
+                            theme,
+                            size: 9,
+                            color: scheme.primary,
+                          ).copyWith(
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 1.1,
+                          ),
                     ),
-                    const SizedBox(width: AppSpacing.xxs),
+                    const SizedBox(width: AppSpacing.sm),
                     Expanded(
                       child: Text(
                         widget.title,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: scheme.onSurfaceVariant,
-                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: PaneChrome.serif(theme, size: 14.5),
                       ),
                     ),
                     ?widget.trailing,
+                    const SizedBox(width: AppSpacing.xxs),
+                    NotemarkChevron(
+                      expanded: _expanded,
+                      size: 11,
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
+                    ),
                   ],
                 ),
               ),
@@ -649,9 +722,12 @@ class _SideSectionState extends State<_SideSection> {
           ),
           NotemarkAnimatedExpand(
             expanded: _expanded,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[...widget.children, const SizedBox(height: 4)],
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: widget.children,
+              ),
             ),
           ),
         ],
@@ -703,18 +779,18 @@ class _SideRow extends StatelessWidget {
       )!;
       return DecoratedBox(
         decoration: BoxDecoration(
-          color: scheme.primary.withValues(alpha: 0.08 * hover + 0.05 * press),
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          color: scheme.primary.withValues(alpha: 0.06 * hover + 0.04 * press),
+          borderRadius: BorderRadius.circular(AppRadius.xs),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.xs + 2,
+            horizontal: AppSpacing.xs,
+            vertical: 4,
           ),
           child: Row(
             children: <Widget>[
               IconTheme(
-                data: IconThemeData(size: 13, color: accent),
+                data: IconThemeData(size: 12, color: accent),
                 child: LucideIcon(icon),
               ),
               const SizedBox(width: AppSpacing.sm),
@@ -723,9 +799,11 @@ class _SideRow extends StatelessWidget {
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: tappable ? labelColor : null,
-                    fontWeight: tappable ? FontWeight.w500 : null,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 12,
+                    height: 1.35,
+                    color: tappable ? labelColor : scheme.onSurface,
+                    fontWeight: tappable ? FontWeight.w500 : FontWeight.w400,
                   ),
                 ),
               ),
@@ -736,9 +814,7 @@ class _SideRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.right,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
+                  style: PaneChrome.mono(theme, size: 10.5),
                 ),
               ),
               if (tappable) ...<Widget>[

@@ -11,7 +11,7 @@
 - Pi 内置工具负责文件和命令操作，包括 `read`、`write`、`edit`、`grep`、`find`、`ls`、`bash`、`powershell`。它们使用本轮解析出的工作目录。
 - 宿主工具负责 Pi 无法覆盖的领域对象：SQLite 内容、待办、标签、链接、记忆、技能、附件元数据与子代理。
 - 读写类工具必须先经过 `AssistantPermissionGate`；UI 修改还要求读取令牌。
-- 子代理和团队成员自动继承主代理当前的执行模式、写入、数据域、记忆权限和可派工具，无需在任务中单独授权。运行中撤权即时生效，新增权限从下一轮开始生效。只有主代理能继续派发、等待或中断代理、向用户提问、建队、切换团队调度，以及使用 `terminal_*`、`job_*`。团队成员可查看共同目标、登记任务、认领和提交自己的任务。共同目标由负责人更新。
+- 子代理和团队成员自动继承主代理当前的执行模式、写入、数据域、记忆权限和可派工具，无需在任务中单独授权。运行中撤权即时生效，新增权限从下一轮开始生效。只有主代理能继续派发、等待或中断代理、向用户提问、建队、切换团队调度，以及使用 `terminal_*`、`remote_file`、`job_*`。团队成员可查看共同目标、登记任务、认领和提交自己的任务。共同目标由负责人更新。
 - 工具描述要写明调用后果与终态：必带的快照令牌、分页上限、失败是否可重试、返回结构是 JSON 还是纯文本。模型看到「重试无效」就不会空转，看到「须带 snapshot_token」就不会先写后读。
 
 ## Pi 与宿主的边界
@@ -60,7 +60,7 @@ Pi 报文的 `diagnostics` 以 `runId`、`sequence` 和 `requestId` 关联每次
 
 ## 工具清单
 
-NoteMark 的 65 个内置函数由 `desktopToolSpecs` 定义。每个入口只属于一种授权，`action` 选择同组操作。内置函数页保存个人开关，权限面板按当前配置显示可用数量和限制原因。Pi 自带工具、用户配置的 MCP 和内置项目查询工具单独管理。
+NoteMark 的 66 个内置函数由 `desktopToolSpecs` 定义。`action` 选择同组操作，执行时按具体动作检查权限。内置函数页保存个人开关，权限面板按当前配置显示可用数量和限制原因。Pi 自带工具、用户配置的 MCP 和内置项目查询工具单独管理。
 
 项目认知工具使用 `codebase_` 前缀。用 `codebase_get_architecture` 了解结构，`codebase_search_graph` 查找符号，`codebase_trace_path` 跟踪调用，`codebase_detect_changes` 查看改动影响。宿主绑定项目、启动后台索引并核对索引目录。模型只能发起当前项目的查询。索引建立中或不可用时，可以直接核对源码。
 
@@ -180,7 +180,7 @@ NoteMark 的 65 个内置函数由 `desktopToolSpecs` 定义。每个入口只�
 需要 stdin、TUI、REPL 或跨命令保留 shell 状态时使用持久终端。短的非交互命令直接执行，耗时命令用 `job_start` 启动并用 `job_output` 核对输出和退出码。
 
 - `terminal_open` 可打开本机 `powershell`、`cmd`、`wsl` 或已保存的 SSH 主机。把返回的 `session_id` 作为后续调用的 `sessionId`。本机终端受工作区权限约束，SSH 还要求「远程」许可和主机开启「允许 AI 访问」。AI 新建的本机终端默认设置 `GIT_PAGER=cat`。用户手工创建的终端保留原设置。子代理不可使用这组工具。
-- `terminal_read` 用 `list` 列出本对话关联的终端，用 `screen` 读屏。`count` 默认 40 行，范围 1–200，`offset` 从最新行起算。保持相同的 `count` 并把上次的 `screen_cursor` 传给 `since`，可按 `screen_mode` 区分新增行（`append`）、无变化（`unchanged`）和完整窗口（`full`）。翻页不覆盖尾屏游标。重绘导致前后内容无法对齐、尺寸变化、备用屏幕或游标失效时返回完整窗口。
+- `terminal_read` 用 `list` 列出本工作空间和本对话关联的终端。开启「远程」后，`saved_hosts` 同时列出允许 AI 访问的 SSH 主机 ID、名称、地址和端口。没有运行中终端时也可查询。`terminal_open` 的 `host` 可填此处的 ID。用 `screen` 读屏。`count` 默认 40 行，范围 1–200，`offset` 从最新行起算。保持相同的 `count` 并把上次的 `screen_cursor` 传给 `since`，可按 `screen_mode` 区分新增行（`append`）、无变化（`unchanged`）和完整窗口（`full`）。翻页不覆盖尾屏游标。重绘导致前后内容无法对齐、尺寸变化、备用屏幕或游标失效时返回完整窗口。
 - `terminal_send` 默认追加回车，`submit: false` 仅写入指定文本。完整发送后约 500 毫秒回读，不接受 `timeout`。`input_sent: true` 表示后端接收了全部输入字节，管道模式只确认输入已进入写入队列。如果 `input_sent: false` 且 `input_partial: true`，请先检查屏幕和输入行，避免重复发送。`command_status: unknown` 表示单条命令的结果仍待确认。`status`、`exit_code` 描述终端进程。屏幕静默不能证明命令已完成，遇到分页器或交互程序时先确认已返回 shell。
 - 读屏时可查看 `can_send`、`columns`、`rows` 和 `alternate_screen`。SSH 额外返回 `reconnect_state` 和 `reconnect_attempt`，重连期间不可输入。
 
@@ -193,6 +193,15 @@ NoteMark 的 65 个内置函数由 `desktopToolSpecs` 定义。每个入口只�
 只读查看时，终端保持原有行列数，窗口较窄时可横向滚动。接管后终端适应当前窗口，保留已发出的输入和正在运行的程序。助手侧栏在接管后只提供「断开 AI 关联」。接管和断开会提示正在运行的模型暂停相关操作，等待中的打开或发送回执不再附带屏幕。停止生成会保留终端，并暂停终端退出唤醒，直到用户再次发送或恢复队列。
 
 工具：`terminal_close`, `terminal_open`, `terminal_read`, `terminal_send`
+
+### 远程文件
+
+终端的 SSH 主机自动显示在远程文件的已保存连接中。SSH 工具栏的「远程文件」打开对应主机，重复打开相同连接时保留当前目录。派生连接由 SSH 连接管理维护，沿用同一口令、指定私钥和主机信任记录。独立保存的 SFTP、FTP、SMB 连接各自管理。
+
+`remote_file` 使用 `terminal_read` 的 `list` 结果中的主机 ID 作为 `hostId`，只接受已允许 AI 访问的 SSH 主机。后台 SFTP 使用单独的客户端，首次使用前由用户在终端或远程文件中核验指纹。后台认证需要已保存的密码或显式指定的可用私钥。
+
+- `list` 按 `remotePath` 列出目录，默认家目录。用 `count` 和 `offset` 分页，每页默认 100 项，最多 200 项。存在下一页时返回 `next_offset`。
+- `upload` 和 `download` 均要求工作区写入权限，默认档和编辑档需逐次确认。`remotePath` 包含文件名，`localPath` 是当前工作目录中的相对路径。目标文件必须不存在。下载可传 `sha256` 校验，失败会清理未完成的本地文件。
 
 ### 后台任务
 

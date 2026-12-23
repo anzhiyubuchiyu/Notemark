@@ -358,12 +358,14 @@ class DesktopToolExecutor implements AssistantToolExecutor {
       return _denied(dataAccess);
     }
     final isMcp = request.name.startsWith('mcp.');
+    final remoteFile = request.name == 'remote_file';
+    final mutating = isMcp || (spec?.mutates(request) ?? false);
     PermissionDecision decide(AssistantPermissionMode permissionMode) =>
         permissionGate.decide(
           toolName: request.name,
           mode: permissionMode,
           allowWrites: allowWrites,
-          isMutating: isMcp || (spec?.mutating ?? false),
+          isMutating: mutating,
           allowRuntimeMemory: allowRuntimeMemory,
           allowTeam: allowTeam,
           dataPermissions: dataPermissions,
@@ -378,7 +380,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
           : '未授权：当前执行模式（${mode.wireName}）不允许该操作。';
       return toolFailure('permission_denied', reason);
     }
-    if (live != null && spec?.unavailableReason(live) != null) {
+    if (live != null && spec?.unavailableReason(live, call: request) != null) {
       return _unauthorized;
     }
     final AssistantToolCall call;
@@ -464,17 +466,20 @@ class DesktopToolExecutor implements AssistantToolExecutor {
     bool remoteAllowed() =>
         dataPermissions.remote &&
         (currentConfig?.call().dataPermissions.remote ?? true);
+    final terminal = terminalAssistantToolNames.contains(call.name);
     bool needsRemote = false;
-    if (terminalAssistantToolNames.contains(call.name)) {
+    if (terminal || remoteFile) {
       needsRemote = switch (call.name) {
         'terminal_open' =>
           '${call.arguments['kind'] ?? 'powershell'}'.trim() == 'ssh',
         'terminal_list' => false,
+        'remote_file' => true,
         _ =>
           uiToolBridge?.terminalRequiresRemote(
                 '${call.arguments['sessionId'] ?? call.arguments['session_id'] ?? ''}'
                     .trim(),
                 conversationId: conversationId ?? '',
+                spaceId: spaceId,
               ) ??
               false,
       };
@@ -487,6 +492,7 @@ class DesktopToolExecutor implements AssistantToolExecutor {
         });
       }
     }
+    bool confirmed = false;
     if (decision == PermissionDecision.requireConfirmation ||
         (spec != null &&
             live != null &&
@@ -498,8 +504,10 @@ class DesktopToolExecutor implements AssistantToolExecutor {
       if (!approved) {
         return toolFailure('confirmation_denied', '未获用户授权，操作未执行。');
       }
+      confirmed = true;
       final latest = currentConfig?.call();
-      if ((latest != null && spec?.unavailableReason(latest) != null) ||
+      if ((latest != null &&
+              spec?.unavailableReason(latest, call: request) != null) ||
           (needsRemote && !remoteAllowed())) {
         return _unauthorized;
       }
@@ -535,15 +543,25 @@ class DesktopToolExecutor implements AssistantToolExecutor {
         return toolFailure('invalid_arguments', error.message);
       }
     }
-    if (terminalAssistantToolNames.contains(call.name)) {
+    if (terminal || remoteFile) {
       final AssistantUiToolBridge? bridge = uiToolBridge;
       if (bridge == null) {
         return jsonEncode(<String, dynamic>{
           'ok': false,
-          'error': '当前窗口未连接终端。',
+          'error': remoteFile ? '当前窗口未连接远程文件服务。' : '当前窗口未连接终端。',
         });
       }
       final String owner = conversationId ?? '';
+      bool stillAllowed() {
+        final config = currentConfig?.call();
+        return waitCancellation?.isCancelled != true &&
+            (!needsRemote || remoteAllowed()) &&
+            (config == null ||
+                (spec?.unavailableReason(config, call: request) == null &&
+                    (confirmed ||
+                        decide(config.mode) == PermissionDecision.allow)));
+      }
+
       try {
         final Map<String, dynamic> result = switch (call.name) {
           'terminal_open' => await bridge.openTerminal(
@@ -552,30 +570,41 @@ class DesktopToolExecutor implements AssistantToolExecutor {
             conversationId: owner,
             workspaceDirectory: workspaceDirectory ?? '',
           ),
+          'remote_file' => await bridge.remoteFile(
+            call.arguments,
+            spaceId: spaceId,
+            conversationId: owner,
+            workspaceDirectory: workspaceDirectory ?? '',
+            allowed: stillAllowed,
+          ),
           'terminal_read' => await bridge.readTerminal(
             call.arguments,
             conversationId: owner,
+            spaceId: spaceId,
           ),
           'terminal_send' => await bridge.sendTerminalInput(
             call.arguments,
             conversationId: owner,
+            spaceId: spaceId,
+            allowed: stillAllowed,
           ),
           'terminal_close' => await bridge.closeTerminal(
             call.arguments,
             conversationId: owner,
+            spaceId: spaceId,
           ),
           _ => await bridge.listTerminals(
             call.arguments,
+            includeSavedHosts: remoteAllowed(),
             conversationId: owner,
+            spaceId: spaceId,
           ),
         };
-        if (call.name == 'terminal_list' &&
-            !remoteAllowed() &&
-            result['terminals'] is List) {
+        if (call.name == 'terminal_list' && !remoteAllowed()) {
           return jsonEncode({
-            ...result,
+            'ok': result['ok'],
             'terminals': [
-              for (final row in result['terminals'] as List)
+              for (final row in result['terminals'] as List? ?? const [])
                 if (row is Map && row['kind'] != 'ssh' && row['host'] == null)
                   row,
             ],
@@ -583,6 +612,9 @@ class DesktopToolExecutor implements AssistantToolExecutor {
         }
         return jsonEncode(result);
       } catch (error) {
+        if (remoteFile) {
+          return toolFailure('remote_file_failed', '远程文件操作未完成，请检查连接和文件路径。');
+        }
         return jsonEncode(<String, dynamic>{'ok': false, 'error': '$error'});
       }
     }

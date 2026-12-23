@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
 import '../../shared/hover_action.dart';
+import '../terminal/terminal_launch.dart';
+import '../terminal/terminal_providers.dart';
 import 'remote_connection.dart';
 import 'remote_connection_type_menu.dart';
 import 'remote_files_launch.dart';
@@ -41,8 +43,28 @@ class _RemoteFilesNavigationPaneState
       RemoteFilesLaunch.connectSaved(context, ref, connection);
 
   /// 打开连接管理对话框并定位到这条已保存连接。
-  Future<void> _edit(RemoteConnection connection) =>
-      RemoteFilesLaunch.openDialog(context, ref, initialConnection: connection);
+  Future<void> _edit(RemoteConnection connection) async {
+    if (!connection.fromSsh) {
+      await RemoteFilesLaunch.openDialog(
+        context,
+        ref,
+        initialConnection: connection,
+      );
+      return;
+    }
+    final host = ref
+        .read(sshHostsProvider)
+        .value
+        ?.where((h) => h.id == connection.id)
+        .firstOrNull;
+    if (host == null) return;
+    final session = await TerminalLaunch.openSsh(
+      context,
+      ref,
+      initialHost: host,
+    );
+    if (mounted && session != null) TerminalLaunch.openWorkspace(context);
+  }
 
   Future<void> _delete(RemoteConnection connection) async {
     final bool? confirmed = await showNotemarkDialog<bool>(
@@ -69,7 +91,7 @@ class _RemoteFilesNavigationPaneState
     final RemoteFilesWorkspaceState workspace = ref.read(
       remoteFilesWorkspaceProvider,
     );
-    if (workspace.session?.connection.id == connection.id) {
+    if (workspace.session?.connection.sourceKey == connection.sourceKey) {
       await ref.read(remoteFilesWorkspaceProvider.notifier).disconnect();
     }
     await ref.read(remoteTrustStoreProvider).clear(connection.id);
@@ -84,9 +106,7 @@ class _RemoteFilesNavigationPaneState
     final RemoteFilesWorkspaceState workspace = ref.watch(
       remoteFilesWorkspaceProvider,
     );
-    final List<RemoteConnection> connections =
-        ref.watch(remoteConnectionsProvider).value ??
-        const <RemoteConnection>[];
+    final connections = ref.watch(savedFileConnectionsProvider);
     return RemoteFilesSessionList(
       active: workspace.session?.connection,
       connecting: workspace.connecting,
@@ -200,7 +220,7 @@ class _RemoteFilesSessionListState extends State<RemoteFilesSessionList> {
           Divider(height: 1, color: context.surfaces.line),
           _SavedConnectionSection(
             connections: widget.savedConnections,
-            activeId: active?.id,
+            activeId: active?.sourceKey,
             onConnect: widget.onConnect,
             onEdit: widget.onEdit,
             onDelete: widget.onDelete,
@@ -427,12 +447,12 @@ class _SavedConnectionSectionState extends State<_SavedConnectionSection> {
                 final RemoteConnection connection = connections[index];
                 return _SavedConnectionRow(
                   connection: connection,
-                  selected: connection.id == widget.activeId,
+                  selected: connection.sourceKey == widget.activeId,
                   onTap: () => widget.onConnect(connection),
                   onEdit: widget.onEdit == null
                       ? null
                       : () => widget.onEdit!(connection),
-                  onDelete: widget.onDelete == null
+                  onDelete: widget.onDelete == null || connection.fromSsh
                       ? null
                       : () => widget.onDelete!(connection),
                 );
@@ -508,7 +528,9 @@ class _SavedConnectionRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      connection.summary,
+                      connection.fromSsh
+                          ? 'SSH · ${connection.summary}'
+                          : connection.summary,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelSmall?.copyWith(
@@ -528,7 +550,7 @@ class _SavedConnectionRow extends StatelessWidget {
                     if (onEdit != null)
                       HoverAction(
                         visible: hover > 0.35,
-                        tooltip: '编辑连接',
+                        tooltip: connection.fromSsh ? '管理 SSH 主机' : '编辑连接',
                         icon: 'pencil',
                         onPressed: onEdit!,
                       ),

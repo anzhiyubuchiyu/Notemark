@@ -72,9 +72,9 @@ class AssistantTimelineEntry {
     this.running = false,
     this.images = const [],
   }) : kind = AssistantTimelineEntryKind.tool,
-      text = '',
-      reasoning = '',
-      message = null;
+       text = '',
+       reasoning = '',
+       message = null;
 
   /// 运行中到达的一条会话消息：正文、附件与到达时刻都在 [message] 里。
   ///
@@ -394,8 +394,7 @@ class _AssistantReplyBody extends StatelessWidget {
 String assistantMessageIdentity(AssistantMessage message) {
   final String content = message.content;
   final String agent = message.agentName;
-  final String pending =
-      message.providerMetadata['steerPendingId'] is String
+  final String pending = message.providerMetadata['steerPendingId'] is String
       ? message.providerMetadata['steerPendingId'] as String
       : '';
   return <Object?>[
@@ -467,7 +466,7 @@ List<AssistantTimelineEntry> messageTimelineEntries(
     AssistantTimelineEntry.thinking(message.reasoning),
   if (assistantHasContent(message.content))
     AssistantTimelineEntry.text(message.content),
-  for (final AssistantToolCall call in message.toolCalls)
+  for (final AssistantToolCall call in message.toolCalls) ...[
     AssistantTimelineEntry.tool(
       AssistantActivity(
         toolName: call.name,
@@ -481,6 +480,11 @@ List<AssistantTimelineEntry> messageTimelineEntries(
             : '已完成',
       ),
     ),
+    for (final step in AssistantActivity.terminalSteps(
+      message.providerMetadata['terminalSteps'],
+    ))
+      if (step.parentToolCallId == call.id) AssistantTimelineEntry.tool(step),
+  ],
 ];
 
 /// 按时间顺序渲染正文与分析块；消息视图与流式气泡共用。
@@ -1194,8 +1198,8 @@ class _AssistantStreamingBubbleState extends State<AssistantStreamingBubble>
             }
             _wasRetrying = value.retrying;
             // 重试窗口内沿用回退前的完整内容以保持高度；窗口结束立即恢复。
-            final bool holdingForRetry = value.retrying &&
-                _beforeRetrySnapshot != null;
+            final bool holdingForRetry =
+                value.retrying && _beforeRetrySnapshot != null;
             if (!value.retrying) {
               _rendered = value;
             }

@@ -219,6 +219,16 @@ class _GlyphCache {
 
   void paint(Canvas canvas, String glyph, TextStyle style, Rect slot) {
     if (glyph == ' ' && style.decoration == TextDecoration.none) return;
+    // 块元素（█、▀、▄、▌、▐ 等）按单元格几何直接铺满，不交给字体绘制。
+    // 字体的大块字形通常带侧边距，逐字绘制会在相邻单元格之间留下细缝；
+    // 原生终端会把它们画成连续色块。
+    final int? rune = glyph.runes.length == 1 ? glyph.runes.first : null;
+    final Color? color = style.color;
+    if (rune != null &&
+        color != null &&
+        _paintBlockElement(canvas, rune, color, slot)) {
+      return;
+    }
     final painter = _layout(glyph, style);
     final double y = slot.top + (slot.height - painter.height) / 2;
     if (painter.width > slot.width + 0.01 ||
@@ -235,6 +245,174 @@ class _GlyphCache {
       painter.paint(canvas, Offset(slot.center.dx - painter.width / 2, y));
     }
   }
+
+  /// 绘制 Unicode 块元素。返回 false 表示该字形不是块元素，继续走字体渲染。
+  bool _paintBlockElement(Canvas canvas, int rune, Color color, Rect slot) {
+    // 关闭抗锯齿：相邻单元格的色块在分数像素边界上叠加时不会因半透明边缘
+    // 叠出灰色细缝。
+    final Paint paint = Paint()
+      ..color = color
+      ..isAntiAlias = false;
+    Rect rect;
+    switch (rune) {
+      case 0x2588: // FULL BLOCK
+        canvas.drawRect(slot, paint);
+        return true;
+      case 0x2580: // UPPER HALF BLOCK
+        rect = Rect.fromLTWH(slot.left, slot.top, slot.width, slot.height / 2);
+        break;
+      case 0x2584: // LOWER HALF BLOCK
+        rect = Rect.fromLTWH(
+          slot.left,
+          slot.top + slot.height / 2,
+          slot.width,
+          slot.height / 2,
+        );
+        break;
+      case 0x258C: // LEFT HALF BLOCK
+        rect = Rect.fromLTWH(slot.left, slot.top, slot.width / 2, slot.height);
+        break;
+      case 0x2590: // RIGHT HALF BLOCK
+        rect = Rect.fromLTWH(
+          slot.left + slot.width / 2,
+          slot.top,
+          slot.width / 2,
+          slot.height,
+        );
+        break;
+      case 0x2594: // UPPER ONE EIGHTH BLOCK
+        rect = Rect.fromLTWH(slot.left, slot.top, slot.width, slot.height / 8);
+        break;
+      case 0x2595: // RIGHT ONE EIGHTH BLOCK
+        rect = Rect.fromLTWH(
+          slot.left + slot.width * 7 / 8,
+          slot.top,
+          slot.width / 8,
+          slot.height,
+        );
+        break;
+      case 0x2596: // QUADRANT LOWER LEFT
+        _paintQuadrants(canvas, paint, slot, lowerLeft: true);
+        return true;
+      case 0x2597: // QUADRANT LOWER RIGHT
+        _paintQuadrants(canvas, paint, slot, lowerRight: true);
+        return true;
+      case 0x2598: // QUADRANT UPPER LEFT
+        _paintQuadrants(canvas, paint, slot, upperLeft: true);
+        return true;
+      case 0x2599: // QUADRANT UPPER LEFT AND LOWER LEFT AND LOWER RIGHT
+        _paintQuadrants(
+          canvas,
+          paint,
+          slot,
+          upperLeft: true,
+          lowerLeft: true,
+          lowerRight: true,
+        );
+        return true;
+      case 0x259A: // QUADRANT UPPER LEFT AND LOWER RIGHT
+        _paintQuadrants(canvas, paint, slot, upperLeft: true, lowerRight: true);
+        return true;
+      case 0x259B: // QUADRANT UPPER LEFT AND UPPER RIGHT AND LOWER LEFT
+        _paintQuadrants(
+          canvas,
+          paint,
+          slot,
+          upperLeft: true,
+          upperRight: true,
+          lowerLeft: true,
+        );
+        return true;
+      case 0x259C: // QUADRANT UPPER LEFT AND UPPER RIGHT AND LOWER RIGHT
+        _paintQuadrants(
+          canvas,
+          paint,
+          slot,
+          upperLeft: true,
+          upperRight: true,
+          lowerRight: true,
+        );
+        return true;
+      case 0x259D: // QUADRANT UPPER RIGHT
+        _paintQuadrants(canvas, paint, slot, upperRight: true);
+        return true;
+      case 0x259E: // QUADRANT UPPER RIGHT AND LOWER LEFT
+        _paintQuadrants(canvas, paint, slot, upperRight: true, lowerLeft: true);
+        return true;
+      case 0x259F: // QUADRANT UPPER RIGHT AND LOWER LEFT AND LOWER RIGHT
+        _paintQuadrants(
+          canvas,
+          paint,
+          slot,
+          upperRight: true,
+          lowerLeft: true,
+          lowerRight: true,
+        );
+        return true;
+      default:
+        if (rune >= 0x2581 && rune <= 0x2587) {
+          // LOWER ONE EIGHTH ... SEVEN EIGHTHS BLOCK
+          final double height = slot.height * (rune - 0x2580) / 8;
+          rect = Rect.fromLTWH(
+            slot.left,
+            slot.top + slot.height - height,
+            slot.width,
+            height,
+          );
+        } else if (rune >= 0x2589 && rune <= 0x258F) {
+          // LEFT SEVEN EIGHTHS ... ONE EIGHTH BLOCK
+          final double width = slot.width * (0x2590 - rune) / 8;
+          rect = Rect.fromLTWH(slot.left, slot.top, width, slot.height);
+        } else {
+          return false;
+        }
+    }
+    canvas.drawRect(rect, paint);
+    return true;
+  }
+
+  /// 象限块（U+2596–U+259F）按单元格四等分绘制，与相邻块元素共用边界。
+  void _paintQuadrants(
+    Canvas canvas,
+    Paint paint,
+    Rect slot, {
+    bool upperLeft = false,
+    bool upperRight = false,
+    bool lowerLeft = false,
+    bool lowerRight = false,
+  }) {
+    final double halfWidth = slot.width / 2;
+    final double halfHeight = slot.height / 2;
+    if (upperLeft) {
+      canvas.drawRect(
+        Rect.fromLTWH(slot.left, slot.top, halfWidth, halfHeight),
+        paint,
+      );
+    }
+    if (upperRight) {
+      canvas.drawRect(
+        Rect.fromLTWH(slot.left + halfWidth, slot.top, halfWidth, halfHeight),
+        paint,
+      );
+    }
+    if (lowerLeft) {
+      canvas.drawRect(
+        Rect.fromLTWH(slot.left, slot.top + halfHeight, halfWidth, halfHeight),
+        paint,
+      );
+    }
+    if (lowerRight) {
+      canvas.drawRect(
+        Rect.fromLTWH(
+          slot.left + halfWidth,
+          slot.top + halfHeight,
+          halfWidth,
+          halfHeight,
+        ),
+        paint,
+      );
+    }
+  }
 }
 
 class _RowPainter extends CustomPainter {
@@ -247,7 +425,8 @@ class _RowPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final palette = glyphs.palette;
     final width = glyphs.metrics.cellWidth;
-    final paint = Paint();
+    // 单元格底色直接铺满整格；关闭抗锯齿，避免相邻色块在分数像素边界叠出细缝。
+    final paint = Paint()..isAntiAlias = false;
     (int, int, int)? last;
     late TextStyle style;
     Color? background;

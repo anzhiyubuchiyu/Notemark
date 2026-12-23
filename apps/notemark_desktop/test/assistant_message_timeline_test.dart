@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_desktop/app/app_text_scale.dart';
 import 'package:notemark_desktop/features/assistant/assistant_message_view.dart';
+import 'package:notemark_desktop/features/assistant/assistant_transcript_view.dart';
 import 'package:notemark_richtext/notemark_richtext.dart';
 
 /// 对话消息区按真实发生顺序排列正文与分析块：正文先于其后的工具调用。
@@ -47,6 +48,93 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining(label), findsNWidgets(2));
     expect(find.textContaining('输入未发送'), findsOneWidget);
+  });
+
+  testWidgets('批处理默认展开每条终端命令、输出和状态，折叠再打开仍完整', (tester) async {
+    const reply = AssistantMessage(
+      role: AssistantRole.assistant,
+      content: '',
+      createdMs: 1,
+      toolCalls: [
+        AssistantToolCall(id: 'batch', name: 'codemode', argumentsJson: '{}'),
+      ],
+    );
+    const result = AssistantMessage(
+      role: AssistantRole.tool,
+      content: 'ok',
+      toolCallId: 'batch',
+      providerMetadata: {
+        'terminalSteps': [
+          {
+            'parentToolCallId': 'batch',
+            'toolCallId': 'batch/1',
+            'toolName': 'terminal_send',
+            'toolArguments': '{"sessionId":"s1","text":"echo one"}',
+            'toolResult': '{"input_sent":true,"screen":"one"}',
+            'toolStatus': '工具完成：terminal_send',
+          },
+          {
+            'parentToolCallId': 'batch',
+            'toolCallId': 'batch/2',
+            'toolName': 'terminal_send',
+            'toolArguments': '{"sessionId":"s1","text":"echo two"}',
+            'toolResult': '{"input_sent":false,"error":"拒绝写入"}',
+            'toolStatus': '工具完成：terminal_send',
+          },
+        ],
+      },
+    );
+    final AssistantMessage projected = assistantMessagesWithTerminalSteps([
+      reply,
+      result,
+    ]).first;
+    final history = messageTimelineEntries(projected, {'batch': 'ok'});
+    expect(history.map((e) => e.activity!.toolCallId), [
+      'batch',
+      'batch/1',
+      'batch/2',
+    ]);
+    await tester.pumpWidget(host(AssistantTimelineView(entries: history)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('echo one'), findsAtLeastNWidgets(1));
+    expect(find.textContaining('echo two'), findsAtLeastNWidgets(1));
+    expect(find.textContaining('输入已发送 · 命令结果未确认'), findsOneWidget);
+    expect(find.textContaining('输入未发送'), findsOneWidget);
+    expect(find.textContaining('拒绝写入'), findsOneWidget);
+    final batch = find.textContaining('终端批次 · 2');
+    await tester.tap(batch);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('echo one'), findsNothing);
+    await tester.tap(batch);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('echo one'), findsAtLeastNWidgets(1));
+    await tester.tap(find.text('已调用工具'));
+    await tester.pumpAndSettle();
+    expect(batch, findsNothing);
+  });
+
+  testWidgets('连续追加 50 个分块不把分析区撑成 50 屏，仍能翻到末条', (tester) async {
+    final entries = [
+      for (int i = 1; i <= 50; i++)
+        AssistantTimelineEntry.tool(
+          AssistantActivity(
+            toolCallId: 'batch/$i',
+            toolName: 'terminal_send',
+            parentToolCallId: 'batch',
+            argumentsJson: '{"text":"part $i"}',
+            status: '输入已发送 · 命令结果未确认',
+            result: 'chunk $i ${'A' * 2500}',
+          ),
+        ),
+    ];
+    await tester.pumpWidget(host(AssistantTimelineView(entries: entries)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('终端批次 · 50'), findsOneWidget);
+    expect(find.textContaining('chunk ').evaluate().length, lessThan(10));
+    final list = tester.widget<ListView>(find.byType(ListView));
+    list.controller!.jumpTo(list.controller!.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('chunk 50 '), findsOneWidget);
   });
 
   testWidgets('已保存回复先显示正文，再显示本次响应的分析块', (WidgetTester tester) async {

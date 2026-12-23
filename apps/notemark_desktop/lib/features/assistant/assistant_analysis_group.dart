@@ -10,6 +10,8 @@ import '../../app/app_text_scale.dart';
 import 'assistant_message_images.dart';
 import 'assistant_message_view.dart';
 
+part 'assistant_terminal_batch.dart';
+
 /// 时间线分块：连续的思考与工具调用合并成「分析」块，助手正文独立成块，
 /// 运行中到达的会话消息（引导、代理消息、提问回答）单独成块。
 ///
@@ -350,7 +352,7 @@ class _AssistantAnalysisExpansionHostState
 
 /// 「分析」折叠块：透明的一行折叠头，展开后逐行展示思考与工具步骤。
 ///
-/// 出现时默认折叠；用户手动展开后保持其选择，不再随运行状态或数据更新
+/// 含终端批次的分析块默认展开；手动切换后保持用户选择。
 /// 收起。运行中的块在展开内容末尾显示用时。
 class AssistantAnalysisBlock extends StatefulWidget {
   const AssistantAnalysisBlock({
@@ -391,7 +393,7 @@ class _AssistantAnalysisBlockState extends State<AssistantAnalysisBlock> {
   AssistantAnalysisExpansion? _expansion;
 
   /// 块内的展开状态：只在不处于会话作用域时使用（子代理详情等独立用法）。
-  bool _localExpanded = false;
+  bool? _localExpanded;
 
   /// 只有用户手动展开才播展开过渡：默认折叠直接以终态布局出现。
   bool _animateOpen = false;
@@ -401,7 +403,10 @@ class _AssistantAnalysisBlockState extends State<AssistantAnalysisBlock> {
   final ValueNotifier<int> _elapsedSeconds = ValueNotifier<int>(0);
   final List<_AssistantAnalysisStep> _rows = <_AssistantAnalysisStep>[];
 
-  bool get _expanded => _expansion?.expandedOf(_blockKey) ?? _localExpanded;
+  bool get _expanded =>
+      _expansion?.expandedOf(_blockKey) ??
+      _localExpanded ??
+      widget.steps.any((step) => step.activity?.isTerminalStep == true);
 
   /// 本块在会话级展开状态表里的标识。
   String get _blockKey =>
@@ -460,6 +465,24 @@ class _AssistantAnalysisBlockState extends State<AssistantAnalysisBlock> {
     for (int i = 0; i < widget.steps.length; i++) {
       final AssistantTimelineEntry entry = widget.steps[i];
       if (!entry.isThinking && entry.activity == null) continue;
+      if (entry.activity?.isTerminalStep == true) {
+        final start = i;
+        final parent = entry.activity!.parentToolCallId;
+        while (i + 1 < widget.steps.length &&
+            widget.steps[i + 1].activity?.parentToolCallId == parent &&
+            widget.steps[i + 1].activity?.isTerminalStep == true) {
+          i++;
+        }
+        final key = '$blockKey#terminal:$parent:$start';
+        rows.add(
+          _TerminalBatch(
+            key: ValueKey(key),
+            batchKey: key,
+            steps: widget.steps.sublist(start, i + 1),
+          ),
+        );
+        continue;
+      }
       final _AssistantAnalysisStep? old = slot < _rows.length
           ? _rows[slot]
           : null;
@@ -649,6 +672,7 @@ class _AssistantAnalysisStep extends StatefulWidget {
     required this.entry,
     required this.stepKey,
     this.bodyStyle,
+    this.batchIndex,
   });
 
   final AssistantTimelineEntry entry;
@@ -658,6 +682,7 @@ class _AssistantAnalysisStep extends StatefulWidget {
 
   /// 思考正文的字号来源，与消息正文保持一致。
   final TextStyle? bodyStyle;
+  final int? batchIndex;
 
   @override
   State<_AssistantAnalysisStep> createState() => _AssistantAnalysisStepState();
@@ -666,7 +691,7 @@ class _AssistantAnalysisStep extends StatefulWidget {
 class _AssistantAnalysisStepState extends State<_AssistantAnalysisStep> {
   static const double _expandedMaxHeight = 220;
 
-  /// 展开详情里工具结果的显示上限。
+  /// 非终端工具结果的显示上限。
   ///
   /// 工具结果动辄数十万字符（整文件读取、长日志），整段交给一个 Text 排版会把
   /// 一次展开变成漫长的布局与绘制，且详情区只有 220 高。详情只用于现场核对，
@@ -741,12 +766,23 @@ class _AssistantAnalysisStepState extends State<_AssistantAnalysisStep> {
           ? _prettyArguments(activity?.argumentsJson ?? '')
           : '',
       result: !thinking && expanded
-          ? assistantClipText(activity?.result ?? '', _expandedDetailChars)
+          ? activity?.toolName.startsWith('terminal_') == true
+                ? activity!.result
+                : assistantClipText(
+                    activity?.result ?? '',
+                    _expandedDetailChars,
+                  )
           : '',
       reasoningBody: thinking && expanded ? entry.reasoning : '',
     );
     _cache = next;
     return next;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _localExpanded = widget.batchIndex != null;
   }
 
   @override
@@ -782,7 +818,7 @@ class _AssistantAnalysisStepState extends State<_AssistantAnalysisStep> {
     final bool thinking = entry.isThinking;
     final String label = thinking
         ? '思考'
-        : assistantAnalysisActionLabel(toolName);
+        : '${widget.batchIndex == null ? '' : '#${widget.batchIndex} '}${assistantAnalysisActionLabel(toolName)}';
     final _AnalysisStepDerived derived = _derivedFor(_expanded);
     final String summary = derived.summary;
     final bool canExpand = derived.canExpand;
@@ -1027,10 +1063,7 @@ class _ReasoningTextState extends State<_ReasoningText> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            ..._parts,
-            _paragraph(text.substring(_tailStart)),
-          ],
+          children: <Widget>[..._parts, _paragraph(text.substring(_tailStart))],
         );
       },
     );
@@ -1164,10 +1197,13 @@ class _AnalysisStepDerived {
 
 /// 工具步骤的一行摘要：按工具取参数里的第一个有意义值，缺失时退回结果首行。
 String _toolStepSummary(AssistantActivity activity) {
-  if (activity.toolName == 'terminal_send' && activity.status.isNotEmpty) {
-    return activity.status;
-  }
   final Map<String, Object?> args = _arguments(activity.argumentsJson);
+  if (activity.toolName == 'terminal_send' && activity.status.isNotEmpty) {
+    final String command = _scalarText(args['text'] ?? args['input']);
+    return command.isEmpty
+        ? activity.status
+        : '${activity.status} · ${_firstLine(command)}';
+  }
   for (final String key in _summaryKeys(activity.toolName)) {
     final String value = _scalarText(args[key]);
     if (value.isNotEmpty) return _firstLine(value);

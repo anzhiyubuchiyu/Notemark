@@ -1,8 +1,8 @@
-# Notemark
+# Cubird
 
 English | [简体中文](README.md)
 
-Notemark is a local-first Windows desktop knowledge app: notes, knowledge-base documents, todos and AI conversations live in one workspace, and all data stays on your machine — readable and writable without a network. At its centre is the built-in AGENT: it works on your own material — it can look things up, change them, and run commands for you.
+Cubird is a local-first Windows desktop knowledge app: notes, knowledge-base documents, todos and AI conversations live in one workspace, and all data stays on your machine — readable and writable without a network. At its centre is the built-in AGENT: it works on your own material — it can look things up, change them, and run commands for you.
 
 **Who it is for**: people who want their personal knowledge to accumulate in one place, and want an AI that can read that material and help organise and execute.
 
@@ -103,7 +103,7 @@ cd apps/notemark_desktop
 flutter run -d windows
 
 # Run with a specific data directory
-flutter run -d windows -- --data-root=D:\NotemarkData
+flutter run -d windows -- --data-root=D:\CubirdData
 ```
 
 Release builds must enable identifier obfuscation and ship the single-file Pi worker; the `exe` cannot be distributed on its own. To build the installer:

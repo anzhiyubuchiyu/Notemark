@@ -29,6 +29,7 @@ class AssistantTurnOutcome {
     this.content = '',
     this.reasoning = '',
     this.toolCalls = const <AssistantToolCall>[],
+    this.terminalSteps = const [],
     this.toolResults = const <String, String>{},
     this.toolImages = const <String, List<AssistantImage>>{},
     this.runError,
@@ -45,6 +46,7 @@ class AssistantTurnOutcome {
 
   /// 本轮发生过的工具调用，按发生顺序。
   final List<AssistantToolCall> toolCalls;
+  final List<Map<String, dynamic>> terminalSteps;
 
   /// 工具调用 id → 工具结果文本。
   final Map<String, String> toolResults;
@@ -148,7 +150,9 @@ class AssistantTurnRunner {
   /// 本轮累计发生的工具调用，按发生顺序。
   List<AssistantToolCall> get toolCalls => <AssistantToolCall>[
     for (final AssistantActivity activity in _activities)
-      if (activity.toolName.isNotEmpty && activity.toolCallId.isNotEmpty)
+      if (!activity.isTerminalStep &&
+          activity.toolName.isNotEmpty &&
+          activity.toolCallId.isNotEmpty)
         AssistantToolCall(
           id: activity.toolCallId,
           name: activity.toolName,
@@ -287,9 +291,8 @@ class AssistantTurnRunner {
           _syncTool(chunk.toolCallId);
         }
         // 每次模型请求带回当次完整输入用量：覆盖式更新侧栏上下文与缓存。
-        final int chunkContext = chunk.promptTokens +
-            chunk.cachedTokens +
-            chunk.cacheWriteTokens;
+        final int chunkContext =
+            chunk.promptTokens + chunk.cachedTokens + chunk.cacheWriteTokens;
         if (chunkContext > 0) {
           usage.value = AssistantTurnUsage(
             contextTokens: chunkContext,
@@ -330,6 +333,10 @@ class AssistantTurnRunner {
             content: content,
             reasoning: reasoning,
             toolCalls: toolCalls,
+            terminalSteps: [
+              for (final activity in _activities)
+                if (activity.isTerminalStep) activity.toTerminalStep(),
+            ],
             toolResults: toolResults,
             toolImages: Map.unmodifiable(_toolImages),
             runError: runError,
@@ -361,6 +368,9 @@ class AssistantTurnRunner {
           ? (previous?.toolName ?? '')
           : chunk.toolName,
       toolCallId: chunk.toolCallId,
+      parentToolCallId: chunk.parentToolCallId.isNotEmpty
+          ? chunk.parentToolCallId
+          : previous?.parentToolCallId ?? '',
       argumentsJson: chunk.toolArguments.isEmpty
           ? (previous?.argumentsJson ?? '')
           : chunk.toolArguments,

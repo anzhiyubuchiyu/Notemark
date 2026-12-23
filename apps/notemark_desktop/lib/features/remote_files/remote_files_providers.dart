@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:notemark_application/notemark_application.dart';
 
 import '../terminal/ssh_hosts.dart';
+import '../terminal/terminal_providers.dart';
 import '../../infrastructure/flutter_secure_storage_port.dart';
 import 'ftp_file_client.dart';
 import 'remote_connection.dart';
@@ -80,9 +81,18 @@ final remoteConnectionsProvider =
       RemoteConnectionsController.new,
     );
 
+/// 两种来源各自维护，派生项不写入远程文件的连接库。
+final savedFileConnectionsProvider = Provider<List<RemoteConnection>>(
+  (ref) => [
+    ...?ref.watch(remoteConnectionsProvider).value,
+    for (final host in ref.watch(sshHostsProvider).value ?? const <SshHost>[])
+      connectionFromSshHost(host),
+  ],
+);
+
 /// 一个已打开的远程文件会话：连接对象 + 当前目录 + 目录内容。
 ///
-/// 每个工作台标签各持一份，关闭标签即断开——与终端页「每个标签独立连接」一致。
+/// 用户的工作区持有当前连接，后台文件操作使用独立客户端。
 class RemoteSession {
   RemoteSession({
     required this.id,
@@ -138,20 +148,46 @@ class RemoteConnectRequest {
     this.password,
     this.askTrust,
     this.askPassword,
+    this.sshAccess,
   });
 
   final RemoteConnection connection;
   final String? password;
+  final SshFileAccess? sshAccess;
 
-  /// 首次连接或指纹变化时的确认回调。
-  final Future<RemoteHostTrust?> Function(
-    String host,
-    RemoteHostTrust offered, {
-    required RemoteHostTrust? known,
-  })?
-  askTrust;
+  /// 首次连接时的指纹确认回调。
+  final RemoteTrustPrompt? askTrust;
 
   final Future<String?> Function()? askPassword;
+}
+
+/// 两个入口都从终端仓库取认证信息，独立连接的密码和指纹不参与查找。
+Future<RemoteConnectRequest> sshFileRequest(
+  SshHostRepository repository,
+  SshHost host, {
+  bool Function()? allowed,
+  RemoteTrustPrompt? askTrust,
+  Future<String?> Function()? askPassword,
+}) async {
+  final password = host.authMethod == SshAuthMethod.password
+      ? await repository.readPassword(host.id)
+      : null;
+  if (allowed?.call() == false) {
+    throw const RemoteFileException('操作已取消或主机权限已变化。');
+  }
+  return RemoteConnectRequest(
+    connection: connectionFromSshHost(host),
+    password: password,
+    askTrust: askTrust,
+    askPassword: askPassword,
+    sshAccess: SshFileAccess(
+      knownHostsPath: repository.knownHostsPath(host.id),
+      privateKeyPath: host.authMethod == SshAuthMethod.auto
+          ? host.privateKeyPath.trim()
+          : '',
+      allowed: allowed,
+    ),
+  );
 }
 
 /// 建立连接：按协议分派到对应客户端。
@@ -165,7 +201,10 @@ final Provider<RemoteFileClientFactory> remoteFileClientFactoryProvider =
               SftpConnectOptions(
                 connection: connection,
                 password: request.password,
-                trustStore: ref.read(remoteTrustStoreProvider),
+                trustStore: connection.fromSsh
+                    ? null
+                    : ref.read(remoteTrustStoreProvider),
+                sshAccess: request.sshAccess,
                 askTrust: request.askTrust,
                 askPassword: request.askPassword,
               ),
@@ -188,8 +227,9 @@ final Provider<RemoteFileClientFactory> remoteFileClientFactoryProvider =
     });
 
 /// 按协议建连的工厂；界面与测试都通过这层替换实现。
-typedef RemoteFileClientFactory =
-    Future<RemoteFileClient> Function(RemoteConnectRequest request);
+typedef RemoteFileClientFactory = Future<RemoteFileClient> Function(
+  RemoteConnectRequest request,
+);
 
 /// 连接成功后打开会话：建连并读出首个目录。
 Future<RemoteSession> openRemoteSession(
@@ -245,11 +285,15 @@ class RemoteTransfersController extends Notifier<List<RemoteTransferTask>> {
     return id;
   }
 
-  void update(String id, {int? transferred, int? totalBytes}) {
+  void update(String id, {int? transferred, int? totalBytes, bool? completed}) {
     state = <RemoteTransferTask>[
       for (final RemoteTransferTask task in state)
         if (task.id == id)
-          task.copyWith(transferred: transferred, totalBytes: totalBytes)
+          task.copyWith(
+            transferred: transferred,
+            totalBytes: totalBytes,
+            completed: completed,
+          )
         else
           task,
     ];
@@ -280,10 +324,10 @@ final remoteTransfersProvider =
 
 /// 从 SSH 主机配置直接派生一条远程文件连接。
 ///
-/// 终端页已经准备好了主机、账号与口令，这里不重复让用户填一遍；
-/// 派生连接沿用同一个 [RemoteConnection.id]，从而复用同一份口令与信任记录。
+/// 保留主机 ID 和来源，建连时通过 [sshFileRequest] 使用终端的认证与信任记录。
 RemoteConnection connectionFromSshHost(SshHost host) => RemoteConnection(
   id: host.id,
+  fromSsh: true,
   name: host.displayName,
   host: host.host,
   userName: host.userName,

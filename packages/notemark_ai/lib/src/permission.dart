@@ -89,6 +89,7 @@ class AssistantPermissionGate {
   /// 编辑档的终端、后台命令与外部调用逐次确认。
   bool isCommandTool(String toolName) =>
       toolName.startsWith('terminal_') ||
+      toolName == 'remote_file' ||
       toolName == 'job_start' ||
       toolName == 'job_kill' ||
       toolName.startsWith('ftp.') ||

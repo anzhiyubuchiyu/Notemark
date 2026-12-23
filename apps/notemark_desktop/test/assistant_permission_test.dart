@@ -22,7 +22,7 @@ void main() {
     final names = availableDesktopTools(config)
         .map((tool) => tool.name)
         .toSet();
-    expect(names, hasLength(65));
+    expect(names, hasLength(66));
     expect(names, hasLength(desktopToolSpecs.length));
     for (final spec in desktopToolSpecs) {
       expect(spec.aliases.intersection(names), isEmpty, reason: spec.name);
@@ -92,6 +92,38 @@ void main() {
     expect(jsonEncode(terminal.parameters), contains('powershell'));
     expect(jsonEncode(terminal.parameters), isNot(contains('ssh')));
     expect(terminal.parameters['properties'], isNot(contains('host')));
+    expect(tools.map((tool) => tool.name), isNot(contains('remote_file')));
+    expect(
+      tools.singleWhere((t) => t.name == 'terminal_read').description,
+      isNot(contains('saved_hosts')),
+    );
+  });
+
+  test('远程文件按真实写入权限裁剪传输动作，保留列目录入口', () {
+    for (final next in [
+      config.copyWith(allowWrites: false),
+      config.copyWith(mode: AssistantPermissionMode.readonly),
+    ]) {
+      final tool = availableDesktopTools(next)
+          .singleWhere((t) => t.name == 'remote_file');
+      final properties = tool.parameters['properties'] as Map;
+      expect(properties['action']['enum'], ['list']);
+      expect(properties, isNot(contains('localPath')));
+      expect(tool.description, isNot(contains('上传')));
+    }
+    expect(canonicalDisabledTools({'terminal_download'}), {'remote_file'});
+    expect(desktopToolSpec('terminal_download'), isNull);
+    final open = availableDesktopTools(config);
+    expect(
+      open.singleWhere((t) => t.name == 'terminal_read').description,
+      contains('saved_hosts'),
+    );
+    expect(
+      open
+          .singleWhere((t) => t.name == 'remote_file')
+          .parameters['properties']['action']['enum'],
+      ['list', 'upload', 'download'],
+    );
   });
 
   ({Directory root, NotemarkV2PathsImpl paths}) createSpace() {
@@ -189,7 +221,7 @@ void main() {
     );
     expect(
       await call('note_block', {'id': id, 'action': 'delete'}),
-      contains('缺少参数 index'),
+      contains('缺少必填参数'),
     );
     expect(
       await call('manage_note', {'id': id, 'action': 'rename', 'title': '新题'}),

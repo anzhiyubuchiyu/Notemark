@@ -90,6 +90,9 @@ class FileRemoteConnectionRepository implements RemoteConnectionRepository {
     String? password,
     bool clearPassword = false,
   }) async {
+    if (connection.fromSsh) {
+      throw ArgumentError('请在 SSH 连接管理中保存主机。');
+    }
     final List<RemoteConnection> connections = (await loadConnections())
         .toList();
     final int index = connections.indexWhere(

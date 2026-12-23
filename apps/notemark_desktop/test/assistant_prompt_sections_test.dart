@@ -68,9 +68,9 @@ void main() {
     expect(assemble(servers: [global]), isNot(contains('tool_search')));
     final text = assemble(servers: [app, global]);
     expect(text, contains('mcp__mcp_123=知识检索'));
-    expect(text, contains('先用 tool_search'));
-    expect(text, contains('不能代替工具检索'));
-    expect(text, contains('下一次请求的工具表'));
+    expect(text, contains('须先调用 tool_search'));
+    expect(text, contains('不可替代工具检索'));
+    expect(text, contains('从下一次请求的工具列表中'));
     expect(text, isNot(contains('按标题查询')));
     expect(text, isNot(contains('codemode')));
     expect(text, isNot(contains(skillUsageInstruction)));
@@ -174,15 +174,15 @@ void main() {
       expect(description(name), contains('桌面端恢复'), reason: name);
       expect(description(name), isNot(contains('不可恢复')), reason: name);
     }
-    expect(description('manage_file'), contains('删除不可恢复'));
-    expect(description('read_todos'), contains('用户待办'));
+    expect(description('manage_file'), contains('删除操作不可恢复'));
+    expect(description('read_todos'), contains('查询待办列表'));
     expect(description('worklist_write'), contains('本轮工作清单'));
   });
 
   test('文件来源说明按读取和写入权限分别注入', () {
     final readOnly = builtinFileInstructions(['read']).join('\n');
     expect(readOnly, contains('FileState'));
-    expect(readOnly, contains('self 为本轮'));
+    expect(readOnly, contains('self（本轮）'));
     expect(readOnly, isNot(contains('FileConflict')));
     final editable = builtinFileInstructions(['read', 'edit', 'write'])
         .join('\n');
@@ -227,8 +227,8 @@ void main() {
 
   test('只有终端时提示核实命令结果、接管只读与输入限制', () {
     final text = assemble(tools: {'terminal_open', 'terminal_send'});
-    expect(text, contains('terminal_send 只确认输入'));
-    expect(text, contains('用户接管后只读'));
+    expect(text, contains('terminal_send 只是输入，需另行确认命令结果'));
+    expect(text, contains('用户接管后，回到只读'));
     expect(text, contains('不代输密码、验证码或密钥'));
     expect(text, isNot(contains('job_start')));
   });
@@ -238,7 +238,7 @@ void main() {
     expect(backgroundExecutionInstruction, contains('持久终端'));
     expect(backgroundExecutionInstruction, isNot(contains('非零退出码')));
     expect(backgroundExecutionInstruction, contains('用户接管后只读'));
-    expect(backgroundExecutionInstruction, contains('不要反复重开'));
+    expect(backgroundExecutionInstruction, contains('勿反复重开'));
   });
 
   test('等待策略只保留一套三档判据', () {

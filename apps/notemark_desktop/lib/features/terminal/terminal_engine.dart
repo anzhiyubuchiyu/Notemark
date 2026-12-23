@@ -83,7 +83,17 @@ class TerminalEngine {
   }
 
   final int maxScrollback;
-  bool conPtyPadding = false;
+
+  /// 是否由 ConPTY 后端驱动。
+  ///
+  /// ConPTY 启动时会无条件请求焦点上报（DECSET 1004），但它不会把宿主回写的
+  /// 焦点事件还原成控制台输入事件。向输入流写 `ESC[I` / `ESC[O` 会被 shell
+  /// 当成普通字符，切换界面时就在提示符后留下 `^[[I^[[O`。
+  bool conPty = false;
+
+  /// ConPTY 会用空格涂满行尾；读取整行时据此裁掉补白。
+  bool get conPtyPadding => conPty;
+  set conPtyPadding(bool value) => conPty = value;
 
   /// 查询回执（设备属性、光标位置）需要写回输入流。
   TerminalResponseHandler? onResponse;
@@ -180,6 +190,26 @@ class TerminalEngine {
   int _revision = 0;
   int get revision => _revision;
 
+  // 清屏只改变最新窗口的读取边界，用户滚动和显式分页仍可回看旧行。
+  int _clearGeneration = 0;
+  TerminalLine? _clearStart;
+  int get clearGeneration => _clearGeneration;
+  int get windowStart =>
+      isAlternateScreen || _clearStart == null ? 0 : locate(_clearStart!) ?? 0;
+
+  void _recordClear() {
+    _clearGeneration++;
+    if (_terminal.buffer == _terminal.altBuffer) return;
+    final buffer = _terminal.mainBuffer;
+    final first = buffer.lines[buffer.scrollBack];
+    _clearStart = TerminalLine._(
+      first,
+      first,
+      buffer.scrollBack,
+      _terminal.extras,
+    );
+  }
+
   Terminal get terminal => _terminal;
 
   int get columns => _terminal.viewWidth;
@@ -196,7 +226,16 @@ class TerminalEngine {
 
   TerminalCursorStyle get cursorStyle =>
       _frozen?.style ?? _terminal.cursorStyle;
-  bool get reportFocus => _terminal.reportFocusMode;
+
+  /// 当前程序是否请求焦点上报。
+  ///
+  /// 只在全屏或鼠标跟踪的交互界面里回写：普通 shell 提示符会把
+  /// `ESC[I` / `ESC[O` 当成普通字符留在输入行；ConPTY 启动时还会无条件
+  /// 打开 DECSET 1004，它的焦点回写同样会泄漏成 shell 输入。
+  bool get reportFocus =>
+      _terminal.reportFocusMode &&
+      !conPty &&
+      (isAlternateScreen || mouseTracking);
   bool get mouseTracking => _terminal.mouseMode != MouseMode.none;
 
   bool get autoWrap => _terminal.autoWrapMode;
@@ -373,6 +412,7 @@ class TerminalEngine {
       _terminal.buffer.eraseDisplay();
     }
     _terminal.buffer.setCursor(0, 0);
+    _recordClear();
     invalidateView();
   }
 

@@ -282,7 +282,8 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
             final int tail = assistantLiveStepStart(_history);
             return tail < roundStart ? roundStart : tail;
           }();
-    final Iterable<AssistantMessage> live = _history.skip(liveStart);
+    final projected = assistantMessagesWithTerminalSteps(_history);
+    final Iterable<AssistantMessage> live = projected.skip(liveStart);
     _liveSteps = <AssistantTimelineEntry>[
       for (final AssistantMessage message in live)
         if (message.role == AssistantRole.assistant)
@@ -290,14 +291,18 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
     ];
     // 与主对话同一条占位规则：运行中补一条空助手消息，由流式气泡取代。
     _renderMessages = assistantRenderMessages(
-      liveStart >= _history.length ? _history : _history.sublist(0, liveStart),
+      liveStart >= projected.length
+          ? projected
+          : projected.sublist(0, liveStart),
       sending: !finished,
     );
     // 已由历史接手的工具卡写进时间线：主对话与只读详情走同一个扣减入口，
     // 同一张卡在两条路径上取舍一致。
-    _timeline.markCommittedTools(
-      assistantCommittedToolIds(_history, roundStart: roundStart),
-    );
+    _timeline.markCommittedTools({
+      ...assistantCommittedToolIds(_history, roundStart: roundStart),
+      for (final step in _liveSteps)
+        if (step.activity?.isTerminalStep == true) step.activity!.toolCallId,
+    });
   }
 
   /// 工具事件投影成时间线条目：身份取自 toolCallId，参数与结果随事件带下，
@@ -311,6 +316,7 @@ class _AssistantAgentDetailViewState extends State<AssistantAgentDetailView> {
     final activity = AssistantActivity(
       toolName: name,
       toolCallId: id,
+      parentToolCallId: event.parentToolCallId,
       argumentsJson: event.toolArguments,
       result: event.toolResult,
       status: event.toolStatus,

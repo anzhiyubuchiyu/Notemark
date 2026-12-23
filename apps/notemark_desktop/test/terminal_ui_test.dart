@@ -210,6 +210,28 @@ void main() {
     session.dispose();
   });
 
+  testWidgets('ConPTY 终端切换可见性时不会把焦点序列写进 shell 输入', (tester) async {
+    final session = _RecordingSession()..screen.conPtyPadding = true;
+    session.output('\x1b[?1004;1003h');
+    await pumpSurface(tester, Scaffold(body: TerminalView(session: session)));
+    await tester.pump();
+    expect(session.bytes, isEmpty);
+
+    await tester.pumpWidget(
+      harness(Scaffold(body: TerminalView(session: session, selected: false))),
+    );
+    await tester.pump();
+    expect(session.bytes, isEmpty);
+
+    await tester.pumpWidget(
+      harness(Scaffold(body: TerminalView(session: session))),
+    );
+    await tester.pump();
+    expect(session.bytes, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    session.dispose();
+  });
+
   testWidgets('组字光标按选区移动，TUI 重绘期间锁定候选窗，组字按键与 AltGr 不泄漏', (tester) async {
     final calls = recordChannel(tester, SystemChannels.textInput);
     final session = _RecordingSession();
@@ -906,6 +928,63 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     await capture(tester, 'terminal_view.png');
     session.dispose();
+  });
+
+  testWidgets('象限块按单元格几何铺满，不留下字体侧边距细缝', (tester) async {
+    final _RecordingSession session = _RecordingSession();
+    addTearDown(session.dispose);
+    session.output(
+      '\x1b[38;2;215;119;87m██\x1b[0m\r\n\r\n'
+      '\x1b[38;2;215;119;87m█▛\x1b[0m',
+    );
+    await pumpSurface(tester, Scaffold(body: TerminalView(session: session)));
+    await tester.pump();
+
+    final rows = <(int width, int pixels)>[];
+    await tester.runAsync(() async {
+      final RenderRepaintBoundary boundary =
+          boundaryKey.currentContext!.findRenderObject()!
+              as RenderRepaintBoundary;
+      final ui.Image image = await boundary.toImage();
+      final ByteData data = (await image.toByteData())!;
+      const int foreground = 0xd77757ff;
+      int? top;
+      int left = image.width;
+      int right = -1;
+      int pixels = 0;
+      for (int y = 0; y < image.height; y += 1) {
+        bool any = false;
+        for (int x = 0; x < image.width; x += 1) {
+          if (data.getUint32((y * image.width + x) * 4) != foreground) {
+            continue;
+          }
+          any = true;
+          if (x < left) left = x;
+          if (x > right) right = x;
+          pixels += 1;
+        }
+        if (any) {
+          top ??= y;
+        } else if (top != null) {
+          rows.add((right - left + 1, pixels));
+          top = null;
+          left = image.width;
+          right = -1;
+          pixels = 0;
+        }
+      }
+      if (top != null) rows.add((right - left + 1, pixels));
+      image.dispose();
+    });
+
+    expect(rows, hasLength(2), reason: '两行图形应各自形成连续的着色行');
+    expect(rows[1].$1, rows[0].$1, reason: '象限块必须与整块占满相同单元格宽度');
+    expect(
+      rows[1].$2 / rows[0].$2,
+      closeTo(0.875, 0.03),
+      reason: '▛ 应覆盖整块四分之三的面积',
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('SSH 连接管理对话框：字段、校验、保存与清除', (WidgetTester tester) async {
