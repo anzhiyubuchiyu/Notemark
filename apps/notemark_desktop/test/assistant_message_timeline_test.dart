@@ -50,7 +50,7 @@ void main() {
     expect(find.textContaining('输入未发送'), findsOneWidget);
   });
 
-  testWidgets('批处理默认展开每条终端命令、输出和状态，折叠再打开仍完整', (tester) async {
+  testWidgets('终端批次默认折叠，展开后显示命令列表，点开命令查看详情', (tester) async {
     const reply = AssistantMessage(
       role: AssistantRole.assistant,
       content: '',
@@ -96,24 +96,32 @@ void main() {
     ]);
     await tester.pumpWidget(host(AssistantTimelineView(entries: history)));
     await tester.pumpAndSettle();
+    final batch = find.textContaining('终端批次 · 2');
+    expect(batch, findsOneWidget);
+    expect(find.textContaining('echo one'), findsNothing);
+    expect(find.textContaining('输入已发送 · 命令结果未确认'), findsNothing);
+
+    await tester.tap(batch);
+    await tester.pumpAndSettle();
     expect(find.textContaining('echo one'), findsAtLeastNWidgets(1));
     expect(find.textContaining('echo two'), findsAtLeastNWidgets(1));
     expect(find.textContaining('输入已发送 · 命令结果未确认'), findsOneWidget);
     expect(find.textContaining('输入未发送'), findsOneWidget);
+    expect(find.textContaining('拒绝写入'), findsNothing);
+
+    await tester.tap(find.textContaining('#2 终端'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('拒绝写入'), findsOneWidget);
-    final batch = find.textContaining('终端批次 · 2');
+
     await tester.tap(batch);
     await tester.pumpAndSettle();
     expect(find.textContaining('echo one'), findsNothing);
-    await tester.tap(batch);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('echo one'), findsAtLeastNWidgets(1));
     await tester.tap(find.text('已调用工具'));
     await tester.pumpAndSettle();
     expect(batch, findsNothing);
   });
 
-  testWidgets('连续追加 50 个分块不把分析区撑成 50 屏，仍能翻到末条', (tester) async {
+  testWidgets('连续追加 50 个分块不会在分析块内再套滚动视口', (tester) async {
     final entries = [
       for (int i = 1; i <= 50; i++)
         AssistantTimelineEntry.tool(
@@ -129,12 +137,68 @@ void main() {
     ];
     await tester.pumpWidget(host(AssistantTimelineView(entries: entries)));
     await tester.pumpAndSettle();
-    expect(find.textContaining('终端批次 · 50'), findsOneWidget);
-    expect(find.textContaining('chunk ').evaluate().length, lessThan(10));
-    final list = tester.widget<ListView>(find.byType(ListView));
-    list.controller!.jumpTo(list.controller!.position.maxScrollExtent);
+    final batch = find.textContaining('终端批次 · 50');
+    expect(batch, findsOneWidget);
+    expect(find.textContaining('chunk '), findsNothing);
+    await tester.tap(batch);
     await tester.pumpAndSettle();
-    expect(find.textContaining('chunk 50 '), findsOneWidget);
+    expect(find.textContaining('part 50'), findsOneWidget);
+    expect(find.textContaining('chunk '), findsNothing);
+    expect(find.byType(ListView), findsNothing);
+  });
+
+  testWidgets('终端批次超过一页时只构建首批，加载更多分批展开', (tester) async {
+    final entries = [
+      for (int i = 1; i <= 120; i++)
+        AssistantTimelineEntry.tool(
+          AssistantActivity(
+            toolCallId: 'batch/$i',
+            toolName: 'terminal_send',
+            parentToolCallId: 'batch',
+            argumentsJson: '{"text":"item-${i.toString().padLeft(3, '0')}"}',
+            status: '输入已发送 · 命令结果未确认',
+            result: 'chunk $i',
+          ),
+        ),
+    ];
+    await tester.pumpWidget(host(AssistantTimelineView(entries: entries)));
+    await tester.pumpAndSettle();
+    final batch = find.textContaining('终端批次 · 120');
+    expect(batch, findsOneWidget);
+
+    await tester.tap(batch);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('item-050'), findsOneWidget);
+    expect(find.textContaining('item-051'), findsNothing);
+    final firstMore = find.textContaining('加载更多 · 剩余 70 条');
+    expect(firstMore, findsOneWidget);
+
+    await tester.ensureVisible(firstMore);
+    await tester.pumpAndSettle();
+    await tester.tap(firstMore);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('item-100'), findsOneWidget);
+    expect(find.textContaining('item-101'), findsNothing);
+    final secondMore = find.textContaining('加载更多 · 剩余 20 条');
+    expect(secondMore, findsOneWidget);
+
+    await tester.ensureVisible(secondMore);
+    await tester.pumpAndSettle();
+    await tester.tap(secondMore);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('item-120'), findsOneWidget);
+    expect(find.textContaining('加载更多'), findsNothing);
+
+    // 收起后重新展开回到首批，避免保留全量行。
+    await tester.ensureVisible(batch);
+    await tester.pumpAndSettle();
+    await tester.tap(batch);
+    await tester.pumpAndSettle();
+    await tester.tap(batch);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('item-050'), findsOneWidget);
+    expect(find.textContaining('item-051'), findsNothing);
+    expect(find.textContaining('加载更多 · 剩余 70 条'), findsOneWidget);
   });
 
   testWidgets('已保存回复先显示正文，再显示本次响应的分析块', (WidgetTester tester) async {

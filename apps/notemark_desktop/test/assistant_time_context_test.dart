@@ -7,16 +7,16 @@ void main() {
   test('首次请求注入时间读数，包含时间、时区与不可用的经过时长', () {
     final AssistantTimeContext context = AssistantTimeContext();
     final String reading = context.readingFor(key: 's:c', nowMs: base)!;
-    expect(reading, contains('【时间上下文】'));
+    expect(reading, contains('[Time Context]'));
     expect(
       RegExp(
-        r'采样时间：\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}',
+        r'Sampled at: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}',
       ).hasMatch(reading),
       isTrue,
       reason: '时间戳必须带数字偏移，避免模型误读时区',
     );
-    expect(reading, contains('时区：'));
-    expect(reading, contains('不可用（本轮首次读数）'));
+    expect(reading, contains('Time zone: '));
+    expect(reading, contains('unavailable (first reading in this session)'));
   });
 
   test('十分钟内不重复注入，到间隔后给出经过时长', () {
@@ -34,7 +34,7 @@ void main() {
       key: 's:c',
       nowMs: base + const Duration(minutes: 10).inMilliseconds,
     )!;
-    expect(later, contains('距上次读数：10m 0s'));
+    expect(later, contains('Elapsed since last reading: 10m 0s'));
   });
 
   test('不同会话各自节流', () {

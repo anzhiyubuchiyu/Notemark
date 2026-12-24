@@ -57,7 +57,7 @@ function noteCancelledWrites(result) {
   return {
     ...result,
     content: [...result.content, {
-      type: 'text', text: '取消的 edit/write 仍可能完成写入，请稍后重新 read 相关文件，核对后再修改。',
+      type: 'text', text: 'Cancelled edit/write calls may still finish writing. Re-read the affected files before modifying them again.',
     }],
   };
 }

@@ -65,7 +65,7 @@ test('Pi CodeMode 并行失败先返回 cancelled 时，提示核实文件，后
   try {
     assert.equal(result.isError, true);
     assert.equal(result.details.calls.find(call => call.name === 'write')?.status, 'cancelled');
-    assert.match(result.content.map(item => item.text).join(''), /parallel failure[\s\S]*写入.*read/);
+    assert.match(result.content.map(item => item.text).join(''), /parallel failure[\s\S]*Re-read the affected files/);
     assert.equal(guard.claims.size, 1);
   } finally {
     resume.resolve();

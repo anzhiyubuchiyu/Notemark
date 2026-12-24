@@ -50,27 +50,29 @@ String commandToolStatus(String status, String result) {
 
 /// 命令执行结果的解释规则。
 const String commandToolInstruction =
-    '命令非零退出码不一定表示失败，先读输出和退出码。取消或中断的命令按终止处理，不自动重试。';
+    'A non-zero exit code does not necessarily mean a command failed; read the output and exit code first. '
+    'Treat cancelled or interrupted commands as terminated and do not retry automatically.';
 
 /// 工作区文件的读写约定。
-const String fileReadInstruction = '使用 read 读文件，大文件分段读取。';
-const String fileWriteInstruction = '覆盖已有文件前先用 read 核对，优先局部编辑。';
-const String fileEditInstruction = '编辑文件前先 read。edit 目标须唯一命中，否则重新定位。';
-const String fileFindInstruction = '文件按路径用 find。';
-const String fileGrepInstruction = '文件按内容用 grep。';
+const String fileReadInstruction = 'Use read to read files; read large files in chunks.';
+const String fileWriteInstruction = 'Read an existing file before overwriting it, and prefer targeted edits.';
+const String fileEditInstruction = 'Read a file before editing. edit targets must match uniquely; otherwise relocate.';
+const String fileFindInstruction = 'Use find to locate files by path.';
+const String fileGrepInstruction = 'Use grep to search files by content.';
 
 /// 只对会结算并通知的异步工作使用此等待策略。
 const String waitPolicyInstruction =
-    '有独立工作就继续做。仅当本轮必须拿到结果时，才用一次带超时的阻塞等待。'
-    '否则或超时后说明等待对象并结束本轮，等通知唤醒，不轮询状态，不报完成。';
+    'Continue independent work when available. Use a single bounded blocking wait only when you must have the result in this turn. '
+    'Otherwise, or after a timeout, state what you are waiting for and end this turn to await notification; do not poll status or report completion.';
 
 /// 一次性后台任务与持久终端的统一策略。
 const String backgroundExecutionInstruction =
-    '非交互短命令直接跑；耗时命令用后台任务（退出即结算）。'
-    '需要 stdin、TUI、REPL 或保持 shell 状态时用持久终端。'
-    'terminal_send 只确认输入，终端无新输出不代表命令结束。遇到分页器或交互提示须先回到 shell 再发命令。'
-    '需要退出码时用一次性命令或 job_start。删除、覆盖前单独核实前置步骤。'
-    '用户接管后只读，暂停相关操作等用户指示，勿反复重开。不要代输密码、验证码或密钥。';
+    'Run short non-interactive commands directly; use background jobs for long commands (settled on exit). '
+    'Use a persistent terminal when stdin, TUI, REPL, or preserved shell state is needed. '
+    'terminal_send only confirms input; no new terminal output does not mean the command finished. Return to the shell from pagers or interactive prompts before sending the next command. '
+    'Use a one-off command or job_start when you need an exit code. Verify prerequisites separately before deleting or overwriting. '
+    'After user takeover, stay read-only, pause related actions, wait for user instructions, and do not repeatedly reopen. Do not enter passwords, verification codes, or keys on the user\'s behalf.';
 
 /// 多步骤工作与等待策略共用本轮的完成判据。
-const String autonomousWorkInstruction = '多步骤修改前先列可验证步骤（目标/范围/风险/验证），持续推进可执行项。';
+const String autonomousWorkInstruction =
+    'Before multi-step edits, list verifiable steps (goal/scope/risks/verification) and keep advancing actionable items.';

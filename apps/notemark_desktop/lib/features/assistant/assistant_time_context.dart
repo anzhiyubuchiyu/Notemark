@@ -26,13 +26,13 @@ class AssistantTimeContext {
         ? _offsetLabel(local.timeZoneOffset)
         : '${local.timeZoneName}（${_offsetLabel(local.timeZoneOffset)}）';
     final String elapsed = last == null
-        ? '不可用（本轮首次读数）'
+        ? 'unavailable (first reading in this session)'
         : _duration(nowMs - last);
-    return '【时间上下文】\n'
-        '采样时间：$stamp\n'
-        '时区：$zone\n'
-        '距上次读数：$elapsed\n'
-        '未明确时区时按本地时区理解；多个时区混用时先确认。';
+    return '[Time Context]\n'
+        'Sampled at: $stamp\n'
+        'Time zone: $zone\n'
+        'Elapsed since last reading: $elapsed\n'
+        'Interpret unspecified time zones as local time; confirm first when multiple time zones are mixed.';
   }
 
   /// 会话结束后丢掉它的读数记录。

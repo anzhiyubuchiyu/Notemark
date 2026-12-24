@@ -31,7 +31,7 @@ void main() {
       ..createSync();
     rule(workspace, 'AGENTS.md', '# 规则\n提交前运行测试。');
     final String rules = await loadProjectRules(workspace.path);
-    expect(rules, contains('项目规则'));
+    expect(rules, contains('Project rules follow'));
     expect(rules, contains('### '));
     expect(rules, contains('AGENTS.md'));
     expect(rules, contains('提交前运行测试。'));
@@ -67,7 +67,7 @@ void main() {
       workspace.path,
       maxCharacters: 40,
     );
-    expect(rules, contains('已截断'));
+    expect(rules, contains('truncated'));
     expect(rules, isNot(contains('外层规则')));
     expect(rules, isNot(contains('A' * 41)));
   });
@@ -95,7 +95,7 @@ void main() {
     final String rules = await loadProjectRules(workspace.path);
     expect(rules, contains('<system-reminder>'));
     expect(rules, contains('</system-reminder>'));
-    expect(rules, contains('以下为项目规则，优先级在全局规则之后'));
+    expect(rules, contains('Project rules follow; they have lower priority than global rules.'));
   });
 
   test('同目录基础规则与 .local 覆盖层都加载，local 在后', () async {
@@ -129,7 +129,7 @@ void main() {
     final Directory workspace = Directory(p.join(project.path, 'child'))
       ..createSync();
     final String rules = await loadProjectRules(workspace.path);
-    expect(rules, contains('项目规则'));
+    expect(rules, contains('Project rules follow'));
     expect(rules, isNot(contains('项目外规则')));
   });
 
@@ -153,7 +153,7 @@ void main() {
       workspace.path,
       maxCharacters: 3,
     );
-    expect(rules, contains('已截断'));
+    expect(rules, contains('truncated'));
     // 截断结果必须是合法文本：不留下孤立代理项。
     for (int i = 0; i < rules.length; i++) {
       final int unit = rules.codeUnitAt(i);
@@ -189,7 +189,7 @@ void main() {
     );
     expect(rules, contains('工作区规则'));
     expect(rules, contains('全局规则正文'));
-    expect(rules, contains('Pi 全局规则'));
+    expect(rules, contains('Pi global rules'));
     expect(
       rules.indexOf('工作区规则') < rules.indexOf('全局规则正文'),
       isTrue,
@@ -210,7 +210,7 @@ void main() {
       globalRulesPath: global,
     );
     expect(rules, contains('仅全局'));
-    expect(rules, contains('全局规则'));
+    expect(rules, contains('global rules'));
   });
 
   test('全局规则与工作区规则内容相同时不重复写入', () async {
@@ -242,6 +242,6 @@ void main() {
       globalRulesPath: p.join(base.path, 'missing', 'AGENTS.md'),
     );
     expect(rules, contains('工作区规则'));
-    expect(rules.contains('Pi 全局规则'), isFalse);
+    expect(rules.contains('Pi global rules'), isFalse);
   });
 }

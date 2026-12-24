@@ -51,7 +51,7 @@ class _NoticeGateway implements AssistantAgentGateway {
     AssistantMessage? input,
     AiProviderConfig? requestConfig,
   }) async* {
-    if (request.systemPrompt.contains('协作树根为“lead”')) {
+    if (request.systemPrompt.contains('collaboration tree root is "lead"')) {
       await report?.call();
       for (final step in childSteps) {
         await onMessage?.call(step);
@@ -108,7 +108,7 @@ class _AutoWakeGateway implements AssistantAgentGateway {
     AssistantMessage? input,
     AiProviderConfig? requestConfig,
   }) async* {
-    if (request.systemPrompt.contains('协作树根为“lead”')) {
+    if (request.systemPrompt.contains('collaboration tree root is "lead"')) {
       await report?.call();
       yield const AssistantRunEvent(text: '子代理结论：改动已完成', done: true);
       return;
@@ -222,7 +222,7 @@ void main() {
       conversationId: conversationId,
     );
     expect(first, hasLength(1));
-    expect(first.single.content, contains('【代理消息｜来自 sub-msg】'));
+    expect(first.single.content, contains('[Agent Message | From sub-msg]'));
     expect(first.single.content, contains('补充一条约束'));
     expect(first.single.content, isNot(contains('发来消息')));
     final List<AssistantMessage> second = await service.prepareInjectionForTest(
@@ -324,8 +324,8 @@ void main() {
           conversationId: conversationId,
         );
     final String text = joinContents(injected);
-    expect(text, contains('【代理消息｜来自 noticer】'));
-    expect(text, contains('【子代理结束】noticer：已完成'));
+    expect(text, contains('[Agent Message | From noticer]'));
+    expect(text, contains('[Sub-agent Finished] noticer: completed'));
     expect(text, contains('子代理结论：改动已完成'));
     // 完成通知同时落一条代理消息留痕，界面上能直接看到子代理已回来；
     // 它以 system 角色入库，模型仍只经注入收到一次。
@@ -336,7 +336,7 @@ void main() {
     );
     expect(notice.role, AssistantRole.system);
     expect(notice.agentName, 'noticer');
-    expect(notice.content, contains('【子代理结束】noticer：已完成'));
+    expect(notice.content, contains('[Sub-agent Finished] noticer: completed'));
     expect(notice.content, contains('子代理结论：改动已完成'));
 
     gateway.releaseParent();
@@ -484,14 +484,14 @@ void main() {
     expect(gateway.parentRequests, isNotEmpty, reason: '父会话空闲时，子代理完成应唤醒新一轮');
 
     // 唤醒轮把子代理完成通知作为该轮输入送达模型。
-    expect(gateway.inputs.first?.content, contains('【子代理结束】settler：已完成'));
+    expect(gateway.inputs.first?.content, contains('[Sub-agent Finished] settler: completed'));
 
     // 完成通知作为新一轮输入落库为系统通知留痕。
     final List<AssistantMessage> stored = await loadMessages();
     expect(
       stored.where(
         (AssistantMessage m) =>
-            m.isAgentNotice && m.content.contains('【子代理结束】settler：已完成'),
+            m.isAgentNotice && m.content.contains('[Sub-agent Finished] settler: completed'),
       ),
       isNotEmpty,
     );

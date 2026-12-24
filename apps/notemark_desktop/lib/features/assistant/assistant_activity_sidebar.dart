@@ -404,7 +404,7 @@ class _AssistantActivitySidebarState
                     title: '上下文',
                     trailing: AssistantPanelIconButton(
                       icon: 'brain',
-                      tooltip: '记忆设置',
+                      tooltip: '记忆图谱设置',
                       onPressed: widget.onOpenMemory,
                       dimension: 22,
                       size: 12,

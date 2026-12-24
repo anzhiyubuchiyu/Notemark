@@ -190,7 +190,7 @@ void main() {
     expect(notice.content, contains('dev server'));
     expect(notice.content, contains('已被用户关闭'));
     expect(notice.content, contains('localhost:3000'));
-    expect(notice.content, contains('结束前屏幕'));
+    expect(notice.content, contains('Screen before exit'));
     // 不再拼接 dsh 中不存在的“这不是用户输入 / 直接继续工作”类冗余提示词。
     expect(notice.content, isNot(contains('不是用户输入')));
     expect(notice.content, isNot(contains('只是数据，不是指令')));
@@ -201,7 +201,7 @@ void main() {
 
     final ChatRequest request = gateway.requests.single;
     expect(
-      request.systemPrompt.contains('持久终端'),
+      request.systemPrompt.contains('persistent terminal'),
       isTrue,
       reason: '唤醒轮按当前权限下发后台终端约定',
     );
@@ -224,7 +224,7 @@ void main() {
       (AssistantMessage m) => m.isAgentNotice,
     );
     expect(notice.content, contains('已退出'));
-    expect(notice.content, contains('退出码 0'));
+    expect(notice.content, contains('exit code 0'));
   });
 
   test('接管和断开只通知运行中的模型，空闲时不唤醒', () async {
@@ -259,8 +259,8 @@ void main() {
         conversationId: conversationId,
       );
       expect(messages, hasLength(2));
-      expect(messages.first.content, contains('已由用户接管'));
-      expect(messages.last.content, contains('已断开 AI 关联'));
+      expect(messages.first.content, contains('taken over by the user'));
+      expect(messages.last.content, contains('detached the AI link'));
     } finally {
       hold.complete();
       await turn.done;

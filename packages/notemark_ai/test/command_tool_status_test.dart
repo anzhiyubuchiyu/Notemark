@@ -51,8 +51,8 @@ void main() {
   });
 
   test('系统提示词约定说明非零退出码不等于失败', () {
-    expect(commandToolInstruction, contains('非零退出码不一定表示失败'));
-    expect(commandToolInstruction, contains('先读输出和退出码'));
-    expect(commandToolInstruction, contains('取消或中断的命令按终止处理'));
+    expect(commandToolInstruction, contains('non-zero exit code does not necessarily mean a command failed'));
+    expect(commandToolInstruction, contains('read the output and exit code first'));
+    expect(commandToolInstruction, contains('Treat cancelled or interrupted commands as terminated'));
   });
 }

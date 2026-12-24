@@ -31,23 +31,23 @@ void main() {
   test('专用工具选择独立于自定义说明，按资源注入技能和服务策略', () {
     final plain = assemble(tools: {'skill'});
     expect(plain, startsWith('自定义说明\n\n'));
-    expect(plain, contains('主动选用'));
+    expect(plain, contains('proactively choose'));
     expect(plain, isNot(contains(skillUsageInstruction)));
     expect(plain, isNot(contains('MCP')));
     final skills = assemble(skills: true);
     expect(skills, contains(skillUsageInstruction));
-    expect(skills, contains('用 read 读取'));
-    expect(skills, isNot(contains('调用 skill')));
+    expect(skills, contains('using read'));
+    expect(skills, isNot(contains('Call skill')));
     expect(skills, isNot(contains('MCP')));
     final byName = assemble(skills: true, tools: {'skill'});
-    expect(byName, contains('任务明确匹配技能描述'));
-    expect(byName, contains('执行任务前读完相应 SKILL.md'));
-    expect(byName, contains('用 skill 按清单中的确切名称读取'));
+    expect(byName, contains('clearly matches a skill description'));
+    expect(byName, contains('read the corresponding SKILL.md completely'));
+    expect(byName, contains('Call skill using the exact name from the list'));
     expect(byName, contains('next_offset'));
-    expect(byName, isNot(contains('用 read 读取')));
+    expect(byName, isNot(contains('using read')));
     expect(
       desktopToolSpecsByName['skill']!.tool.description,
-      contains('已展开则跳过'),
+      contains('skip if already expanded'),
     );
   });
 
@@ -68,9 +68,9 @@ void main() {
     expect(assemble(servers: [global]), isNot(contains('tool_search')));
     final text = assemble(servers: [app, global]);
     expect(text, contains('mcp__mcp_123=知识检索'));
-    expect(text, contains('须先调用 tool_search'));
-    expect(text, contains('不可替代工具检索'));
-    expect(text, contains('从下一次请求的工具列表中'));
+    expect(text, contains('Call tool_search first'));
+    expect(text, contains('cannot replace tool search'));
+    expect(text, contains('next request\'s tool list'));
     expect(text, isNot(contains('按标题查询')));
     expect(text, isNot(contains('codemode')));
     expect(text, isNot(contains(skillUsageInstruction)));
@@ -88,28 +88,28 @@ void main() {
       exposure: AssistantMcpExposure.deferred,
     );
     final scriptOnly = assemble(servers: [scripts]);
-    expect(scriptOnly, contains('codemode 中的 searchTools()'));
+    expect(scriptOnly, contains('searchTools() inside codemode'));
     expect(scriptOnly, isNot(contains('tool_search')));
     final mixed = assemble(directMcp: true, servers: [scripts, docs]);
-    expect('优先用相关 MCP'.allMatches(mixed), hasLength(1));
-    expect(mixed, contains('检索后调用'));
-    expect(mixed, contains('脚本调用'));
+    expect('prefer the relevant MCP'.allMatches(mixed), hasLength(1));
+    expect(mixed, contains('search before call'));
+    expect(mixed, contains('scripted call'));
     expect(mixed, contains('tool_search'));
     expect(mixed, contains('codemode'));
     final directOnly = assemble(directMcp: true);
-    expect(directOnly, contains('优先用相关 MCP'));
+    expect(directOnly, contains('prefer the relevant MCP'));
     expect(directOnly, isNot(contains('tool_search')));
     expect(directOnly, isNot(contains('codemode')));
   });
 
   test('终端不承诺自动唤醒，派发与阻塞等待只给一套规则', () {
-    expect(assemble(tools: {'terminal_open'}), isNot(contains('等通知唤醒')));
+    expect(assemble(tools: {'terminal_open'}), isNot(contains('await notification')));
     final dispatch = assemble(tools: {'sub_agent'});
-    expect(dispatch, contains('等通知唤醒'));
-    expect(dispatch, isNot(contains('阻塞等待')));
+    expect(dispatch, contains('await notification'));
+    expect(dispatch, isNot(contains('blocking wait')));
     final wait = assemble(tools: {'sub_agent', 'wait_agent'});
-    expect('等通知唤醒'.allMatches(wait), hasLength(1));
-    expect(wait, contains('一次带超时的阻塞等待'));
+    expect('await notification'.allMatches(wait), hasLength(1));
+    expect(wait, contains('single bounded blocking wait'));
   });
 
   test('业务组沿用数据域，权限和手动禁用先于发现，常驻入口不分组', () {
@@ -162,90 +162,90 @@ void main() {
     }
     final text = assemble(tools: {'write_notes', 'edit_library_item'});
     expect(writeSafetyInstruction.allMatches(text), hasLength(1));
-    expect(text, contains('冲突先重读'));
-    expect(text, contains('无法读取或核实版本则不修改'));
+    expect(text, contains('re-read on conflict'));
+    expect(text, contains('do not modify if the version cannot be read or verified'));
   });
 
   test('应用删除与工作区文件删除的恢复说明各自对应实际操作', () {
     String description(String name) =>
         desktopToolSpecsByName[name]!.tool.description;
     for (final name in ['manage_note', 'manage_library_item', 'todo_update']) {
-      expect(description(name), contains('移入回收站'), reason: name);
-      expect(description(name), contains('桌面端恢复'), reason: name);
-      expect(description(name), isNot(contains('不可恢复')), reason: name);
+      expect(description(name), contains('recycle bin'), reason: name);
+      expect(description(name), contains('desktop app'), reason: name);
+      expect(description(name), isNot(contains('irreversible')), reason: name);
     }
-    expect(description('manage_file'), contains('删除操作不可恢复'));
-    expect(description('read_todos'), contains('查询待办列表'));
-    expect(description('worklist_write'), contains('本轮工作清单'));
+    expect(description('manage_file'), contains('deletion is irreversible'));
+    expect(description('read_todos'), contains('Query the todo list'));
+    expect(description('worklist_write'), contains('worklist'));
   });
 
   test('文件来源说明按读取和写入权限分别注入', () {
     final readOnly = builtinFileInstructions(['read']).join('\n');
     expect(readOnly, contains('FileState'));
-    expect(readOnly, contains('self（本轮）'));
+    expect(readOnly, contains('self (this turn)'));
     expect(readOnly, isNot(contains('FileConflict')));
     final editable = builtinFileInstructions(['read', 'edit', 'write'])
         .join('\n');
-    expect(editable, contains('遇到 FileConflict 先重读'));
+    expect(editable, contains('On FileConflict, re-read first'));
     expect(builtinFileInstructions([]), isEmpty);
   });
 
   test('文件规则只保留各自行为约定', () {
-    expect(fileReadInstruction, contains('用 read'));
-    expect(fileReadInstruction, contains('大文件分段'));
-    expect(fileWriteInstruction, contains('先用 read'));
-    expect(fileEditInstruction, contains('唯一命中'));
-    expect(fileFindInstruction, contains('用 find'));
-    expect(fileGrepInstruction, contains('用 grep'));
+    expect(fileReadInstruction, contains('Use read'));
+    expect(fileReadInstruction, contains('in chunks'));
+    expect(fileWriteInstruction, contains('Read an existing file'));
+    expect(fileEditInstruction, contains('match uniquely'));
+    expect(fileFindInstruction, contains('Use find'));
+    expect(fileGrepInstruction, contains('Use grep'));
   });
 
   test('工作清单规则只登记本轮步骤', () {
-    expect(planToolInstruction, contains('完成当前任务'));
-    expect(planToolInstruction, contains('同一时间只保留一个进行中项'));
+    expect(planToolInstruction, contains('completing the current task'));
+    expect(planToolInstruction, contains('only one item in progress at a time'));
   });
 
   test('子代理派发只保留并发、边界和结果收集', () {
     final String persistent = subAgentDelegationInstructionFor(
       canPersist: true,
     );
-    expect(persistent, contains('相互独立、可并行'));
-    expect(persistent, contains('常驻成员'));
-    expect(persistent, contains('文件冲突'));
-    expect(subAgentDelegationInstructionFor(), isNot(contains('常驻成员')));
-    expect(AssistantSubAgentSpec.defaultSystemPrompt, contains('最终报告'));
+    expect(persistent, contains('independent, parallelizable'));
+    expect(persistent, contains('persistent members'));
+    expect(persistent, contains('file conflicts'));
+    expect(subAgentDelegationInstructionFor(), isNot(contains('persistent members')));
+    expect(AssistantSubAgentSpec.defaultSystemPrompt, contains('final report'));
   });
 
   test('团队角色包含协作规则且成员不引用负责人工具', () {
-    expect(teamLeadInstruction, contains('团队负责人'));
-    expect(teamLeadInstruction, contains('任务分配不等于成员已开始行动'));
-    expect(teamLeadInstruction, contains('写入范围应互不重叠'));
-    expect(teamMemberInstruction, contains('团队成员'));
-    expect(teamMemberInstruction, contains('不改派任务'));
+    expect(teamLeadInstruction, contains('team lead'));
+    expect(teamLeadInstruction, contains('Assigning a task does not mean the member has started'));
+    expect(teamLeadInstruction, contains('non-overlapping write scopes'));
+    expect(teamMemberInstruction, contains('team member'));
+    expect(teamMemberInstruction, contains('do not reassign tasks'));
     expect(teamMemberInstruction, isNot(contains('team.mode')));
     expect(teamMemberInstruction, isNot(contains('sub_agent')));
   });
 
   test('只有终端时提示核实命令结果、接管只读与输入限制', () {
     final text = assemble(tools: {'terminal_open', 'terminal_send'});
-    expect(text, contains('terminal_send 只是输入，需另行确认命令结果'));
-    expect(text, contains('用户接管后，回到只读'));
-    expect(text, contains('不代输密码、验证码或密钥'));
+    expect(text, contains('terminal_send only sends input; confirm command results separately'));
+    expect(text, contains('After user takeover, switch to read-only'));
+    expect(text, contains('Do not enter passwords, verification codes, or keys'));
     expect(text, isNot(contains('job_start')));
   });
 
   test('后台任务与终端共用一段跨工具策略', () {
-    expect(backgroundExecutionInstruction, contains('后台任务'));
-    expect(backgroundExecutionInstruction, contains('持久终端'));
-    expect(backgroundExecutionInstruction, isNot(contains('非零退出码')));
-    expect(backgroundExecutionInstruction, contains('用户接管后只读'));
-    expect(backgroundExecutionInstruction, contains('勿反复重开'));
+    expect(backgroundExecutionInstruction, contains('background jobs'));
+    expect(backgroundExecutionInstruction, contains('persistent terminal'));
+    expect(backgroundExecutionInstruction, isNot(contains('non-zero exit code')));
+    expect(backgroundExecutionInstruction, contains('After user takeover, stay read-only'));
+    expect(backgroundExecutionInstruction, contains('do not repeatedly reopen'));
   });
 
   test('等待策略只保留一套三档判据', () {
-    expect(waitPolicyInstruction, contains('有独立工作就继续做'));
-    expect(waitPolicyInstruction, contains('结束本轮'));
-    expect(waitPolicyInstruction, contains('一次带超时的阻塞等待'));
-    expect(waitPolicyInstruction, contains('不轮询状态'));
+    expect(waitPolicyInstruction, contains('Continue independent work when available'));
+    expect(waitPolicyInstruction, contains('end this turn'));
+    expect(waitPolicyInstruction, contains('single bounded blocking wait'));
+    expect(waitPolicyInstruction, contains('do not poll status'));
     expect(waitPolicyInstruction, isNot(contains('job_output')));
     expect(waitPolicyInstruction, isNot(contains('wait_agent')));
   });

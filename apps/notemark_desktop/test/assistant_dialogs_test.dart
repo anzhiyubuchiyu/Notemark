@@ -9,7 +9,7 @@ import 'package:notemark_design_system/notemark_design_system.dart';
 import 'package:notemark_desktop/features/assistant/assistant_capability_settings_dialog.dart';
 import 'package:notemark_desktop/features/assistant/assistant_mcp_server_editor_dialog.dart';
 import 'package:notemark_desktop/features/assistant/assistant_mcp_settings_dialog.dart';
-import 'package:notemark_desktop/features/assistant/assistant_memory_settings_dialog.dart';
+import 'package:notemark_desktop/features/assistant/assistant_memory_settings_view.dart';
 import 'package:notemark_desktop/features/assistant/assistant_settings_dialogs.dart';
 import 'package:notemark_desktop/features/assistant/assistant_page.dart';
 import 'package:notemark_desktop/features/assistant/assistant_service.dart';
@@ -761,46 +761,26 @@ void main() {
     expect(find.text('Skill 9'), findsOneWidget);
   });
 
-  testWidgets('AI 记忆设置只保留运行时记忆开关，保存不改动旧自动路由字段', (WidgetTester tester) async {
-    const AiProviderConfig config = AiProviderConfig(
-      providerId: 'custom',
-      protocol: AiProtocol.chatCompletions,
-      baseUrl: 'https://example.test/v1',
-      model: 'test',
-      runtimeMemoryEnabled: false,
-    );
-    AiProviderConfig? saved;
+  testWidgets('记忆设置视图只保留运行时记忆开关', (WidgetTester tester) async {
+    bool? changed;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: Builder(
-            builder: (BuildContext context) => FilledButton(
-              onPressed: () async {
-                saved = await showDialog<AiProviderConfig>(
-                  context: context,
-                  builder: (BuildContext context) =>
-                      const AssistantMemorySettingsDialog(config: config),
-                );
-              },
-              child: const Text('打开记忆设置'),
-            ),
+          body: AssistantMemorySettingsView(
+            enabled: false,
+            onChanged: (bool value) => changed = value,
           ),
         ),
       ),
     );
-    await tester.tap(find.text('打开记忆设置'));
-    await tester.pumpAndSettle();
 
     expect(find.text('模型自主运行时记忆'), findsOneWidget);
     expect(find.text('自动路由模块'), findsNothing, reason: '模块归属不再由开关控制');
     expect(find.textContaining('读写范围受记忆库权限限制'), findsOneWidget);
     await tester.tap(find.byType(SwitchListTile));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('保存'));
-    await tester.pumpAndSettle();
 
-    expect(saved, isNotNull);
-    expect(saved!.runtimeMemoryEnabled, isTrue);
+    expect(changed, isTrue);
   });
 
   test('token 数量单位解析与格式化往返', () {

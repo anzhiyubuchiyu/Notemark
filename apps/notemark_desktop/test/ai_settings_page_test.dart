@@ -71,6 +71,7 @@ void main() {
     WidgetTester tester, {
     List<Override> overrides = const <Override>[],
     bool routed = false,
+    AiSettingsTab initialTab = AiSettingsTab.models,
   }) async {
     tester.view.physicalSize = const ui.Size(1200, 820);
     tester.view.devicePixelRatio = 1;
@@ -115,7 +116,7 @@ void main() {
               GoRoute(
                 path: AppRoutes.settings,
                 builder: (BuildContext context, GoRouterState state) =>
-                    const Scaffold(body: AiSettingsPage()),
+                    Scaffold(body: AiSettingsPage(initialTab: initialTab)),
               ),
               GoRoute(
                 path: AppRoutes.assistantMemoryGraph,
@@ -140,7 +141,7 @@ void main() {
         child: router == null
             ? MaterialApp(
                 theme: NotemarkTheme.light(),
-                home: const Scaffold(body: AiSettingsPage()),
+                home: Scaffold(body: AiSettingsPage(initialTab: initialTab)),
               )
             : MaterialApp.router(
                 theme: NotemarkTheme.light(),
@@ -588,6 +589,17 @@ void main() {
     });
     expect(remaining, hasLength(1));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AI 设置：可按初始标签直接定位到记忆图谱', (WidgetTester tester) async {
+    await pumpAiPage(tester, initialTab: AiSettingsTab.memory);
+
+    expect(find.text('AI 记忆图谱'), findsOneWidget, reason: '首帧即停在记忆图谱标签');
+    expect(
+      find.byKey(const ValueKey<String>('ai-memory-graph-open')),
+      findsOneWidget,
+      reason: '无需先点标签就能看到记忆图谱入口',
+    );
   });
 
   testWidgets('AI 设置：记忆图谱标签页可进入 AI 记忆图谱路由', (WidgetTester tester) async {

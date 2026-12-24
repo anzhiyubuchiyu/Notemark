@@ -27,6 +27,7 @@ enum SettingsSection { appearance, editor, ai, window, data }
 Future<void> showNotemarkSettingsDialog(
   BuildContext context, {
   SettingsSection section = SettingsSection.appearance,
+  AiSettingsTab? aiTab,
 }) {
   return showNotemarkDialog<void>(
     context: context,
@@ -45,6 +46,7 @@ Future<void> showNotemarkSettingsDialog(
           child: SettingsPage(
             embedded: true,
             initialSection: section,
+            initialAiTab: aiTab,
             onClose: () => Navigator.of(dialogContext).pop(),
           ),
         ),
@@ -62,11 +64,15 @@ class SettingsPage extends ConsumerStatefulWidget {
     super.key,
     this.embedded = false,
     this.initialSection = SettingsSection.appearance,
+    this.initialAiTab,
     this.onClose,
   });
 
   final bool embedded;
   final SettingsSection initialSection;
+
+  /// AI 分区首帧停留的标签页；为空时留在默认的「模型配置」。
+  final AiSettingsTab? initialAiTab;
   final VoidCallback? onClose;
 
   @override
@@ -205,6 +211,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               spaces: spaces,
               customFontPath: customFontPath,
               customFontLabel: customFontLabel,
+              initialAiTab: widget.initialAiTab,
               onPickFont: _pickFont,
             ),
           ),
@@ -688,6 +695,7 @@ class _SettingsBody extends ConsumerWidget {
     required this.customFontPath,
     required this.customFontLabel,
     required this.onPickFont,
+    this.initialAiTab,
   });
 
   final SettingsSection section;
@@ -697,6 +705,9 @@ class _SettingsBody extends ConsumerWidget {
   final String customFontPath;
   final String customFontLabel;
   final Future<void> Function() onPickFont;
+
+  /// AI 分区首帧停留的标签页；为空时留在默认的「模型配置」。
+  final AiSettingsTab? initialAiTab;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -714,7 +725,11 @@ class _SettingsBody extends ConsumerWidget {
             ),
             child: _Breadcrumb(section: section),
           ),
-          const Expanded(child: AiSettingsPage()),
+          Expanded(
+            child: AiSettingsPage(
+              initialTab: initialAiTab ?? AiSettingsTab.models,
+            ),
+          ),
         ],
       );
     }

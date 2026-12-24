@@ -187,7 +187,7 @@ class AssistantSkillCatalog {
     for (final AssistantSkill skill in result.skills) {
       if (skill.name.trim().toLowerCase() != wanted) continue;
       final String page = await _contentOf(skill.path, offset: offset);
-      return '技能文件：${skill.path}\n$page';
+      return 'Skill file: ${skill.path}\n$page';
     }
     throw FormatException('未找到技能：$name（名字须来自可用技能清单）。');
   }
@@ -212,7 +212,7 @@ class AssistantSkillCatalog {
     int end = offset + maxSkillCharacters;
     if (_isLowSurrogate(content.codeUnitAt(end))) end--;
     return '${content.substring(offset, end)}\n\n'
-        '（本页已截断，next_offset=$end，请以相同名称继续读取）';
+        '(Page truncated, next_offset=$end; continue reading with the same name.)';
   }
 
   static bool _isLowSurrogate(int unit) => unit >= 0xdc00 && unit <= 0xdfff;

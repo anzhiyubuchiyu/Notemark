@@ -265,7 +265,7 @@ void main() {
 
     final List<AssistantMessage> memoryInjections = gateway.injected
         .where(
-          (AssistantMessage message) => !message.content.startsWith('【时间上下文】'),
+          (AssistantMessage message) => !message.content.startsWith('[Time Context]'),
         )
         .toList();
     expect(memoryInjections, hasLength(1));

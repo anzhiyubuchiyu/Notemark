@@ -46,16 +46,16 @@ class AssistantSubAgentSpec {
 
   /// 子代理任务规则；身份与工具限制由宿主身份段负责。
   static const String defaultSystemPrompt =
-      '围绕派发任务完成工作，不扩展到无关目标。'
-      '写文件前确认路径与当前版本；多个执行者可能并行修改时，只改自己的范围。'
-      '最终报告包含：完成内容、关键证据、遗留问题、验证结果。';
+      'Complete the dispatched task without expanding to unrelated goals. '
+      'Confirm paths and current versions before writing files; when multiple executors may edit in parallel, modify only your own scope. '
+      'Include in the final report: completed work, key evidence, remaining issues, and verification results.';
 }
 
 /// 父代理派发子代理的行为规范。
 String subAgentDelegationInstructionFor({bool canPersist = false}) =>
-    '只有相互独立、可并行的工作才派发 subagent 。在 tasks 写清目标、边界、附件和交付物。按 run_id 核对每次运行。'
-    '${canPersist ? '需长期联系时用团队成员管理工具注册常驻成员。' : ''}'
-    '交付前核对子代理结果、文件冲突和验证证据。';
+    'Dispatch subagent only for independent, parallelizable work. Specify goal, boundaries, attachments, and deliverables clearly in tasks. Track each run by run_id.'
+    '${canPersist ? ' Use team member management tools to register persistent members when ongoing contact is needed.' : ''}'
+    ' Verify sub-agent results, file conflicts, and verification evidence before delivery.';
 
 /// 子代理运行结果。
 class AssistantSubAgentResult {

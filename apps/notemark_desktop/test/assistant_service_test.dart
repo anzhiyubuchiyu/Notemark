@@ -650,7 +650,7 @@ void main() {
     await service.saveConfig(original);
     final before = await send();
     expect(before.tools.map((tool) => tool.name), contains('create_note'));
-    expect(before.systemPrompt, contains('可写入的应用数据：笔记'));
+    expect(before.systemPrompt, contains('Writable app data: notes'));
     await service.saveConfig(
       original.copyWith(
         dataPermissions: original.dataPermissions.withAccess(
@@ -663,8 +663,8 @@ void main() {
     final names = after.tools.map((tool) => tool.name).toSet();
     expect(names, containsAll(['read_note', 'write_library_item']));
     expect(names, isNot(contains('create_note')));
-    expect(after.systemPrompt, isNot(contains('可写入的应用数据：笔记')));
-    expect(after.systemPrompt, contains('可读取的应用数据：笔记'));
+    expect(after.systemPrompt, isNot(contains('Writable app data: notes')));
+    expect(after.systemPrompt, contains('Readable app data: notes'));
     await service.saveConfig(original);
     expect(
       (await send()).tools.map((tool) => tool.name),
@@ -865,7 +865,7 @@ void main() {
           ],
         )
         .toList();
-    expect(gateway.prompt, contains('项目认知不可用'));
+    expect(gateway.prompt, contains('Codebase index is unavailable'));
     expect(gateway.prompt, isNot(contains('codebase_search_graph')));
     expect(gateway.servers.map((s) => s.name), contains('external'));
   });
@@ -923,7 +923,7 @@ void main() {
         )
         .toList();
     expect(gateway.prompt, startsWith('我的规则'));
-    expect(gateway.prompt, contains('匹配技能描述'));
+    expect(gateway.prompt, contains('clearly matches a skill description'));
     expect(gateway.prompt, contains('mcp__mcp_123=索引'));
     expect(
       gateway.servers.singleWhere((s) => s.name == 'mcp-123').description,
@@ -985,7 +985,7 @@ void main() {
       final gateway = gateways[start];
       expect(gateway.servers.single.name, kind.name);
       expect(gateway.prompt, contains('tool_search'));
-      expect(gateway.prompt, contains('读完相应 SKILL.md'));
+      expect(gateway.prompt, contains('read the corresponding SKILL.md completely'));
       expect(gateway.body, contains('核对上级仓库的引用。'));
     }
   });
@@ -1042,15 +1042,15 @@ void main() {
         .toList();
 
     final String prompt = gateway.request?.systemPrompt ?? '';
-    expect(prompt, contains('用 read 读文件'));
-    expect(prompt, contains('文件按内容用 grep'));
-    expect(prompt, contains('文件按路径用 find'));
-    expect(prompt, contains('工作清单用于完成当前任务'));
-    expect(prompt, isNot(contains('覆盖已有文件前先用 read')));
-    expect(prompt, isNot(contains('编辑文件前先 read')));
-    expect(prompt, isNot(contains('命令非零退出码不一定表示失败')));
+    expect(prompt, contains('Use read to read files'));
+    expect(prompt, contains('Use grep to search files by content'));
+    expect(prompt, contains('Use find to locate files by path'));
+    expect(prompt, contains('The worklist tracks progress for completing the current task'));
+    expect(prompt, isNot(contains('Read an existing file before overwriting')));
+    expect(prompt, isNot(contains('Read a file before editing')));
+    expect(prompt, isNot(contains('A non-zero exit code does not necessarily mean a command failed')));
     expect(prompt, isNot(contains(backgroundExecutionInstruction)));
-    expect(prompt, contains('只有相互独立、可并行的工作才派发 subagent'));
+    expect(prompt, contains('Dispatch subagent only for independent, parallelizable work'));
     final remote = gateway.request!.tools.singleWhere((t) => t.name == 'remote_file');
     expect(remote.parameters['properties']['action']['enum'], ['list']);
   });
@@ -1091,19 +1091,19 @@ void main() {
         .toList();
 
     final String prompt = gateway.request?.systemPrompt ?? '';
-    expect(prompt, contains('覆盖已有文件前先用 read'));
-    expect(prompt, contains('编辑文件前先 read'));
-    expect(prompt, contains('工作清单用于完成当前任务'));
-    expect(prompt, contains('命令非零退出码不一定表示失败'));
-    expect(prompt, contains('文件按内容用 grep'));
-    expect(prompt, contains('文件按路径用 find'));
+    expect(prompt, contains('Read an existing file before overwriting'));
+    expect(prompt, contains('Read a file before editing'));
+    expect(prompt, contains('The worklist tracks progress for completing the current task'));
+    expect(prompt, contains('A non-zero exit code does not necessarily mean a command failed'));
+    expect(prompt, contains('Use grep to search files by content'));
+    expect(prompt, contains('Use find to locate files by path'));
     expect(prompt, contains(backgroundExecutionInstruction));
     final remote = gateway.request!.tools.singleWhere((t) => t.name == 'remote_file');
     expect(remote.parameters['properties']['action']['enum'], ['list', 'upload', 'download']);
     expect(prompt, isNot(contains('terminal_download')));
-    expect(prompt, contains('环境：Windows'));
-    expect(prompt, contains('日期：'));
-    expect(prompt, contains('工作目录：rw'));
+    expect(prompt, contains('Environment: Windows'));
+    expect(prompt, contains('Date: '));
+    expect(prompt, contains('Working directory: rw'));
     expect(prompt, isNot(contains(workspace.path)));
   });
 

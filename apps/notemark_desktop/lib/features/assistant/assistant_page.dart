@@ -37,10 +37,11 @@ import 'assistant_turn_runner.dart';
 import 'assistant_user_question_dialog.dart';
 import 'assistant_worklist_card.dart';
 import '../workbench/workbench_controller.dart';
+import '../settings/ai_settings_page.dart';
+import '../settings/settings_page.dart';
 
 import 'assistant_preferences_dialog.dart';
 
-import 'assistant_memory_settings_dialog.dart';
 import 'assistant_permission_panel.dart';
 
 /// 达到运行轮次上限时的界面提示：本轮被截断，已生成的内容与记录照常保留。
@@ -2597,24 +2598,13 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     if (openPreferences == true && mounted) await _openPreferences();
   }
 
-  Future<void> _openMemorySettings() async {
-    final AiProviderConfig? config = _config;
-    if (config == null) return;
-    final AssistantService service = ref.read(assistantServiceProvider);
-    final AiProviderConfig? updated =
-        await showNotemarkDialog<AiProviderConfig>(
-          context: context,
-          builder: (BuildContext context) =>
-              AssistantMemorySettingsDialog(config: config),
-        );
-    if (updated != null) {
-      await service.saveConfigForConversation(
-        _spaceId ?? '',
-        _conversationId,
-        updated,
-      );
-      if (mounted) setState(() => _config = updated);
-    }
+  /// 从侧栏进入记忆配置：直接定位到「设置 › AI › 记忆图谱」标签页。
+  Future<void> _openMemorySettings() {
+    return showNotemarkSettingsDialog(
+      context,
+      section: SettingsSection.ai,
+      aiTab: AiSettingsTab.memory,
+    );
   }
 
   @override

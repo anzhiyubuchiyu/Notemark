@@ -74,7 +74,7 @@ Future<String> loadProjectRules(
       final bool clipped = content.length < rule.content.length;
       retained.add((
         path: rule.path,
-        content: clipped ? '$content\n…（已截断）' : content,
+        content: clipped ? '$content\n… (truncated)' : content,
       ));
       budget -= content.length;
       if (clipped) break;
@@ -94,7 +94,7 @@ Future<String> loadProjectRules(
   }
   final StringBuffer buffer = StringBuffer()..write('\n\n<system-reminder>');
   if (nearestFirst.isNotEmpty) {
-    buffer.write('\n以下为项目规则，优先级在全局规则之后。');
+    buffer.write('\nProject rules follow; they have lower priority than global rules.');
   }
   for (final List<({String path, String content})> directoryRules
       in nearestFirst.reversed) {
@@ -125,9 +125,9 @@ Future<String> loadProjectRules(
   if (globalRule != null) {
     buffer
       ..write('\n\n### ')
-      ..write('Pi 全局规则（')
+      ..write('Pi global rules (')
       ..write(p.basename(globalRule.path))
-      ..write('）\n')
+      ..write(')\n')
       ..write(globalRule.content);
   }
   buffer.write('\n</system-reminder>');
@@ -149,7 +149,7 @@ Future<({String path, String content})?> _readGlobalRules(
   final bool clipped = content.length < rule.content.length;
   return (
     path: rule.path,
-    content: clipped ? '$content\n…（已截断）' : content,
+    content: clipped ? '$content\n… (truncated)' : content,
   );
 }
 

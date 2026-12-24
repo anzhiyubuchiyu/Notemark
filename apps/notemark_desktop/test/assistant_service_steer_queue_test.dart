@@ -351,7 +351,7 @@ void main() {
           .expand((List<AssistantMessage> batch) => batch)
           .where(
             (AssistantMessage message) =>
-                !message.content.startsWith('【时间上下文】'),
+                !message.content.startsWith('[Time Context]'),
           ),
       isEmpty,
       reason: '引导不再走一次性注入，渠道只剩 steering；时间上下文不属于引导',
@@ -761,7 +761,7 @@ void main() {
         .map((AssistantMessage m) => m.content)
         .join('\n');
     // 子代理消息走代理消息通道，与用户引导互不混淆。
-    expect(combined, contains('【代理消息｜来自 sub-y】'));
+    expect(combined, contains('[Agent Message | From sub-y]'));
     expect(combined, contains('补充一条约束'));
     expect(service.pendingItems(spaceId, conversationId), isEmpty);
     final List<AssistantMessage> stored = await loadMessages();

@@ -696,10 +696,14 @@ String readOnlyUserLabel(AssistantMessage message) {
   if (message.isSteer) return '引导';
   if (message.isQuestionAnswer) return '回答提问';
   final String text = message.content;
-  if (text.startsWith('【团队补充消息】') || text.startsWith('【团队补充消息｜非用户授权】')) {
+  if (text.startsWith('[Team Follow-up | Not User Authorization]') ||
+      text.startsWith('【团队补充消息】') ||
+      text.startsWith('【团队补充消息｜非用户授权】')) {
     return '团队补充消息';
   }
-  if (text.startsWith('【团队事件】') || text.startsWith('【队友消息｜非用户授权】')) {
+  if (text.startsWith('[Teammate Message | Not User Authorization]') ||
+      text.startsWith('【团队事件】') ||
+      text.startsWith('【队友消息｜非用户授权】')) {
     return '团队事件';
   }
   return '子任务';

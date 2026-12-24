@@ -95,17 +95,21 @@ Future<List<AssistantImage>> attachmentImagesById(
 }
 
 /// 工作清单规则：在 `worklist_write` 可用时下发。
-const String planToolInstruction = '工作清单用于完成当前任务，与用户待办分开。同一时间只保留一个进行中项，完成即更新。';
+const String planToolInstruction =
+    'The worklist tracks progress for completing the current task and is separate from user todos. '
+    'Keep only one item in progress at a time, and update it immediately upon completion.';
 
 /// 团队负责人的角色与协作规则。
 const String teamLeadInstruction =
-    '你是团队负责人。维护目标和依赖。任务中标明分工，各自写入范围应互不重叠。'
-    '任务分配不等于成员已开始行动。notify 开启且依赖通过验收后投递。核对交付后用 complete 验收。只回应需要推进的事项。';
+    'You are the team lead. Maintain goals and dependencies. Specify division of labor in tasks, with non-overlapping write scopes for each member. '
+    'Assigning a task does not mean the member has started acting. When notify is enabled, notification is delivered after dependencies pass acceptance. '
+    'Verify deliverables before accepting with complete. Respond only to items that need advancement.';
 
 /// 团队成员的角色与协作规则。
 const String teamMemberInstruction =
-    '你是团队成员。核对目标，按任务分工和写入范围行动，不改派任务。'
-    '认领后 start，受阻时 block，完成后 submit 交由负责人验收。需要协调时联系队友。无新工作即结束，宿主会投递结果。';
+    'You are a team member. Check the goal, act within your assigned duties and write scope, and do not reassign tasks. '
+    'Call start after claiming, block when obstructed, and submit when finished for lead acceptance. '
+    'Contact teammates when coordination is needed. End your turn when no new work remains; the host delivers your result.';
 
 /// 子代理树里的身份上下文：成员自己是谁、根是谁、可以怎么联系。
 ///
@@ -121,26 +125,26 @@ String agentIdentityInstruction({
   final bool isRoot = parent == null;
   final StringBuffer buffer = StringBuffer();
   if (isRoot) {
-    buffer.write('你是主代理“$self”。核实结果并向用户交付。');
+    buffer.write('You are the primary agent "$self". Verify results and deliver them to the user.');
     if (canUseTeam) {
-      buffer.write('协作须明确分工与依赖；派发默认不唤醒成员，notify 开启则于依赖完成后投递。');
+      buffer.write(' When collaborating, clarify responsibilities and dependencies; assignment does not wake members by default, and notify delivers after dependencies finish.');
     }
   } else {
     buffer
-      ..write('你是代理“$parent”派发的 subagent “$self”，协作树根为“lead”。\n')
-      ..write('继承主代理本轮权限，只用当前可见工具完成分工。不要再派发、管理团队或直接向用户提问。缺信息或权限时向上报告。')
-      ..write('再次唤醒时只报新增结论。');
+      ..write('You are subagent "$self", dispatched by agent "$parent"; the collaboration tree root is "lead".\n')
+      ..write('You inherit the primary agent\'s current permissions; use only currently visible tools to complete your assignment. Do not dispatch further, manage the team, or ask the user directly. Report upward when missing information or permissions. ')
+      ..write('When woken again, report only new conclusions.');
   }
   if (canMessageAgents) {
-    buffer.write('\n用 send_message 联系其他代理，发送消息不结束本轮。');
+    buffer.write('\nUse send_message to contact other agents; sending a message does not end this turn.');
   }
   if (canListAgents) {
-    buffer.write('\n用 list_agents 查看当前可达代理及其状态。');
+    buffer.write('\nUse list_agents to view reachable agents and their status.');
   }
   if (!isRoot && reportToParent && canMessageAgents) {
     buffer.write(
-      '\n仅在需要父代理决策或改变计划时，发送可独立阅读的增量。'
-      '宿主会自动投递最终答复，不要再用 send_message 发送结论、精简版或相同进度。',
+      '\nSend a self-contained incremental update only when a decision from the parent agent or a plan change is needed. '
+      'The host automatically delivers the final reply; do not use send_message to send conclusions, summaries, or duplicate progress.',
     );
   }
   return buffer.toString();

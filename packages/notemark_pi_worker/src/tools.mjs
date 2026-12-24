@@ -27,7 +27,7 @@ export function groupToolDefinition(pi, hostNames) {
   return {
     name: GROUP_TOOL,
     label: '加载业务工具组',
-    description: '需要同一业务组的多项操作时按组名一次加载。单项操作用 tool_search。',
+    description: 'Load all authorized tools in the same business group by group name at once. Use tool_search for a single operation.',
     exposure: 'model-only',
     parameters: {
       type: 'object', properties: { group: { type: 'string' } },
@@ -35,15 +35,15 @@ export function groupToolDefinition(pi, hostNames) {
     },
     async execute(_id, { group }) {
       const name = group.trim();
-      if (!name) throw new Error('请提供工具组名称。');
+      if (!name) throw new Error('Provide a tool group name.');
       const active = pi.getActiveTools();
       const loaded = pi.getAllTools()
         .filter(tool => hostNames.has(tool.name) && registeredGroupOf(tool) === name && !active.includes(tool.name))
         .map(tool => tool.name);
       if (loaded.length) pi.setActiveTools([...active, ...loaded]);
       const text = loaded.length
-        ? `下一次请求可使用：${loaded.join('、')}。`
-        : '该组没有可新增的工具，请核对当前工具表和可用组名。';
+        ? `Available on the next request: ${loaded.join(', ')}.`
+        : 'No additional tools can be loaded for that group; verify the current tool list and available group names.';
       return { content: [{ type: 'text', text }], details: { loaded } };
     },
   };

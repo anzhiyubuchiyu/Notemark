@@ -5,15 +5,14 @@ import 'package:notemark_desktop/features/assistant/assistant_tools.dart';
 void main() {
   test('根的身份上下文声明自己、并给出联系与发现方式', () {
     final String text = agentIdentityInstruction(self: 'lead');
-    expect(text, contains('你是主代理“lead”'));
-    expect(text, contains('用 send_message 联系其他代理'));
+    expect(text, contains('You are the primary agent "lead"'));
+    expect(text, contains('Use send_message to contact other agents'));
     expect(text, contains('list_agents'));
     expect(
       text,
-      isNot(contains('协作树根为')),
+      isNot(contains('collaboration tree root is')),
       reason: '根不是被别人派发的代理',
     );
-    expect(text, isNot(contains('协作树根为')), reason: '根不是被别人派发的代理');
   });
 
   test('子代理的身份上下文写明派发者、自己的名字与完成时的回报要求', () {
@@ -21,10 +20,10 @@ void main() {
       self: 'reviewer',
       parent: 'lead',
     );
-    expect(text, contains('代理“lead”派发的子代理“reviewer”'));
-    expect(text, contains('协作树根为“lead”'));
-    expect(text, contains('发送可独立阅读的增量'));
-    expect(text, contains('发送消息不结束本轮'));
+    expect(text, contains('subagent "reviewer", dispatched by agent "lead"'));
+    expect(text, contains('collaboration tree root is "lead"'));
+    expect(text, contains('self-contained incremental update'));
+    expect(text, contains('sending a message does not end this turn'));
     expect(text, contains('list_agents'));
   });
 

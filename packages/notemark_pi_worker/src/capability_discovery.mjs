@@ -81,7 +81,7 @@ export function configureSkillCatalog(options, skills, active, contextBudget) {
   const sample = entries.map(item => item.name + item.summary).join('\n');
   const budget = contextBudget > 0
     ? Math.floor(contextBudget * 0.02 * 4 * sample.length / Buffer.byteLength(sample)) : 8000;
-  options.sections.skills = '可用技能（按名称调用 skill 读取 SKILL.md）\n' + catalogLines(entries, budget);
+  options.sections.skills = 'Available skills (call skill by name to read SKILL.md)\n' + catalogLines(entries, budget);
 }
 
 /** 只列出本轮授权的业务组。按名称声明具体参数仍由 Pi 的下一次工具装配负责。 */
@@ -91,9 +91,9 @@ export function configureHostGroups(options, tools, active) {
   const groups = [...new Set(tools.map(registeredGroupOf).filter(Boolean))];
   if (!groups.length) return;
   options.sections.notemark_tools = [
-    `NoteMark 按需工具组：${groups.join('、')}。`,
-    '仅搜索未声明的工具。已知完整工具名时直接用它作 tool_search 查询，否则用动作和对象并设 limit 为 1–3。按下次请求的声明调用。',
-    active.includes(GROUP_TOOL) ? `同组多项操作可用 ${GROUP_TOOL} 加载整组，group 须填上列组名。` : '',
+    `NoteMark on-demand tool groups: ${groups.join(', ')}.`,
+    'Search only for undeclared tools. If the exact tool name is known, pass it directly as the tool_search query; otherwise search by action and object with limit 1–3. Call the tool using the schema from the next request.',
+    active.includes(GROUP_TOOL) ? `To load multiple operations in the same group, call ${GROUP_TOOL} with group set to one of the group names listed above.` : '',
   ].join('\n');
 }
 
@@ -107,7 +107,7 @@ export function directMcpSection(tools, active) {
   }
   if (!services.size) return '';
   const entries = [...services.keys()].sort().map(name => ({ name, summary: services.get(name) }));
-  return '可直接调用的 MCP 服务及用途（按已声明的工具名调用）\n' + catalogLines(entries, 4096);
+  return 'Directly callable MCP services and purposes (call using declared tool names)\n' + catalogLines(entries, 4096);
 }
 
 const environmentNames = new Set([
@@ -155,11 +155,11 @@ export class TurnSkillMentions {
         let length = Math.min(this.remaining, source.length);
         if (length && source.codePointAt(length - 1) > 0xffff) length--;
         const rest = !length || length < source.length
-          ? `\n请继续调用 skill 读取，name=${name}，offset=${length}。` : '';
-        block = `【本轮点名技能 ${name} · ${filePath}】\n${source.slice(0, length)}${rest}`;
+          ? `\nContinue reading with skill: name=${name}, offset=${length}.` : '';
+        block = `[Mentioned Skill This Turn: ${name} · ${filePath}]\n${source.slice(0, length)}${rest}`;
         this.remaining -= length;
       } catch {
-        block = `点名技能 ${name} 读取失败，请说明并使用可用的替代方式。`;
+        block = `Failed to read mentioned skill ${name}; explain this and use a viable alternative.`;
       }
       this.loaded.set(skill, block);
     }

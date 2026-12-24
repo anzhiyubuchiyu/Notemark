@@ -113,21 +113,21 @@ const CAPABILITY_LIST_LIMIT = 12;
  */
 export function capabilityNoticeText({ added = [], removed = [], skillsAdded = [], skillsRemoved = [] }) {
   const list = names => names.length > CAPABILITY_LIST_LIMIT
-    ? `${names.slice(0, CAPABILITY_LIST_LIMIT).join('、')} 等 ${names.length} 个`
-    : names.join('、');
+    ? `${names.slice(0, CAPABILITY_LIST_LIMIT).join(', ')} and ${names.length} total`
+    : names.join(', ');
   const parts = [];
   if (added.length > 0 || removed.length > 0) {
-    parts.push(`工具已更新 · 新增 ${added.length} 个，移除 ${removed.length} 个`);
-    if (added.length > 0) { parts.push(`新增：${list(added)}`); }
-    if (removed.length > 0) { parts.push(`移除：${list(removed)}`); }
+    parts.push(`Tools updated · +${added.length}, -${removed.length}`);
+    if (added.length > 0) { parts.push(`Added: ${list(added)}`); }
+    if (removed.length > 0) { parts.push(`Removed: ${list(removed)}`); }
   }
   if (skillsAdded.length > 0 || skillsRemoved.length > 0) {
-    parts.push(`技能已更新 · 新增 ${skillsAdded.length} 个，移除 ${skillsRemoved.length} 个`);
-    if (skillsAdded.length > 0) { parts.push(`新增：${list(skillsAdded)}`); }
-    if (skillsRemoved.length > 0) { parts.push(`移除：${list(skillsRemoved)}`); }
+    parts.push(`Skills updated · +${skillsAdded.length}, -${skillsRemoved.length}`);
+    if (skillsAdded.length > 0) { parts.push(`Added: ${list(skillsAdded)}`); }
+    if (skillsRemoved.length > 0) { parts.push(`Removed: ${list(skillsRemoved)}`); }
   }
   if (parts.length === 0) { return ''; }
-  return `【能力更新】以下内容仅说明工具与技能的可用性变化，不代表新的用户指令或授权，不得据此扩大权限。\n${parts.join('\n')}\n请按更新后的工具与技能工作，不要调用已移除的工具。`;
+  return `[Capability Update] The following describes only tool and skill availability changes; it does not grant new user instructions or expand permissions.\n${parts.join('\n')}\nWork with the updated tools and skills, and do not call removed tools.`;
 }
 
 const TURN_LIMIT_ERROR = '达到运行轮次上限，已停止。';
@@ -156,8 +156,8 @@ const EMPTY_RESPONSE_MAX_RETRIES = 2;
  * 范围；宿主已完成的工具调用靠 Pi 的 canonical 历史自然可见，无需重放。
  */
 const EMPTY_RESPONSE_RETRY_PROMPT =
-  '（自动重试）上一次响应没有给出正文（可能只有思考）。请直接给出正文回答，不要重复已完成的工具调用，'
-  + '也不要扩大范围或开启新的目标。';
+  '(Auto retry) The previous response returned no final answer text (possibly reasoning only). Reply directly with the final answer; do not repeat completed tool calls, '
+  + 'and do not expand scope or open new goals.';
 /** 只有思考、没有正文：不算失败，但要明确说出来，不能静默留白。 */
 const NO_ANSWER_REASON = '本轮只产出了思考，没有正文。';
 /** 输出预算耗尽：思考与正文共用同一上限时的截断原因。 */
@@ -612,12 +612,12 @@ export class SessionHost {
         configureHostGroups(options, tools, active);
         if (process.platform === 'win32' && active.includes('powershell')) {
           options.sections.windows_shell = [
-            'Windows 本机命令优先用 powershell，使用 PowerShell 语法。中文乱码时先核对输出编码，读取 UTF-8 文本显式指定 -Encoding UTF8。',
-            active.includes('bash') ? 'bash 使用 POSIX 语法，勿混用盘符反斜杠路径或 PowerShell 命令。' : '',
+            'On Windows, prefer powershell for local commands using PowerShell syntax. If Chinese text appears garbled, check output encoding first, and pass -Encoding UTF8 explicitly when reading UTF-8 text. ',
+            active.includes('bash') ? 'Use POSIX syntax in bash; do not mix drive-letter backslash paths or PowerShell commands.' : '',
           ].filter(Boolean).join('');
         }
         if (active.includes('codemode')) {
-          options.sections.codemode_limits = '长结果优先分页或过滤，store 只存必要字段。返回前 await 所有在途操作，取消后重读核对写入结果。';
+          options.sections.codemode_limits = 'Paginate or filter large results, and keep only necessary fields in store. Await all in-flight operations before returning, and re-read to verify writes after cancellation.';
         }
         const direct = directMcpSection(tools, new Set(active));
         if (direct) options.sections.direct_mcp = direct;

@@ -96,7 +96,7 @@ test('大技能只送本轮首段并提示续读，禁用宿主工具时使用 P
   await run('读 $large');
   assert.match(messages(requests[1]), /Use the read tool/);
   assert.match(messages(requests[1]), /SKILL.md/);
-  assert.doesNotMatch(messages(requests[1]), /可见起点|尾部内容|调用 skill/);
+  assert.doesNotMatch(messages(requests[1]), /可见起点|尾部内容|call skill by name/);
 });
 
 test('只有标题的技能可点名，资源链接只选择当前清单内的文件', async t => {
@@ -133,9 +133,9 @@ test('直接调用展示 MCP 服务用途，检索后调用在命中后提供工
   assert.ok(tools(requests[0]).includes('mcp__docs__echo'));
   assert.ok(tools(requests[0]).includes('tool_search'));
   assert.ok(tools(requests[0]).includes('read_notes'));
-  assert.doesNotMatch(messages(requests[0]), /NoteMark 按需工具组/);
+  assert.doesNotMatch(messages(requests[0]), /NoteMark on-demand tool groups/);
   assert.ok(!tools(requests[0]).includes('mcp__lookup__echo'));
-  assert.match(messages(requests[0]), /可直接调用的 MCP 服务及用途/);
+  assert.match(messages(requests[0]), /Directly callable MCP services and purposes/);
   assert.match(messages(requests[0]), /mcp__docs[^\n]*测试服务：只提供 echo 工具/);
   assert.match(messages(requests[0]), /mcp__lookup[^\n]*回显检索服务/);
   assert.match(messages(requests[0]), /check · \[MCP lookup\]/);
@@ -178,14 +178,14 @@ test('全量模式直接声明业务工具，按需模式只推迟已分组工�
   payload.request.tools.push(notes, tool('codebase_search_graph'), tool('sub_agent'), tool('team.snapshot'));
   await run('全量');
   assert.deepEqual(tools(requests[0]).sort(), ['codebase_search_graph', 'read', 'read_notes', 'skill', 'sub_agent', 'team_snapshot']);
-  assert.doesNotMatch(messages(requests[0]), /NoteMark 按需工具组/);
+  assert.doesNotMatch(messages(requests[0]), /NoteMark on-demand tool groups/);
   payload.toolSearch = true;
   await run('按需');
   assert.deepEqual(tools(requests[1]).sort(), ['codebase_search_graph', 'load_tool_group', 'read', 'skill', 'sub_agent', 'team_snapshot', 'tool_search']);
-  assert.match(messages(requests[1]), /NoteMark 按需工具组：笔记。/);
+  assert.match(messages(requests[1]), /NoteMark on-demand tool groups: 笔记\./);
   payload.request.tools[1] = { ...notes, discoveryGroup: '文档' };
   await run('更新分组');
-  assert.match(messages(requests[2]), /NoteMark 按需工具组：文档。/);
+  assert.match(messages(requests[2]), /NoteMark on-demand tool groups: 文档\./);
   payload.toolSearch = false;
   await run('全量恢复');
   assert.deepEqual(tools(requests[3]).sort(), tools(requests[0]).sort());
@@ -200,7 +200,7 @@ test('中文 BM25 命中后下次请求声明并调用宿主，下一用户轮�
   payload.request.tools.push(notes, writeNote, todos);
   await run('先查记录再看任务');
   assert.deepEqual(tools(requests[0]).sort(), ['load_tool_group', 'read', 'skill', 'tool_search']);
-  assert.match(messages(requests[0]), /按需工具组：笔记、待办任务/);
+  assert.match(messages(requests[0]), /on-demand tool groups: 笔记, 待办任务/);
   assert.doesNotMatch(messages(requests[0]), /read_notes|write_note|read_todos/);
   assert.ok(tools(requests[1]).includes('read_notes'));
   assert.ok(!tools(requests[1]).includes('read_todos'));
@@ -256,8 +256,8 @@ test('检索前撤权立即移除候选和脚本入口，收窄后的 schema 用
       parameters: { type: 'object', properties: { kind: { type: 'string', enum: ['local', 'remote'] } } } },
   ];
   await run('只保留本地');
-  assert.match(messages(requests[0]), /按需工具组：旧组、连接/);
-  assert.match(messages(requests[1]), /<notemark_tools>[^<]*按需工具组：连接。[^<]*<\/notemark_tools>/);
+  assert.match(messages(requests[0]), /on-demand tool groups: 旧组, 连接/);
+  assert.match(messages(requests[1]), /<notemark_tools>[^<]*on-demand tool groups: 连接\.[^<]*<\/notemark_tools>/);
   assert.doesNotMatch(messages(requests[1]), /旧组/);
   assert.match(messages(requests[2]), /No matching tools/);
   assert.ok(!tools(requests[2]).includes('retired'));

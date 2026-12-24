@@ -116,8 +116,8 @@ test('工具集合变化在下一次用户请求通知一次，并在首个模�
     const users = provider.requests.at(-1).body.messages
       .filter(item => item.role === 'user')
       .map(item => textOfContent(item.content));
-    assert.equal(users.filter(text => text.includes('工具已更新')).length, 1);
-    assert.ok(users.some(text => text.includes('新增：outline')));
+    assert.equal(users.filter(text => text.includes('Tools updated')).length, 1);
+    assert.ok(users.some(text => text.includes('Added: outline')));
 
     // 第三轮能力不变：不重复通知，也不重复注入。
     const third = await runTurn(host, {
@@ -129,7 +129,7 @@ test('工具集合变化在下一次用户请求通知一次，并在首个模�
     const thirdUsers = provider.requests.at(-1).body.messages
       .filter(item => item.role === 'user')
       .map(item => textOfContent(item.content));
-    assert.equal(thirdUsers.filter(text => text.includes('工具已更新')).length, 0);
+    assert.equal(thirdUsers.filter(text => text.includes('Tools updated')).length, 0);
     await host.dispose();
   } finally {
     await provider.close();
@@ -172,7 +172,7 @@ test('慢连接的 MCP 工具在续轮和模型切换后不误报变更，停用
   await run('切换模型');
   assert.ok(!tools(requests[2]).includes('mcp__slow__echo'));
   assert.deepEqual(changes, []);
-  assert.doesNotMatch(messages(requests[2]), /工具已更新/);
+  assert.doesNotMatch(messages(requests[2]), /Tools updated/);
   await waitForMcp(host, payload, 1);
   await run('连接完成');
   assert.deepEqual(changes, []);
@@ -205,7 +205,7 @@ test('多服务重连仅报告真实停用、隐藏与宿主撤权，保留长�
   assert.deepEqual(changes[0].added, []);
   assert.deepEqual(changes[0].removed.sort(), ['mcp__off__echo', 'mcp__private__echo', 'read', 'skill']);
   assert.deepEqual(tools(requests[2]).sort(), ['codemode', 'tool_search']);
-  assert.match(messages(requests[2]), /移除 4 个/);
+  assert.match(messages(requests[2]), /Tools updated · \+0, -4/);
   assert.ok(!messages(requests[2]).includes(hashed));
   await waitForMcp(host, payload, 2);
   await run('剩余服务就绪');
@@ -253,18 +253,18 @@ for (const result of ['空清单', '连接失败', '后台连接失败']) {
     assert.ok(!tools(requests[1]).includes('mcp__docs__echo'));
     if (background) {
       assert.deepEqual(changes, []);
-      assert.doesNotMatch(messages(requests[1]), /工具已更新/);
+      assert.doesNotMatch(messages(requests[1]), /Tools updated/);
       await writeFile(release, '', 'utf8');
       const runner = host.conversations.get(payload.conversationId).session.extensionRunner;
       await runner.getCommand('mcp').handler('', runner.createCommandContext());
       await run('连接结束');
     }
     assert.deepEqual(changes[0]?.removed.sort(), [...resourceTools, 'mcp__docs__echo'].sort());
-    assert.match(messages(requests.at(-1)), /移除 4 个/);
+    assert.match(messages(requests.at(-1)), /Tools updated · \+0, -4/);
     assert.doesNotMatch(messages(requests.at(-1)), /设置变更后/);
     await run('继续');
     assert.equal(changes.length, 1);
-    assert.doesNotMatch(messages(requests.at(-1)), /工具已更新/);
+    assert.doesNotMatch(messages(requests.at(-1)), /Tools updated/);
   });
 }
 
@@ -300,7 +300,7 @@ test('能力变更说明在供应商重试成功前不会丢失', async () => {
         .filter(item => item.role === 'user')
         .map(item => textOfContent(item.content));
       assert.equal(
-        users.filter(text => text.includes('工具已更新')).length,
+        users.filter(text => text.includes('Tools updated')).length,
         1,
         '失败请求与重试请求都应携带同一条能力说明',
       );
@@ -315,7 +315,7 @@ test('能力变更说明在供应商重试成功前不会丢失', async () => {
       .filter(item => item.role === 'user')
       .map(item => textOfContent(item.content));
     assert.equal(
-      thirdUsers.filter(text => text.includes('工具已更新')).length,
+      thirdUsers.filter(text => text.includes('Tools updated')).length,
       0,
       '确认收到后能力说明不应重复注入',
     );
@@ -360,7 +360,7 @@ test('技能清单变化在下一次用户请求按新增/移除通知', async (
     const users = provider.requests.at(-1).body.messages
       .filter(item => item.role === 'user')
       .map(item => textOfContent(item.content));
-    assert.equal(users.filter(text => text.includes('技能已更新')).length, 1);
+    assert.equal(users.filter(text => text.includes('Skills updated')).length, 1);
     await host.dispose();
   } finally {
     await provider.close();

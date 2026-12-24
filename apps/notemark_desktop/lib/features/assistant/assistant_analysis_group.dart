@@ -7,6 +7,7 @@ import 'package:notemark_ai/notemark_ai.dart';
 import 'package:notemark_design_system/notemark_design_system.dart';
 
 import '../../app/app_text_scale.dart';
+import 'assistant_disclosure.dart';
 import 'assistant_message_images.dart';
 import 'assistant_message_view.dart';
 
@@ -782,7 +783,9 @@ class _AssistantAnalysisStepState extends State<_AssistantAnalysisStep> {
   @override
   void initState() {
     super.initState();
-    _localExpanded = widget.batchIndex != null;
+    // 批次内的终端步骤只保留一行摘要，参数与结果由用户点开查看；
+    // 避免批次展开时同时出现多个详情滚动区。
+    _localExpanded = false;
   }
 
   @override

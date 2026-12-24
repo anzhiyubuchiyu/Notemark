@@ -269,17 +269,17 @@ class CodebaseProject {
   Object? _failure;
   final tools = <AssistantTool>[];
   static const queries = {
-    'get_architecture': '看架构',
-    'search_graph': '找符号',
-    'trace_path': '查调用',
-    'get_code_snippet': '读符号源码',
-    'get_file_outline': '看文件结构',
-    'get_graph_schema': '看图谱结构',
-    'query_graph': '查图谱关系',
-    'detect_changes': '查变更影响',
-    'search_code': '搜代码文本',
-    'check_index_coverage': '核对文件覆盖',
-    'index_status': '查索引状态',
+    'get_architecture': 'inspect architecture',
+    'search_graph': 'find symbols',
+    'trace_path': 'trace call paths',
+    'get_code_snippet': 'read symbol source',
+    'get_file_outline': 'view file outline',
+    'get_graph_schema': 'inspect graph schema',
+    'query_graph': 'query graph relations',
+    'detect_changes': 'inspect change impact',
+    'search_code': 'search code text',
+    'check_index_coverage': 'check file coverage',
+    'index_status': 'check index status',
   };
   // 项目与响应格式由宿主绑定，变更分析沿用仓库内的配置。
   static const _boundParameters = {
@@ -292,12 +292,12 @@ class CodebaseProject {
     final hints = [
       for (final entry in queries.entries)
         if (names.contains('codebase_${entry.key}'))
-          'codebase_${entry.key} ${entry.value}',
+          'codebase_${entry.key}: ${entry.value}',
     ];
     if (hints.isEmpty) return '';
-    return '项目认知工具已绑定当前项目。${hints.join('、')}。'
-        '${hasSkill && names.contains('skill') ? '结构探索时先读取 codebase-memory 技能。' : ''}'
-        '索引覆盖不全时核对源码。记忆中的代码引用使用 code:仓库相对路径。';
+    return 'Codebase tools are bound to the current project. ${hints.join(', ')}. '
+        '${hasSkill && names.contains('skill') ? 'Read the codebase-memory skill first for structural exploration. ' : ''}'
+        'Check source files directly when index coverage is incomplete. Use code:<repo-relative-path> for code references in memories.';
   }
 
   Future<void> _connect() async {

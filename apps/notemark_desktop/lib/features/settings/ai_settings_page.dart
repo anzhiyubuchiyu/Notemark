@@ -12,7 +12,7 @@ import 'package:notemark_design_system/notemark_design_system.dart';
 
 import '../assistant/assistant_capability_settings_dialog.dart';
 import '../assistant/assistant_mcp_settings_dialog.dart';
-import '../assistant/assistant_memory_settings_dialog.dart';
+import '../assistant/assistant_memory_settings_view.dart';
 import '../assistant/assistant_permission_panel.dart';
 import '../assistant/assistant_pi_compat_settings_view.dart';
 import '../assistant/assistant_preferences_dialog.dart';
@@ -22,7 +22,7 @@ import '../assistant/assistant_token_usage_view.dart';
 import 'ai_provider_editor_page.dart';
 
 /// AI 设置的标签页。
-enum _AiSettingsTab {
+enum AiSettingsTab {
   models('模型配置'),
   usage('用量统计'),
   memory('记忆图谱'),
@@ -32,7 +32,7 @@ enum _AiSettingsTab {
   instructions('项目指令'),
   tools('内置函数');
 
-  const _AiSettingsTab(this.label);
+  const AiSettingsTab(this.label);
 
   final String label;
 }
@@ -43,7 +43,10 @@ enum _AiSettingsTab {
 /// 模型配置列出全部供应商档案并可切换当前使用，点击行进入
 /// [AiProviderEditorPage]；其余标签页复用原对话框的可嵌入视图，不再有重复入口。
 class AiSettingsPage extends ConsumerStatefulWidget {
-  const AiSettingsPage({super.key});
+  const AiSettingsPage({super.key, this.initialTab = AiSettingsTab.models});
+
+  /// 首帧停留的标签页：从侧栏「记忆图谱设置」等入口进入时直接定位。
+  final AiSettingsTab initialTab;
 
   @override
   ConsumerState<AiSettingsPage> createState() => _AiSettingsPageState();
@@ -292,7 +295,8 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
             },
           )
         : DefaultTabController(
-            length: _AiSettingsTab.values.length,
+            length: AiSettingsTab.values.length,
+            initialIndex: widget.initialTab.index,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
@@ -322,7 +326,7 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
     return NotemarkTabBar(
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
       tabs: <Widget>[
-        for (final _AiSettingsTab tab in _AiSettingsTab.values)
+        for (final AiSettingsTab tab in AiSettingsTab.values)
           Tab(height: 40, text: tab.label),
       ],
     );

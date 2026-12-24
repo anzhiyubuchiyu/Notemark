@@ -115,7 +115,7 @@ void main() {
       roots: <String>[root.path],
     );
     expect(content.length, lessThan(body.length));
-    expect(content, contains('已截断'));
+    expect(content, contains('truncated'));
     expect(content, contains('# 大技能'));
   });
 
