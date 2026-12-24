@@ -60,7 +60,7 @@ Pi 报文的 `diagnostics` 以 `runId`、`sequence` 和 `requestId` 关联每次
 
 ## 工具清单
 
-Cubird 的 66 个内置函数由 `desktopToolSpecs` 定义。`action` 选择同组操作，执行时按具体动作检查权限。内置函数页保存个人开关，权限面板按当前配置显示可用数量和限制原因。Pi 自带工具、用户配置的 MCP 和内置项目查询工具单独管理。
+Cubird 的 67 个内置函数由 `desktopToolSpecs` 定义。`action` 选择同组操作，执行时按具体动作检查权限。内置函数页保存个人开关，权限面板按当前配置显示可用数量和限制原因。Pi 自带工具、用户配置的 MCP 和内置项目查询工具单独管理。
 
 项目认知工具使用 `codebase_` 前缀。用 `codebase_get_architecture` 了解结构，`codebase_search_graph` 查找符号，`codebase_trace_path` 跟踪调用，`codebase_detect_changes` 查看改动影响。宿主绑定项目、启动后台索引并核对索引目录。模型只能发起当前项目的查询。索引建立中或不可用时，可以直接核对源码。
 
@@ -83,12 +83,13 @@ Cubird 的 66 个内置函数由 `desktopToolSpecs` 定义。`action` 选择同�
 ### 会话与调用历史
 
 - `list_conversations` 的 `list` 和 `search` 返回同形分页对象。搜索在当前空间按标题做字面匹配，先过滤再按创建顺序倒序分页。默认每页 30 条，上限 100 条。读取 `items`，有下一页时将 `nextOffset` 传给 `offset`。新建或改名使用 `manage_conversation`。
-- `read_conversation_history` 按消息顺序分页，支持 `role`、`toolName`、`toolCallId`、`errorsOnly`。默认只返回工具调用关系和状态，参数及结果正文分别由 `includeToolArguments` 和 `includeToolResults` 请求，受权限和脱敏处理约束。
+- `search_conversation_history` 跨当前空间历史会话检索消息正文（`messages_fts` 词索引、`messages_fts_trigram` 中文与子串索引、`LIKE` 回退及隐式 `AND` 无结果时的 `OR` 放宽重试），按会话去重并过滤仅调用历史/工具检索且无正文的回声消息。默认排除当前会话（`excludeCurrent: true`）与内部代理会话（`--sub--` / `team:`，`includeInternal: false`），支持 `after` / `before`（ISO 日期/时间或 `24h` / `7d` / `2w`）、`sort`（`relevance` / `newest` / `oldest`）及 `detail`（默认 `adaptive` 仅展开首位，`full` 尽量展开全部）。未授权或已关闭的 `tool` 正文与参数不参与命中；所有摘要均先脱敏再定位切片与高亮（`>>>...<<<`），仅命中脱敏敏感值时不返回。
+- `read_conversation_history` 按消息顺序分页，支持 `role`、`toolName`、`toolCallId`、`errorsOnly`。传 `aroundPosition` 时返回围绕该 `position` 的前后 `window`（1–20，默认 5）条上下文窗口，锚点缺失时吸附到最近消息并返回 `snappedFrom`；传 `query` 时在单会话内检索匹配消息（`aroundPosition` 优先于 `query`）。默认只返回工具调用关系和状态，参数及结果正文分别由 `includeToolArguments` 和 `includeToolResults` 请求，受权限和脱敏处理约束（且禁止回读 `read_conversation_history` 与 `search_conversation_history` 自身载荷）。
 - 历史页的 `maxBytes` 按编码后 JSON 的 UTF-8 字节数计算，默认 16384，范围 1024 至 49152。若 `hasMore` 为真，保留筛选与详情选项，将 `nextOffset` 和 `nextContentOffset` 分别传回 `offset` 和 `contentOffset`。缺省的正文偏移为 0。
 
 ### 工具发现与分组
 
-“工具按需检索”由 `toolSearchEnabled` 控制。关闭时，当前角色获准的宿主工具全部直接声明。开启后，34 个业务入口具备按需加载资格，具体数量由当前授权决定。数据工具沿用 `AssistantToolSpec.dataAccess.domain`，其余组由工具规格指定。
+“工具按需检索”由 `toolSearchEnabled` 控制。关闭时，当前角色获准的宿主工具全部直接声明。开启后，35 个业务入口具备按需加载资格，具体数量由当前授权决定。数据工具沿用 `AssistantToolSpec.dataAccess.domain`，其余组由工具规格指定。
 
 | 入口 | 首次请求与使用方式 |
 | --- | --- |

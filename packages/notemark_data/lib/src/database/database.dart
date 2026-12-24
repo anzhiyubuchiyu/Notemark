@@ -39,6 +39,7 @@ class NotemarkDatabase {
         }
         if (schemaVersion == spaceSchemaVersion) {
           _upgradeContentSpace(database, currentVersion);
+          _upgradeSpaceServices(database, currentVersion);
         }
         database.execute('COMMIT');
         database.execute('PRAGMA user_version = $schemaVersion');
@@ -60,7 +61,7 @@ class NotemarkDatabase {
     schemaVersion: settingsSchemaVersion,
   );
 
-  static const int spaceSchemaVersion = 8;
+  static const int spaceSchemaVersion = 9;
 
   /// 已存在库的增量结构升级：版本 7 → 8 重建待办活动触发器。
   ///
@@ -73,6 +74,23 @@ class NotemarkDatabase {
         if (statement.contains('todo_updated_activity')) {
           database.execute(statement);
         }
+      }
+    }
+  }
+
+  /// 空间服务表升级：版本 < 9 为已有消息回填全文与子串检索索引。
+  static void _upgradeSpaceServices(Database database, int fromVersion) {
+    if (fromVersion < 9) {
+      final bool hasMessages = database
+          .select(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages'",
+          )
+          .isNotEmpty;
+      if (hasMessages) {
+        database.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')");
+        database.execute(
+          "INSERT INTO messages_fts_trigram(messages_fts_trigram) VALUES('rebuild')",
+        );
       }
     }
   }

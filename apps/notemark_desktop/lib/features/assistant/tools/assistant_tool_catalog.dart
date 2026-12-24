@@ -600,12 +600,48 @@ final _workspaceTools = [
     defaultAction: 'list',
   ),
   _tool(
+    'search_conversation_history',
+    '跨当前空间历史会话检索消息正文（FTS5 / trigram 中文子串 / LIKE 回退），按会话去重并过滤检索回声。'
+        '默认排除当前会话与内部代理会话（--sub-- / team:），且默认仅完全展开首位结果（detail=adaptive）。'
+        '如需查看命中上下文，调用 read_conversation_history 并传 conversationId 与 aroundPosition。',
+    discoveryGroup: '会话',
+    fields: {
+      'query': _hint('关键词、短语（"..."）、布尔 AND/OR/NOT 或前缀（word*）'),
+      'limit': {..._int, 'minimum': 1, 'maximum': 20, 'default': 5},
+      'offset': _offset,
+      'sort': _choice(['relevance', 'newest', 'oldest']),
+      'detail': _choice(['adaptive', 'full'], '默认 adaptive：首位附首尾与上下文窗口，其余仅返回摘要'),
+      'after': _hint('起始时间下界（含）：ISO 日期/时间或相对时长（如 24h、7d、2w）'),
+      'before': _hint('结束时间上界（不含）：ISO 日期/时间或相对时长'),
+      'excludeCurrent': {..._flag, 'description': '默认 true，排除当前会话。'},
+      'excludeConversationIds': _array(_text, max: 20),
+      'includeInternal': {..._flag, 'description': '默认 false，包含子代理与团队成员会话。'},
+      'role': _choice(['user', 'assistant', 'tool', 'system']),
+      'toolName': _text,
+      'errorsOnly': _flag,
+      'includeToolArguments': {..._flag, 'description': '附带脱敏后的调用参数，默认关闭。'},
+      'includeToolResults': {..._flag, 'description': '附带脱敏后的工具返回正文，默认关闭。'},
+      'maxBytes': {
+        ..._int,
+        'minimum': 1024,
+        'maximum': 49152,
+        'default': 16384,
+      },
+    },
+    required: ['query'],
+  ),
+  _tool(
     'read_conversation_history',
-    '按时间分页读取会话历史消息与工具调用（默认当前会话）。hasMore 为 true 时须保留原筛选参数，'
+    '按时间分页读取会话历史消息与工具调用（默认当前会话）。传 aroundPosition 可读取该位置前后 window 条上下文窗口；'
+        '传 query 可在该会话内检索匹配消息。hasMore 为 true 时须保留原筛选参数，'
         '并将 nextOffset、nextContentOffset（缺省 0）分别传入 offset 与 contentOffset 续读。',
     discoveryGroup: '会话',
     fields: {
       'conversationId': _text,
+      'query': _hint('单会话内检索关键词、短语、布尔 AND/OR/NOT 或前缀'),
+      'aroundPosition': {..._int, 'minimum': 1, 'description': '围绕该消息 position 返回上下文窗口；优先于 query'},
+      'window': {..._int, 'minimum': 1, 'maximum': 20, 'default': 5},
+      'sort': _choice(['relevance', 'newest', 'oldest'], '仅在传 query 时生效'),
       'limit': {..._int, 'minimum': 1, 'maximum': 100, 'default': 30},
       'offset': _offset,
       'role': _choice(['user', 'assistant', 'tool', 'system']),

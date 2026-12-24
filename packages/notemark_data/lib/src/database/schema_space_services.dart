@@ -14,6 +14,169 @@ CREATE TABLE IF NOT EXISTS messages (
   payload TEXT NOT NULL,
   PRIMARY KEY (conversation_id, position)
 )''',
+  // ── 消息全文与子串检索索引（外部内容视图 + 触发器同步） ──────────────
+  // tool 正文仅索引前 8192 字符，避免大体积机器输出撑大索引；不索引 reasoning 等私有字段。
+  '''
+CREATE VIEW IF NOT EXISTS messages_fts_src AS
+SELECT
+  rowid AS id,
+  CASE
+    WHEN json_valid(payload) AND json_extract(payload, '\$.role') = 'tool'
+      THEN substr(COALESCE(json_extract(payload, '\$.content'), ''), 1, 8192)
+    WHEN json_valid(payload)
+      THEN COALESCE(json_extract(payload, '\$.content'), '')
+    ELSE ''
+  END AS content,
+  CASE WHEN json_valid(payload) THEN COALESCE(json_extract(payload, '\$.toolName'), '') ELSE '' END AS tool_name,
+  CASE WHEN json_valid(payload) THEN COALESCE(json_extract(payload, '\$.toolCalls'), '') ELSE '' END AS tool_calls
+FROM messages''',
+  '''
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+  content,
+  tool_name,
+  tool_calls,
+  content='messages_fts_src',
+  content_rowid='id',
+  tokenize='unicode61 remove_diacritics 2'
+)''',
+  '''
+CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages
+BEGIN
+  INSERT INTO messages_fts(rowid, content, tool_name, tool_calls)
+  VALUES (
+    new.rowid,
+    CASE
+      WHEN json_valid(new.payload) AND json_extract(new.payload, '\$.role') = 'tool'
+        THEN substr(COALESCE(json_extract(new.payload, '\$.content'), ''), 1, 8192)
+      WHEN json_valid(new.payload)
+        THEN COALESCE(json_extract(new.payload, '\$.content'), '')
+      ELSE ''
+    END,
+    CASE WHEN json_valid(new.payload) THEN COALESCE(json_extract(new.payload, '\$.toolName'), '') ELSE '' END,
+    CASE WHEN json_valid(new.payload) THEN COALESCE(json_extract(new.payload, '\$.toolCalls'), '') ELSE '' END
+  );
+END''',
+  '''
+CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages
+BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, content, tool_name, tool_calls)
+  VALUES (
+    'delete',
+    old.rowid,
+    CASE
+      WHEN json_valid(old.payload) AND json_extract(old.payload, '\$.role') = 'tool'
+        THEN substr(COALESCE(json_extract(old.payload, '\$.content'), ''), 1, 8192)
+      WHEN json_valid(old.payload)
+        THEN COALESCE(json_extract(old.payload, '\$.content'), '')
+      ELSE ''
+    END,
+    CASE WHEN json_valid(old.payload) THEN COALESCE(json_extract(old.payload, '\$.toolName'), '') ELSE '' END,
+    CASE WHEN json_valid(old.payload) THEN COALESCE(json_extract(old.payload, '\$.toolCalls'), '') ELSE '' END
+  );
+END''',
+  '''
+CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE ON messages
+BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, content, tool_name, tool_calls)
+  VALUES (
+    'delete',
+    old.rowid,
+    CASE
+      WHEN json_valid(old.payload) AND json_extract(old.payload, '\$.role') = 'tool'
+        THEN substr(COALESCE(json_extract(old.payload, '\$.content'), ''), 1, 8192)
+      WHEN json_valid(old.payload)
+        THEN COALESCE(json_extract(old.payload, '\$.content'), '')
+      ELSE ''
+    END,
+    CASE WHEN json_valid(old.payload) THEN COALESCE(json_extract(old.payload, '\$.toolName'), '') ELSE '' END,
+    CASE WHEN json_valid(old.payload) THEN COALESCE(json_extract(old.payload, '\$.toolCalls'), '') ELSE '' END
+  );
+  INSERT INTO messages_fts(rowid, content, tool_name, tool_calls)
+  VALUES (
+    new.rowid,
+    CASE
+      WHEN json_valid(new.payload) AND json_extract(new.payload, '\$.role') = 'tool'
+        THEN substr(COALESCE(json_extract(new.payload, '\$.content'), ''), 1, 8192)
+      WHEN json_valid(new.payload)
+        THEN COALESCE(json_extract(new.payload, '\$.content'), '')
+      ELSE ''
+    END,
+    CASE WHEN json_valid(new.payload) THEN COALESCE(json_extract(new.payload, '\$.toolName'), '') ELSE '' END,
+    CASE WHEN json_valid(new.payload) THEN COALESCE(json_extract(new.payload, '\$.toolCalls'), '') ELSE '' END
+  );
+END''',
+  // trigram 仅覆盖非 tool、非内部代理（--sub-- / team:）消息且排除 toolCalls JSON，用于中文与子串检索。
+  '''
+CREATE VIEW IF NOT EXISTS messages_fts_trigram_src AS
+SELECT
+  rowid AS id,
+  CASE WHEN json_valid(payload) THEN COALESCE(json_extract(payload, '\$.content'), '') ELSE '' END AS content,
+  CASE WHEN json_valid(payload) THEN COALESCE(json_extract(payload, '\$.toolName'), '') ELSE '' END AS tool_name
+FROM messages
+WHERE json_valid(payload)
+  AND COALESCE(json_extract(payload, '\$.role'), '') != 'tool'
+  AND instr(conversation_id, '--sub--') = 0
+  AND conversation_id NOT LIKE 'team:%' ''',
+  '''
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts_trigram USING fts5(
+  content,
+  tool_name,
+  content='messages_fts_trigram_src',
+  content_rowid='id',
+  tokenize='trigram'
+)''',
+  '''
+CREATE TRIGGER IF NOT EXISTS messages_fts_trigram_insert AFTER INSERT ON messages
+WHEN json_valid(new.payload)
+  AND COALESCE(json_extract(new.payload, '\$.role'), '') != 'tool'
+  AND instr(new.conversation_id, '--sub--') = 0
+  AND new.conversation_id NOT LIKE 'team:%'
+BEGIN
+  INSERT INTO messages_fts_trigram(rowid, content, tool_name)
+  VALUES (
+    new.rowid,
+    COALESCE(json_extract(new.payload, '\$.content'), ''),
+    COALESCE(json_extract(new.payload, '\$.toolName'), '')
+  );
+END''',
+  '''
+CREATE TRIGGER IF NOT EXISTS messages_fts_trigram_delete AFTER DELETE ON messages
+WHEN json_valid(old.payload)
+  AND COALESCE(json_extract(old.payload, '\$.role'), '') != 'tool'
+  AND instr(old.conversation_id, '--sub--') = 0
+  AND old.conversation_id NOT LIKE 'team:%'
+BEGIN
+  INSERT INTO messages_fts_trigram(messages_fts_trigram, rowid, content, tool_name)
+  VALUES (
+    'delete',
+    old.rowid,
+    COALESCE(json_extract(old.payload, '\$.content'), ''),
+    COALESCE(json_extract(old.payload, '\$.toolName'), '')
+  );
+END''',
+  '''
+CREATE TRIGGER IF NOT EXISTS messages_fts_trigram_update AFTER UPDATE ON messages
+BEGIN
+  INSERT INTO messages_fts_trigram(messages_fts_trigram, rowid, content, tool_name)
+  SELECT
+    'delete',
+    old.rowid,
+    COALESCE(json_extract(old.payload, '\$.content'), ''),
+    COALESCE(json_extract(old.payload, '\$.toolName'), '')
+  WHERE json_valid(old.payload)
+    AND COALESCE(json_extract(old.payload, '\$.role'), '') != 'tool'
+    AND instr(old.conversation_id, '--sub--') = 0
+    AND old.conversation_id NOT LIKE 'team:%';
+  INSERT INTO messages_fts_trigram(rowid, content, tool_name)
+  SELECT
+    new.rowid,
+    COALESCE(json_extract(new.payload, '\$.content'), ''),
+    COALESCE(json_extract(new.payload, '\$.toolName'), '')
+  WHERE json_valid(new.payload)
+    AND COALESCE(json_extract(new.payload, '\$.role'), '') != 'tool'
+    AND instr(new.conversation_id, '--sub--') = 0
+    AND new.conversation_id NOT LIKE 'team:%';
+END''',
   '''
 CREATE TABLE IF NOT EXISTS turn_previews (
   id TEXT PRIMARY KEY,

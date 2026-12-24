@@ -1,10 +1,13 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:notemark_ai/notemark_ai.dart';
 import 'package:sqlite3/sqlite3.dart' show Row, ResultSet;
 
 import '../database/database.dart';
 import 'sqlite_assistant_memory_store.dart';
+
+part 'sqlite_assistant_search.dart';
 
 /// 会话与消息存储。会话/消息主体以 JSON payload 落库。
 class SqliteAssistantRepository {

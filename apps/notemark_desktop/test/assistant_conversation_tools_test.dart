@@ -412,4 +412,156 @@ void main() {
     expect(rest['items'].single['content'], endsWith('结尾'));
     expect(jsonEncode(rest), isNot(matches('不可见|第二行|PRIVATE KEY')));
   });
+
+  test('search_conversation_history 跨会话召回、自适应水合、时间窗与内部会话过滤', () async {
+    final now = DateTime.now().toUtc();
+    final twoDaysAgo = now.subtract(const Duration(days: 2)).millisecondsSinceEpoch;
+    final twentyDaysAgo = now.subtract(const Duration(days: 20)).millisecondsSinceEpoch;
+
+    await conversations.createConversation(id: 'c2', title: '缓存排查', nowMs: twoDaysAgo);
+    await conversations.createConversation(id: 'c3', title: '旧记录', nowMs: twentyDaysAgo);
+    await conversations.createConversation(id: 'c1--sub--s1', title: '子代理', nowMs: twoDaysAgo);
+
+    await conversations.appendMessage(
+      'c1',
+      AssistantMessage(role: AssistantRole.user, content: '缓存排查 current-only', createdMs: twoDaysAgo),
+      nowMs: twoDaysAgo,
+    );
+    await conversations.appendMessage(
+      'c2',
+      AssistantMessage(role: AssistantRole.user, content: '我们发现数据库缓存穿透问题', createdMs: twoDaysAgo),
+      nowMs: twoDaysAgo,
+    );
+    await conversations.appendMessage(
+      'c2',
+      AssistantMessage(role: AssistantRole.assistant, content: '建议加上布隆过滤器和短期空值缓存', createdMs: twoDaysAgo + 1000),
+      nowMs: twoDaysAgo + 1000,
+    );
+    await conversations.appendMessage(
+      'c3',
+      AssistantMessage(role: AssistantRole.user, content: '很久之前的缓存穿透复盘', createdMs: twentyDaysAgo),
+      nowMs: twentyDaysAgo,
+    );
+    await conversations.appendMessage(
+      'c1--sub--s1',
+      AssistantMessage(role: AssistantRole.assistant, content: '子代理关于缓存穿透的笔记', createdMs: twoDaysAgo),
+      nowMs: twoDaysAgo,
+    );
+
+    // 默认排除当前会话 c1 和内部会话 c1--sub--s1，自适应仅展开首位
+    final adaptive = await call('search_conversation_history', {'query': '缓存穿透'});
+    expect(adaptive['ok'], isTrue);
+    expect(adaptive['route'], 'trigram');
+    expect(adaptive['detail'], 'adaptive');
+    expect(adaptive['count'], 2);
+    expect(adaptive['items'][0]['detail'], 'full');
+    expect(adaptive['items'][0]['messages'], isNotEmpty);
+    expect(adaptive['items'][0]['bookendStart'], isNotEmpty);
+    expect(adaptive['items'][0]['snippet'], contains('>>>缓存穿透<<<'));
+    expect(adaptive['items'][1]['detail'], 'compact');
+    expect(adaptive['items'][1].containsKey('messages'), isFalse);
+
+    // 相对时间下界 7d 过滤掉 20 天前的会话
+    final recent = await call('search_conversation_history', {
+      'query': '缓存穿透',
+      'after': '7d',
+    });
+    expect(recent['items'].map((i) => i['conversationId']), ['c2']);
+
+    // includeInternal=true 时返回内部代理会话并标记 isInternal
+    final withInternal = await call('search_conversation_history', {
+      'query': '缓存穿透',
+      'includeInternal': true,
+    });
+    final internalItem = (withInternal['items'] as List)
+        .cast<Map<String, dynamic>>()
+        .firstWhere((i) => i['conversationId'] == 'c1--sub--s1');
+    expect(internalItem['isInternal'], isTrue);
+  });
+
+  test('read_conversation_history 支持单会话 query 检索与 aroundPosition 窗口滚动', () async {
+    for (var i = 1; i <= 8; i++) {
+      await conversations.appendMessage(
+        'c1',
+        AssistantMessage(
+          role: i.isOdd ? AssistantRole.user : AssistantRole.assistant,
+          content: i == 5 ? '第5条命中关键令牌校验逻辑' : '普通步骤 $i',
+          createdMs: i * 1000,
+        ),
+        nowMs: i * 1000,
+      );
+    }
+
+    final searched = await call('read_conversation_history', {
+      'query': '关键令牌校验',
+    });
+    expect(searched['ok'], isTrue);
+    expect(searched['mode'], 'search');
+    expect(searched['items'].single['position'], 5);
+    expect(searched['items'].single['snippet'], contains('>>>关键令牌校验<<<'));
+
+    final win = await call('read_conversation_history', {
+      'aroundPosition': 5,
+      'window': 1,
+    });
+    expect(win['ok'], isTrue);
+    expect(win['mode'], 'window');
+    expect(win['aroundPosition'], 5);
+    expect(win['messagesBefore'], 3);
+    expect(win['messagesAfter'], 2);
+    expect(win['items'].map((i) => i['position']), [4, 5, 6]);
+    expect(win['items'][1]['anchor'], isTrue);
+  });
+
+  test('跨会话检索先脱敏再高亮，搜索词仅命中密钥或自身工具载荷时不返回', () async {
+    executor = DesktopToolExecutor(
+      paths: executor.paths,
+      spaceId: 's1',
+      conversationId: 'c1',
+      aiDatabaseProvider: executor.aiDatabaseProvider,
+      contentDatabaseProvider: executor.contentDatabaseProvider,
+      currentConfig: () => const AiProviderConfig(
+        providerId: 'example',
+        protocol: AiProtocol.responses,
+        baseUrl: '',
+        model: 'example',
+        apiKey: 'top-secret-api-value',
+      ),
+    );
+    await conversations.createConversation(id: 'c2', title: '调试', nowMs: 2);
+    await conversations.appendMessage(
+      'c2',
+      const AssistantMessage(
+        role: AssistantRole.assistant,
+        content: '正常说明 Bearer hidden-bearer-token 与 top-secret-api-value 以及部署步骤',
+        createdMs: 100,
+      ),
+      nowMs: 100,
+    );
+
+    // 命中的词在密钥旁：先脱敏再高亮，不得泄露密钥
+    final hit = await call('search_conversation_history', {'query': '部署步骤'});
+    expect(hit['items'], hasLength(1));
+    expect(hit['items'].single['snippet'], contains('>>>部署步骤<<<'));
+    expect(jsonEncode(hit), isNot(contains('hidden-bearer-token')));
+    expect(jsonEncode(hit), isNot(contains('top-secret-api-value')));
+
+    // 仅命中脱敏密钥本身：不返回命中
+    final probe = await call('search_conversation_history', {
+      'query': 'top-secret-api-value',
+    });
+    expect(probe['items'], isEmpty);
+
+    // 非法时间窗与数组参数校验
+    final badTime = await call('search_conversation_history', {
+      'query': '部署步骤',
+      'after': 'not-a-date',
+    });
+    expect(badTime['code'], 'invalid_arguments');
+    final badArr = await call('search_conversation_history', {
+      'query': '部署步骤',
+      'excludeConversationIds': [''],
+    });
+    expect(badArr['code'], 'invalid_arguments');
+  });
 }

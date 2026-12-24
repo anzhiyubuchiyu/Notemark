@@ -406,6 +406,7 @@ extension _AssistantToolDispatch on DesktopToolExecutor {
         ]);
       case 'list_conversations':
       case 'search_conversations':
+      case 'search_conversation_history':
       case 'read_conversation_history':
         return _readConversations(conversations, call);
       case 'read_content_outline':

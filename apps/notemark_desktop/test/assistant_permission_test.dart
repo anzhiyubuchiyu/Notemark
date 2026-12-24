@@ -22,7 +22,7 @@ void main() {
     final names = availableDesktopTools(config)
         .map((tool) => tool.name)
         .toSet();
-    expect(names, hasLength(66));
+    expect(names, hasLength(67));
     expect(names, hasLength(desktopToolSpecs.length));
     for (final spec in desktopToolSpecs) {
       expect(spec.aliases.intersection(names), isEmpty, reason: spec.name);
@@ -539,6 +539,7 @@ void main() {
       'move_file',
       'delete_file',
       'list_conversations',
+      'search_conversation_history',
       'read_conversation_history',
       'skill',
       'list_attachments',

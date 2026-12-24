@@ -78,18 +78,19 @@
 | `list_attachments` | [assistant_tool_catalog.dart:566](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L566-L575) |
 | `manage_file` | [assistant_tool_catalog.dart:577](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L577-L585) |
 | `list_conversations` | [assistant_tool_catalog.dart:587](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L587-L601) |
-| `read_conversation_history` | [assistant_tool_catalog.dart:603](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L603-L625) |
-| `manage_conversation` | [assistant_tool_catalog.dart:627](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L627-L636) |
-| `write_instructions` | [assistant_tool_catalog.dart:638](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L638-L644) |
-| `read_theme` / `write_theme` | [assistant_tool_catalog.dart:645](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L645-L663) |
-| `show_result_card` | [assistant_tool_catalog.dart:665](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L665-L670) |
-| `terminal_send` / `terminal_close` | [assistant_tool_catalog.dart:674](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L674-L692) |
-| `job_start` / `job_output` / `job_kill` | [assistant_tool_catalog.dart:694](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L694-L726) |
-| `ask_user_question` | [assistant_tool_catalog.dart:752](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L752-L772) |
-| `create_goal` / `get_goal` / `update_goal` | [assistant_tool_catalog.dart:774](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L774-L799) |
-| `worklist_read` / `worklist_write` | [assistant_tool_catalog.dart:800](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L800-L816) |
-| 团队工具（`team.snapshot`、`team.create_team`、`team.manage_member`、`team.create_task`、`team.update_task`、`team.update_goal`、`team.mode`） | [assistant_tool_catalog.dart:817](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L817-L899) |
-| 代理工具（`list_agents`、`send_message`、`sub_agent`、`agent_result`、`interrupt_agent`、`wait_agent`） | [assistant_tool_catalog.dart:900](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L900-L951) |
+| `search_conversation_history` | [assistant_tool_catalog.dart:603](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L603-L632) |
+| `read_conversation_history` | [assistant_tool_catalog.dart:634](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L634-L661) |
+| `manage_conversation` | [assistant_tool_catalog.dart:663](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L663-L672) |
+| `write_instructions` | [assistant_tool_catalog.dart:674](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L674-L680) |
+| `read_theme` / `write_theme` | [assistant_tool_catalog.dart:681](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L681-L699) |
+| `show_result_card` | [assistant_tool_catalog.dart:701](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L701-L706) |
+| `terminal_send` / `terminal_close` | [assistant_tool_catalog.dart:710](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L710-L728) |
+| `job_start` / `job_output` / `job_kill` | [assistant_tool_catalog.dart:730](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L730-L762) |
+| `ask_user_question` | [assistant_tool_catalog.dart:788](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L788-L808) |
+| `create_goal` / `get_goal` / `update_goal` | [assistant_tool_catalog.dart:810](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L810-L835) |
+| `worklist_read` / `worklist_write` | [assistant_tool_catalog.dart:836](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L836-L852) |
+| 团队工具（`team.snapshot`、`team.create_team`、`team.manage_member`、`team.create_task`、`team.update_task`、`team.update_goal`、`team.mode`） | [assistant_tool_catalog.dart:853](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L853-L935) |
+| 代理工具（`list_agents`、`send_message`、`sub_agent`、`agent_result`、`interrupt_agent`、`wait_agent`） | [assistant_tool_catalog.dart:936](apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart#L936-L987) |
 
 ### 3.2 项目认知与外部 MCP
 
