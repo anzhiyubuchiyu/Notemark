@@ -2,9 +2,9 @@
 
 工具层分为三层，避免定义、权限与执行逻辑混在一个文件：
 
-- **目录层** `lib/features/assistant/tools/assistant_tool_catalog.dart`：工具定义、职责规格与动作解析。
-- **执行层** `lib/features/assistant/tools/assistant_tool_dispatch.dart`：按工具名执行领域逻辑，不处理权限与 UI 路由。
-- **编排层** `lib/features/assistant/assistant_tools.dart`：权限裁决、用户确认、UI 工具桥、MCP 转发、数据库生命周期与共享辅助方法。
+- **目录层** `apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_catalog.dart`：工具定义、职责规格与动作解析。
+- **执行层** `apps/notemark_desktop/lib/features/assistant/tools/assistant_tool_dispatch.dart`：按工具名执行领域逻辑，不处理权限与 UI 路由。
+- **编排层** `apps/notemark_desktop/lib/features/assistant/assistant_tools.dart`：权限裁决、用户确认、UI 工具桥、MCP 转发、数据库生命周期与共享辅助方法。
 
 ## 职责原则
 
@@ -27,7 +27,7 @@
 
 [会话适配层](../packages/notemark_pi_worker/src/pi_session.mjs) 通过 `registerTool` 装配工具，使用公开事件处理权限、上下文和模型请求。轮次上限串接 `Agent.finishTurn`，先执行 Pi 自身的回调，再决定是否结束工具循环。会话释放依次执行中止、扩展关闭通知和销毁。
 
-升级时在 `packages/notemark_pi_worker` 运行 `rtk npm run verify:pi`。该命令构建 Worker、运行 Node 测试，并用桌面端真实目录、Dart 网关与本地模拟模型服务检验打包产物。跨语言检查需要已解析依赖的 Flutter 工作区，覆盖中文检索首位命中、工具声明体积、技能点名、工具回调与跨轮收起。
+升级时在 `packages/notemark_pi_worker` 运行 `npm run verify:pi`。该命令构建 Worker、运行 Node 测试，并用桌面端真实目录、Dart 网关与本地模拟模型服务检验打包产物。跨语言检查需要已解析依赖的 Flutter 工作区，覆盖中文检索首位命中、工具声明体积、技能点名、工具回调与跨轮收起。
 
 ### 调用结果与报文
 
@@ -51,7 +51,7 @@ Pi 报文的 `diagnostics` 以 `runId`、`sequence` 和 `requestId` 关联每次
 
 - **人格与身份**：用户可覆盖的系统提示词保持原样；根、子代理、团队负责人与团队成员的身份段只描述本轮可见的通信工具。
 - **项目规则**：工作区及上级的 `AGENTS.md`/`CLAUDE.md` 与 `.local.md` 覆盖层，用 `<system-reminder>` 包装；声明为项目规则且优先级在全局规则之后；以 `.git` 为项目边界。
-- **工具行为规则**：文件读/写/编辑/查找/搜索、命令退出码与命令路由、后台任务、后台终端、终端人机边界；工作清单规则在 `worklist_write` 可用时独立下发。每条只在对应工具实际可见时注入；只读档不出现写文件与命令规则。宿主 `read/grep/find/ls` 不经过 shell；全局或项目规则要求 RTK 等包装器时，只有 `bash/powershell` 命令显式写出包装器，不能假设 hook 自动改写。
+- **工具行为规则**：文件读/写/编辑/查找/搜索、命令退出码与命令路由、后台任务、后台终端、终端人机边界；工作清单规则在 `worklist_write` 可用时独立下发。每条只在对应工具实际可见时注入；只读档不出现写文件与命令规则。宿主 `read/grep/find/ls` 不经过 shell；全局或项目规则要求命令包装器时，只有 `bash/powershell` 命令显式写出包装器，不能假设 hook 自动改写。
 - **子代理与团队**：并行派发、等待策略、结果收集、文件冲突协调；团队负责人与普通成员使用不同规则，普通成员不引用 `wait_agent`、`team.mode`、`sub_agent` 等负责人工具。只有明确开启通知的任务才会在依赖满足后投递。
 - **运行时事实**：平台、当天日期与时区、工作目录名；只给名称不给绝对路径。
 - **记忆与 MCP**。宿主在每轮提示中提供记忆规范、可用模块、MCP 服务说明和连接失败信息。主会话、子代理与团队成员按项目登记的根目录共享内置 Codebase Memory 索引。没有项目目录时不会索引全局工作目录。Pi 继续连接用户启用的普通 MCP 服务。
@@ -60,7 +60,7 @@ Pi 报文的 `diagnostics` 以 `runId`、`sequence` 和 `requestId` 关联每次
 
 ## 工具清单
 
-NoteMark 的 66 个内置函数由 `desktopToolSpecs` 定义。`action` 选择同组操作，执行时按具体动作检查权限。内置函数页保存个人开关，权限面板按当前配置显示可用数量和限制原因。Pi 自带工具、用户配置的 MCP 和内置项目查询工具单独管理。
+Cubird 的 66 个内置函数由 `desktopToolSpecs` 定义。`action` 选择同组操作，执行时按具体动作检查权限。内置函数页保存个人开关，权限面板按当前配置显示可用数量和限制原因。Pi 自带工具、用户配置的 MCP 和内置项目查询工具单独管理。
 
 项目认知工具使用 `codebase_` 前缀。用 `codebase_get_architecture` 了解结构，`codebase_search_graph` 查找符号，`codebase_trace_path` 跟踪调用，`codebase_detect_changes` 查看改动影响。宿主绑定项目、启动后台索引并核对索引目录。模型只能发起当前项目的查询。索引建立中或不可用时，可以直接核对源码。
 
@@ -143,7 +143,7 @@ NoteMark 的 66 个内置函数由 `desktopToolSpecs` 定义。`action` 选择�
 
 内置 [codebase-memory](../apps/notemark_desktop/assets/skills/codebase-memory/SKILL.md) 随应用分发，在技能清单中可查看原文，始终启用且不可移除。同名用户技能无法覆盖内置项。技能只说明现有查询的使用方式，项目范围与工具权限仍由宿主决定。
 
-宿主负责确定技能根、过滤禁用项并按名称去重。当前目录和仓库内上级目录的 `.agents/skills` 就近优先。Pi 负责解析授权文件与模板，模型按简要目录选择技能。启用 `skill` 时，当前用户正文和已送达的追加指令可用 `$技能名` 点名，正文在本轮请求内复用。长技能按 `next_offset` 续读。隐式选择策略、目录预算与 MCP 依赖见 [提示词审计](../prompt-audit.md)。
+宿主负责确定技能根、过滤禁用项并按名称去重。当前目录和仓库内上级目录的 `.agents/skills` 就近优先。Pi 负责解析授权文件与模板，模型按简要目录选择技能。启用 `skill` 时，当前用户正文和已送达的追加指令可用 `$技能名` 点名，正文在本轮请求内复用。长技能按 `next_offset` 续读。隐式选择策略、目录预算与 MCP 依赖见 [提示词位置索引](../prompt-audit.md)。
 
 工具：`initialize_memory_modules`, `list_memory_modules`, `read_memory_graph`, `skill`, `remember_memory`, `search_memory_graph`, `write_memory_graph`
 
@@ -221,7 +221,7 @@ NoteMark 的 66 个内置函数由 `desktopToolSpecs` 定义。`action` 选择�
 
 `wait_agent` 的 `run_ids` 省略时锁定当前活跃运行，`mode` 选 `any` 或 `all`。`until` 默认 `report`，在汇报或结束时返回，`progress` 等状态变化，`finished` 只等终态。返回 `reason`、`timed_out` 和 `runs`。等待默认 60 秒，最长 300 秒，超时不取消运行。`include_text` 开启时返回简短摘要。
 
-子代理结束时，宿主以一条「后台子代理 <名称> 已完成」的代理消息把结局与结尾正文送给父会话（被停止、失败各有对应文案；因轮次上限或重复调用保护提前收尾时写「已提前收尾（原因），结论仍有效」）：父会话仍在运行时随下一次模型请求注入；父会话空闲时作为新一轮的输入自动唤醒，派发方结束本轮后无需挂起轮询，完成时会被唤醒接着处理。
+子代理结束时，宿主以「【子代理结束】<名称>：<状态>」的代理消息把结局与结尾正文送给父会话（状态为 `已完成`、`已停止`、`失败` 或 `提前收尾（<原因>）`）：父会话仍在运行时随下一次模型请求注入；父会话空闲时作为新一轮的输入自动唤醒，派发方结束本轮后无需挂起轮询，完成时会被唤醒接着处理。
 
 提前收尾不是失败：worker 用 `{stop, stopReason}` 事件上报轮次上限与重复调用保护，宿主把它映射成 `AssistantSubAgentResult.stopReason`（`error` 为空），正文照常作为报告交付。重复调用保护首次越界只拒绝该次调用并把原因回给模型，让模型有机会写出结论；同一签名继续越界 2 次才整轮截断。这类代理消息以 `system` 角色留痕：会话里可见、导出可见，但历史种子与上下文重建不把它当作用户输入，用户也无法在待发送区取消它。
 

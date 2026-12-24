@@ -938,7 +938,7 @@ final _collaborationTools = [
   ),
   _tool(
     'wait_agent',
-    '等待指定 run_ids，缺省时等待全部活跃运行。默认：任一任务汇报或结束即返回；'
+    '等待指定 run_ids，默认：等待全部活跃运行，任一任务汇报或结束即返回；'
         'until=finished ：忽略中途汇报，等结束（完成/失败/停止）再返回。超时不会取消运行。',
     fields: {
       'run_ids': _array(_text),

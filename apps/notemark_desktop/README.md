@@ -1,6 +1,6 @@
 # notemark_desktop
 
-Notemark 桌面端（Flutter，Windows）。
+Cubird 桌面端（Flutter，Windows）。
 
 ## AI 运行链
 

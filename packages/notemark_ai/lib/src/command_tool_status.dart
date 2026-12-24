@@ -68,7 +68,7 @@ const String waitPolicyInstruction =
 const String backgroundExecutionInstruction =
     '非交互短命令直接跑；耗时命令用后台任务（退出即结算）。'
     '需要 stdin、TUI、REPL 或保持 shell 状态时用持久终端。'
-    'terminal_send 只确认输入，终端无新输出不代表命令结束。遇到分分页器或交互提示须先回到 shell 再发命令。'
+    'terminal_send 只确认输入，终端无新输出不代表命令结束。遇到分页器或交互提示须先回到 shell 再发命令。'
     '需要退出码时用一次性命令或 job_start。删除、覆盖前单独核实前置步骤。'
     '用户接管后只读，暂停相关操作等用户指示，勿反复重开。不要代输密码、验证码或密钥。';
 
