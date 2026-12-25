@@ -587,7 +587,7 @@ class _FilesPageState extends ConsumerState<FilesPage>
             children: <Widget>[
               SidebarHeader(
                 title: '本地文件',
-                meta: _projectId == null ? '${roots.length} 个工作目录' : '项目文件',
+                meta: _projectId == null ? '${roots.length} 目录' : '项目文件',
                 actions: <Widget>[
                   _compactAction(
                     icon: 'refresh-cw',
@@ -612,7 +612,12 @@ class _FilesPageState extends ConsumerState<FilesPage>
                 ],
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 10, 2),
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  0,
+                  AppSpacing.sm,
+                  AppSpacing.xxs,
+                ),
                 child: Row(
                   children: <Widget>[
                     Expanded(
@@ -714,13 +719,28 @@ class _FilesPageState extends ConsumerState<FilesPage>
               ),
               if (_error != null)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.xs,
+                    AppSpacing.lg,
+                    0,
+                  ),
                   child: Text(
                     _error!,
-                    style: TextStyle(color: colors.error, fontSize: 12),
+                    style: TextStyle(
+                      color: colors.error,
+                      fontSize: AppTextSize.footnote,
+                    ),
                   ),
                 ),
-              Divider(height: 1, color: context.surfaces.line),
+              Divider(
+                height: 1,
+                color: colors.onSurface.withValues(
+                  alpha: Theme.of(context).brightness == Brightness.light
+                      ? 0.07
+                      : 0.06,
+                ),
+              ),
               Expanded(
                 child: workspace == null
                     ? Center(
@@ -763,10 +783,16 @@ class _FilesPageState extends ConsumerState<FilesPage>
           children: [
             Container(
               height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
               decoration: BoxDecoration(
                 border: Border(
-                  bottom: BorderSide(color: colors.outlineVariant),
+                  bottom: BorderSide(
+                    color: colors.onSurface.withValues(
+                      alpha: Theme.of(context).brightness == Brightness.light
+                          ? 0.07
+                          : 0.06,
+                    ),
+                  ),
                 ),
               ),
               child: LayoutBuilder(
@@ -1037,13 +1063,16 @@ class _FilesPageState extends ConsumerState<FilesPage>
 
   /// 无打开文件时保留的一条动作栏，仅显示右侧按钮。
   Widget _editorActionBar(LocalFilesState files) {
+    final ThemeData theme = Theme.of(context);
     return Container(
       height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
       decoration: BoxDecoration(
         border: Border(
           bottom: BorderSide(
-            color: Theme.of(context).colorScheme.outlineVariant,
+            color: theme.colorScheme.onSurface.withValues(
+              alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+            ),
           ),
         ),
       ),
@@ -1096,18 +1125,18 @@ class _FilesPageState extends ConsumerState<FilesPage>
     if (roots.isEmpty) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(AppSpacing.lg),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               const LucideIcon('folder-open', size: 28),
-              const SizedBox(height: 12),
+              const SizedBox(height: AppSpacing.md),
               Text(
                 _projectId == null ? '打开一个文件夹开始浏览' : '尚未关联文件夹',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: AppSpacing.xs),
               Text(
                 _projectId == null
                     ? '添加一个本地工作目录，开始第一个项目。'
@@ -1117,7 +1146,7 @@ class _FilesPageState extends ConsumerState<FilesPage>
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: AppSpacing.lg),
               OutlinedButton(
                 onPressed: _busy
                     ? null
@@ -1135,8 +1164,8 @@ class _FilesPageState extends ConsumerState<FilesPage>
       child: SingleChildScrollView(
         // 目录树是页面主滚动区：右侧留出滚动条间距，文件名不会被拇指压住。
         padding: const EdgeInsets.only(
-          top: 6,
-          bottom: 6,
+          top: AppSpacing.sm,
+          bottom: AppSpacing.sm,
           right: AppScrollbar.gap,
         ),
         child: Column(
@@ -1209,7 +1238,11 @@ class _FilesPageState extends ConsumerState<FilesPage>
           decoration: BoxDecoration(
             border: Border(
               bottom: BorderSide(
-                color: Theme.of(context).colorScheme.outlineVariant,
+                color: Theme.of(context).colorScheme.onSurface.withValues(
+                  alpha: Theme.of(context).brightness == Brightness.light
+                      ? 0.07
+                      : 0.06,
+                ),
               ),
             ),
           ),
@@ -1255,7 +1288,7 @@ class _FilesPageState extends ConsumerState<FilesPage>
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
                 child: Row(children: _fileActions(files)),
               ),
             ],
@@ -1360,16 +1393,16 @@ class _DirectoryNodeState extends State<_DirectoryNode> {
             if (snapshot.hasError) {
               return Padding(
                 padding: EdgeInsets.only(
-                  left: 16 + widget.depth * 12.0,
-                  right: 8,
-                  top: 4,
-                  bottom: 6,
+                  left: AppSpacing.lg + widget.depth * AppSpacing.md,
+                  right: AppSpacing.sm,
+                  top: AppSpacing.xs,
+                  bottom: AppSpacing.xs,
                 ),
                 child: Text(
                   '文件夹不存在或无法访问',
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.error,
-                    fontSize: 11,
+                    fontSize: AppTextSize.footnote,
                   ),
                 ),
               );
@@ -1394,8 +1427,8 @@ class _DirectoryNodeState extends State<_DirectoryNode> {
             if (entries.isEmpty) {
               return Padding(
                 padding: EdgeInsets.only(
-                  left: 40 + widget.depth * 12.0,
-                  bottom: 4,
+                  left: 40 + widget.depth * AppSpacing.md,
+                  bottom: AppSpacing.xs,
                 ),
                 child: Text(
                   '空文件夹',
@@ -1482,7 +1515,10 @@ class _EntryRowState extends State<_EntryRow> {
             child: AnimatedContainer(
               duration: AppMotion.of(context, AppDuration.fast),
               curve: AppDuration.easeStandard,
-              margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              margin: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.xs,
+                vertical: 1,
+              ),
               decoration: AppSelectionStyle.rowDecoration(
                 context,
                 selected: widget.selected,

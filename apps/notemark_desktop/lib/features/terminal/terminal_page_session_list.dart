@@ -76,7 +76,7 @@ class TerminalSessionList extends StatelessWidget {
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 if (sessions.isNotEmpty)
-                  NotemarkPill(label: '${sessions.length}', toned: true),
+                  NotemarkPill(label: '${sessions.length}'),
                 const Spacer(),
                 IconButton(
                   key: newTerminalAnchor,
@@ -89,7 +89,12 @@ class TerminalSessionList extends StatelessWidget {
             ),
           ),
         ),
-        Divider(height: 1, color: context.surfaces.line),
+        Divider(
+          height: 1,
+          color: scheme.onSurface.withValues(
+            alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+          ),
+        ),
         Expanded(
           child: sessions.isEmpty
               ? Padding(
@@ -113,7 +118,12 @@ class TerminalSessionList extends StatelessWidget {
                 ),
         ),
         if (savedHosts.isNotEmpty) ...<Widget>[
-          Divider(height: 1, color: context.surfaces.line),
+          Divider(
+            height: 1,
+            color: scheme.onSurface.withValues(
+              alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+            ),
+          ),
           _SavedHostSection(
             hosts: savedHosts,
             onConnect: onConnectHost,
@@ -152,7 +162,7 @@ class TerminalSessionList extends StatelessWidget {
               ),
             ),
             const SizedBox(width: AppSpacing.xs),
-            NotemarkPill(label: '${group.length}', toned: true),
+            NotemarkPill(label: '${group.length}'),
           ],
         ),
       ),
@@ -228,7 +238,7 @@ class _SavedHostSectionState extends State<_SavedHostSection> {
                     ),
                   ),
                   const SizedBox(width: AppSpacing.xs),
-                  NotemarkPill(label: '${hosts.length}', toned: true),
+                  NotemarkPill(label: '${hosts.length}'),
                 ],
               ),
             ),
@@ -566,7 +576,7 @@ class _TerminalSessionRow extends StatelessWidget {
                             onTap: showClose ? onClose : null,
                             borderRadius: BorderRadius.circular(AppRadius.xs),
                             child: Padding(
-                              padding: const EdgeInsets.all(3),
+                              padding: const EdgeInsets.all(AppSpacing.xs),
                               child: LucideIcon(
                                 'x',
                                 size: 13,

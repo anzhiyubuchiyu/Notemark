@@ -139,6 +139,11 @@ class _TrashPageState extends ConsumerState<TrashPage> {
             actions: <Widget>[
               OutlinedButton.icon(
                 key: const ValueKey<String>('trash-empty'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: disabled || entries.isEmpty
+                      ? null
+                      : scheme.error,
+                ),
                 onPressed: disabled || entries.isEmpty
                     ? null
                     : () => _empty(entries),
@@ -154,13 +159,10 @@ class _TrashPageState extends ConsumerState<TrashPage> {
                 child: TextField(
                   controller: _search,
                   onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     hintText: '按标题或类型筛选',
-                    prefixIcon: const LucideIcon('search', size: 18),
+                    prefixIcon: LucideIcon('search', size: 18),
                     isDense: true,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                    ),
                   ),
                 ),
               ),
@@ -222,55 +224,48 @@ class _TrashPageState extends ConsumerState<TrashPage> {
                               child: const Text('清空筛选'),
                             ),
                     )
-                  : NotemarkCard(
-                      padding: const EdgeInsets.all(AppSpacing.xs),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          for (int index = 0; index < visible.length; index += 1)
-                            NotemarkListRow(
-                              key: ValueKey<String>(
-                                'trash-${visible[index].id}',
+                  : NotemarkPanel(
+                      children: <Widget>[
+                        for (int index = 0; index < visible.length; index += 1)
+                          NotemarkListRow(
+                            key: ValueKey<String>('trash-${visible[index].id}'),
+                            order: index,
+                            icon: _iconFor(visible[index]),
+                            title: _labelOf(visible[index]),
+                            subtitle:
+                                '${visible[index].label} · 删除于 ${formatTimestamp(visible[index].deletedAtMs)}'
+                                '${visible[index].count > 1 ? ' · 含 ${visible[index].count} 项' : ''}',
+                            meta: _countLabel(visible[index]),
+                            actions: <Widget>[
+                              TextButton.icon(
+                                key: ValueKey<String>(
+                                  'trash-restore-${visible[index].id}',
+                                ),
+                                onPressed: disabled
+                                    ? null
+                                    : () => _restore(visible[index]),
+                                icon: const LucideIcon('undo-2', size: 15),
+                                label: const Text('恢复'),
                               ),
-                              order: index,
-                              icon: _iconFor(visible[index]),
-                              tone: _toneFor(visible[index]),
-                              title: _labelOf(visible[index]),
-                              subtitle:
-                                  '${visible[index].label} · 删除于 ${formatTimestamp(visible[index].deletedAtMs)}'
-                                  '${visible[index].count > 1 ? ' · 含 ${visible[index].count} 项' : ''}',
-                              meta: _countLabel(visible[index]),
-                              actions: <Widget>[
-                                TextButton.icon(
-                                  key: ValueKey<String>(
-                                    'trash-restore-${visible[index].id}',
-                                  ),
-                                  onPressed: disabled
-                                      ? null
-                                      : () => _restore(visible[index]),
-                                  icon: const LucideIcon('undo-2', size: 15),
-                                  label: const Text('恢复'),
+                              IconButton(
+                                key: ValueKey<String>(
+                                  'trash-purge-${visible[index].id}',
                                 ),
-                                IconButton(
-                                  key: ValueKey<String>(
-                                    'trash-purge-${visible[index].id}',
-                                  ),
-                                  tooltip: '彻底删除',
-                                  onPressed: disabled
-                                      ? null
-                                      : () => _purge(visible[index]),
-                                  icon: const LucideIcon('trash-2', size: 15),
-                                ),
-                              ],
-                            ),
-                        ],
-                      ),
+                                tooltip: '彻底删除',
+                                onPressed: disabled
+                                    ? null
+                                    : () => _purge(visible[index]),
+                                icon: const LucideIcon('trash-2', size: 15),
+                              ),
+                            ],
+                          ),
+                      ],
                     ),
             ),
           ),
           if (entries.isNotEmpty) ...<Widget>[
             const SizedBox(height: AppSpacing.sm),
-            Text(
+            NotemarkNumeric(
               '共 ${entries.length} 项',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
@@ -291,13 +286,5 @@ class _TrashPageState extends ConsumerState<TrashPage> {
     '待办笔记' => const LucideIcon('square-pen'),
     '待办项目' => const LucideIcon('list-tree'),
     _ => const LucideIcon('file-text'),
-  };
-
-  static AppTone _toneFor(TrashEntry entry) => switch (entry.label) {
-    '待办' => AppTone.orange,
-    '文件夹' => AppTone.orange,
-    '笔记' => AppTone.green,
-    '待办笔记' => AppTone.green,
-    _ => AppTone.blue,
   };
 }

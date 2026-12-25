@@ -375,13 +375,12 @@ class AssistantCommandRow extends StatelessWidget {
                       fontFamily: 'Consolas',
                     ),
                   ),
-                  Text(
+                  NotemarkNumeric(
                     '$statusLabel · ${formatElapsed(command.elapsedMs)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: statusColor,
-                      fontSize: 10,
                     ),
                   ),
                 ],
@@ -466,13 +465,12 @@ class AssistantTerminalRow extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                Text(
+                NotemarkNumeric(
                   onOpen == null ? detail : '$detail · 点击查看',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: statusColor,
-                    fontSize: 10,
                   ),
                 ),
               ],
@@ -592,22 +590,18 @@ class AssistantTaskRow extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: scheme.onSurfaceVariant,
-                    fontSize: 10,
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(width: 6),
-          Text(
+          NotemarkNumeric(
             statusLabel +
                 (node.status == AssistantTaskStatus.running
                     ? ' · ${formatElapsed(node.elapsedMs)}'
                     : ''),
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: statusColor,
-              fontSize: 10,
-            ),
+            style: theme.textTheme.labelSmall?.copyWith(color: statusColor),
           ),
           if (node.onOpenDetail != null) ...<Widget>[
             const SizedBox(width: 4),

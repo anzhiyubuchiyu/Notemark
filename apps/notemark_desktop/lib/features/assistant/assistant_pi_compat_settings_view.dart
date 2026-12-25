@@ -134,7 +134,6 @@ class _AssistantPiCompatSettingsViewState
                   children: <Widget>[
                     NotemarkSettingRow(
                       icon: const LucideIcon('package'),
-                      tone: AppTone.purple,
                       title: '兼容 Pi 全局目录',
                       description: _compat
                           ? '打开后由本应用参与运行的是下列技能、MCP 服务与全局规则；'
@@ -170,28 +169,9 @@ class _AssistantPiCompatSettingsViewState
                             runSpacing: AppSpacing.xs,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: <Widget>[
-                              NotemarkPill(
-                                label: '技能 $skillCount',
-                                toned: true,
-                                tone: scheme.primary,
-                              ),
-                              NotemarkPill(
-                                label: 'MCP $mcpCount',
-                                toned: true,
-                                tone: AppToneColor.of(
-                                  AppTone.teal,
-                                  theme.brightness,
-                                ),
-                              ),
-                              if (hasRules)
-                                NotemarkPill(
-                                  label: '全局规则',
-                                  toned: true,
-                                  tone: AppToneColor.of(
-                                    AppTone.orange,
-                                    theme.brightness,
-                                  ),
-                                ),
+                              NotemarkPill(label: '技能 $skillCount'),
+                              NotemarkPill(label: 'MCP $mcpCount'),
+                              if (hasRules) const NotemarkPill(label: '全局规则'),
                             ],
                           ),
                         ),
@@ -208,7 +188,6 @@ class _AssistantPiCompatSettingsViewState
                               children: <Widget>[
                                 const NotemarkIconTile(
                                   icon: LucideIcon('puzzle'),
-                                  tone: AppTone.orange,
                                   size: 24,
                                 ),
                                 const SizedBox(width: AppSpacing.md),
@@ -217,7 +196,7 @@ class _AssistantPiCompatSettingsViewState
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: <Widget>[
-                                      Text(
+                                      NotemarkNumeric(
                                         'Pi 全局扩展 · 已授权 '
                                         '${_enabledExtensions.length} / '
                                         '${extensions.length}',
@@ -227,7 +206,7 @@ class _AssistantPiCompatSettingsViewState
                                               fontWeight: FontWeight.w500,
                                             ),
                                       ),
-                                      const SizedBox(height: 2),
+                                      const SizedBox(height: AppSpacing.xs),
                                       Text(
                                         '扩展在加载时会执行文件里的代码。'
                                         '默认全部不加载，只为确认可信的扩展打开开关。',
@@ -357,7 +336,13 @@ class _AssistantPiCompatSettingsViewState
     final ColorScheme scheme = theme.colorScheme;
     return Container(
       decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+        border: Border(
+          top: BorderSide(
+            color: scheme.onSurface.withValues(
+              alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+            ),
+          ),
+        ),
       ),
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.xl,

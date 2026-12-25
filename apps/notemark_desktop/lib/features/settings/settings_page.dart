@@ -230,7 +230,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             SizedBox(width: AppLayout.settingsRail, child: rail),
-            Container(width: 1, color: context.surfaces.line),
+            Container(
+              width: 1,
+              color: Theme.of(context).colorScheme.onSurface.withValues(
+                alpha: Theme.of(context).brightness == Brightness.light
+                    ? 0.07
+                    : 0.06,
+              ),
+            ),
             Expanded(child: body),
           ],
         );
@@ -255,27 +262,27 @@ const List<_SectionMeta> _sectionMeta = <_SectionMeta>[
     value: SettingsSection.appearance,
     group: '偏好设置',
     label: '外观',
-    hint: '主题、字体与编辑器区布局',
+    hint: '主题与配色',
     icon: LucideIcon('sun'),
-    tone: AppTone.purple,
+    tone: AppTone.gray,
     keywords: <String>['外观', '主题', '颜色', '配色', '浅色', '深色', '跟随系统'],
   ),
   (
     value: SettingsSection.editor,
     group: '偏好设置',
     label: '编辑器',
-    hint: '字号、字体与自动保存',
+    hint: '字号与保存',
     icon: LucideIcon('type'),
-    tone: AppTone.blue,
+    tone: AppTone.gray,
     keywords: <String>['编辑器', '字号', '字体', '自动保存', '正文'],
   ),
   (
     value: SettingsSection.ai,
     group: '偏好设置',
     label: 'AI',
-    hint: '模型、用量、记忆与能力',
+    hint: '模型与能力',
     icon: LucideIcon('sparkles'),
-    tone: AppTone.purple,
+    tone: AppTone.gray,
     keywords: <String>[
       'AI',
       '模型',
@@ -298,18 +305,18 @@ const List<_SectionMeta> _sectionMeta = <_SectionMeta>[
     value: SettingsSection.window,
     group: '偏好设置',
     label: '窗口与通知',
-    hint: '关闭行为与提醒',
+    hint: '托盘与提醒',
     icon: LucideIcon('bell'),
-    tone: AppTone.orange,
+    tone: AppTone.gray,
     keywords: <String>['窗口', '通知', '托盘', '关闭', '提醒'],
   ),
   (
     value: SettingsSection.data,
     group: '存储与关于',
     label: '应用数据',
-    hint: '目录、版本与数据空间',
+    hint: '目录与空间',
     icon: LucideIcon('database'),
-    tone: AppTone.green,
+    tone: AppTone.gray,
     keywords: <String>['数据', '目录', '版本', '空间', '数据库'],
   ),
 ];
@@ -346,7 +353,11 @@ class _SettingsSurface extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(AppRadius.xl),
-          border: Border.all(color: surfaces.line),
+          border: Border.all(
+            color: scheme.onSurface.withValues(
+              alpha: theme.brightness == Brightness.light ? 0.07 : 0.08,
+            ),
+          ),
           color: surfaces.raised,
           boxShadow: surfaces.popoverShadow,
         ),
@@ -363,9 +374,8 @@ class _SettingsSurface extends StatelessWidget {
               ),
               child: Row(
                 children: <Widget>[
-                  NotemarkIconTile(
-                    icon: const LucideIcon('settings'),
-                    tone: AppTone.blue,
+                  const NotemarkIconTile(
+                    icon: LucideIcon('settings'),
                     size: 30,
                   ),
                   const SizedBox(width: AppSpacing.md),
@@ -389,7 +399,12 @@ class _SettingsSurface extends StatelessWidget {
                 ],
               ),
             ),
-            Divider(height: 1, color: surfaces.line),
+            Divider(
+              height: 1,
+              color: scheme.onSurface.withValues(
+                alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+              ),
+            ),
             Expanded(child: child),
           ],
         ),
@@ -501,7 +516,7 @@ class _SettingsRail extends StatelessWidget {
                 hintText: '搜索设置项…',
                 prefixIcon: LucideIcon('search', size: 15),
                 prefixIconConstraints: BoxConstraints(minWidth: 32),
-                contentPadding: EdgeInsets.symmetric(horizontal: 10),
+                contentPadding: EdgeInsets.symmetric(horizontal: AppSpacing.md),
               ),
               onChanged: onQueryChanged,
             ),
@@ -671,7 +686,7 @@ class _RailItemState extends State<_RailItem> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelSmall?.copyWith(
-                        fontSize: 10,
+                        fontSize: AppTextSize.footnote,
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
@@ -798,7 +813,6 @@ class _SettingsBody extends ConsumerWidget {
       children: <Widget>[
         NotemarkSettingRow(
           icon: const LucideIcon('save'),
-          tone: AppTone.green,
           title: '切换页面时保存',
           description: onPageSwitch
               ? '切换标签、关闭标签或退出时自动保存笔记、知识库与本地文件的正文'
@@ -816,7 +830,6 @@ class _SettingsBody extends ConsumerWidget {
         ),
         NotemarkSettingRow(
           icon: const LucideIcon('type'),
-          tone: AppTone.blue,
           title: '正文字体大小',
           description: 'Markdown 编辑器与 AI 消息正文',
           trailing: _CommitSlider(
@@ -848,7 +861,6 @@ class _SettingsBody extends ConsumerWidget {
         ),
         NotemarkSettingRow(
           icon: const LucideIcon('type'),
-          tone: AppTone.orange,
           title: '正文字体',
           description: customFontLabel,
           trailing: Row(
@@ -889,7 +901,6 @@ class _SettingsBody extends ConsumerWidget {
         ),
         NotemarkSettingRow(
           icon: const LucideIcon('bell'),
-          tone: AppTone.red,
           title: '系统通知',
           description: 'AI 长任务完成后的桌面提醒，仅在窗口最小化或隐藏到托盘时发送；应用在前台可见时不打扰',
           trailing: Switch(
@@ -1126,7 +1137,11 @@ class _ThemeModeCard extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppRadius.md),
             border: Border.all(
-              color: selected ? scheme.primary : surfaces.line,
+              color: selected
+                  ? scheme.primary
+                  : scheme.onSurface.withValues(
+                      alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+                    ),
               width: selected ? 1.5 : 1,
             ),
           ),
@@ -1320,7 +1335,9 @@ class _ColorSchemeCard extends ConsumerWidget {
       decoration: BoxDecoration(
         color: surfaces.raised,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: surfaces.line),
+        border: theme.brightness == Brightness.light
+            ? Border.all(color: scheme.onSurface.withValues(alpha: 0.07))
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1386,7 +1403,13 @@ class _ColorSchemeCard extends ConsumerWidget {
                           decoration: BoxDecoration(
                             color: entry.color,
                             borderRadius: BorderRadius.circular(AppRadius.xs),
-                            border: Border.all(color: surfaces.line),
+                            border: Border.all(
+                              color: scheme.onSurface.withValues(
+                                alpha: theme.brightness == Brightness.light
+                                    ? 0.08
+                                    : 0.1,
+                              ),
+                            ),
                           ),
                         ),
                         const SizedBox(height: AppSpacing.xs),

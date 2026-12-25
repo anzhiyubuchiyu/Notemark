@@ -73,7 +73,12 @@ class RemoteEntryTable extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _HeaderRow(theme: theme),
-        Divider(height: 1, color: context.surfaces.line),
+        Divider(
+          height: 1,
+          color: scheme.onSurface.withValues(
+            alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+          ),
+        ),
         Expanded(
           child: ListView.builder(
             padding: EdgeInsets.zero,
@@ -115,7 +120,7 @@ class _HeaderRow extends StatelessWidget {
       alignment: Alignment.centerLeft,
       child: Row(
         children: <Widget>[
-          const SizedBox(width: 22 + AppSpacing.sm),
+          const SizedBox(width: 18 + AppSpacing.sm),
           Expanded(child: Text('名称', style: style)),
           SizedBox(
             width: 132,
@@ -123,7 +128,7 @@ class _HeaderRow extends StatelessWidget {
           ),
           const SizedBox(width: AppSpacing.lg),
           SizedBox(width: 108, child: Text('修改时间', style: style)),
-          const SizedBox(width: AppSpacing.xxxl),
+          const SizedBox(width: AppSpacing.sm + _EntryRow.trailingActionsWidth),
         ],
       ),
     );
@@ -138,6 +143,9 @@ class _EntryRow extends StatelessWidget {
     required this.onDelete,
     required this.onCopyPath,
   });
+
+  static const double rowActionWidth = 28;
+  static const double trailingActionsWidth = rowActionWidth * 3;
 
   final RemoteEntry entry;
 
@@ -185,9 +193,7 @@ class _EntryRow extends StatelessWidget {
                           IconTheme(
                             data: IconThemeData(
                               size: 18,
-                              color: item.isDirectory
-                                  ? theme.colorScheme.primary
-                                  : scheme.onSurfaceVariant,
+                              color: scheme.onSurfaceVariant,
                             ),
                             child: LucideIcon(
                               item.isDirectory ? 'folder' : 'file',
@@ -206,7 +212,7 @@ class _EntryRow extends StatelessWidget {
                           ),
                           SizedBox(
                             width: 132,
-                            child: Text(
+                            child: NotemarkNumeric(
                               item.isDirectory
                                   ? item.typeLabel
                                   : item.sizeLabel,
@@ -221,7 +227,7 @@ class _EntryRow extends StatelessWidget {
                           const SizedBox(width: AppSpacing.lg),
                           SizedBox(
                             width: 108,
-                            child: Text(
+                            child: NotemarkNumeric(
                               item.modifiedLabel,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -235,27 +241,37 @@ class _EntryRow extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: AppSpacing.sm),
-                  if (!item.isDirectory)
-                    _rowAction(
-                      context,
-                      icon: 'download',
-                      tooltip: '下载到本机',
-                      onPressed: onDownload,
-                      visible: showActions,
+                  SizedBox(
+                    width: trailingActionsWidth,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: <Widget>[
+                        if (!item.isDirectory)
+                          _rowAction(
+                            context,
+                            icon: 'download',
+                            tooltip: '下载到本机',
+                            onPressed: onDownload,
+                            visible: showActions,
+                          )
+                        else
+                          const SizedBox(width: rowActionWidth),
+                        _rowAction(
+                          context,
+                          icon: 'copy',
+                          tooltip: '复制远端路径',
+                          onPressed: onCopyPath,
+                          visible: showActions,
+                        ),
+                        _rowAction(
+                          context,
+                          icon: 'trash-2',
+                          tooltip: '删除',
+                          onPressed: onDelete,
+                          visible: showActions,
+                        ),
+                      ],
                     ),
-                  _rowAction(
-                    context,
-                    icon: 'copy',
-                    tooltip: '复制远端路径',
-                    onPressed: onCopyPath,
-                    visible: showActions,
-                  ),
-                  _rowAction(
-                    context,
-                    icon: 'trash-2',
-                    tooltip: '删除',
-                    onPressed: onDelete,
-                    visible: showActions,
                   ),
                 ],
               ),
@@ -280,9 +296,15 @@ class _EntryRow extends StatelessWidget {
         ignoring: !visible,
         child: IconButton(
           tooltip: tooltip,
+          style: IconButton.styleFrom(
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
           visualDensity: VisualDensity.compact,
           padding: EdgeInsets.zero,
-          constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+          constraints: const BoxConstraints.tightFor(
+            width: rowActionWidth,
+            height: rowActionWidth,
+          ),
           onPressed: onPressed,
           icon: LucideIcon(icon, size: 15),
         ),

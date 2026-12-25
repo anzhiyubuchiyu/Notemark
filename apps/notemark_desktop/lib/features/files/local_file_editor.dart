@@ -631,10 +631,16 @@ class _LocalFileEditorState extends ConsumerState<LocalFileEditor> {
           children: [
             Container(
               height: 40,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
               decoration: BoxDecoration(
                 border: Border(
-                  bottom: BorderSide(color: colors.outlineVariant),
+                  bottom: BorderSide(
+                    color: colors.onSurface.withValues(
+                      alpha: Theme.of(context).brightness == Brightness.light
+                          ? 0.07
+                          : 0.06,
+                    ),
+                  ),
                 ),
               ),
               child: SingleChildScrollView(
@@ -645,7 +651,7 @@ class _LocalFileEditorState extends ConsumerState<LocalFileEditor> {
                         file.document.kind == LocalFileKind.markdown)
                       for (final mode in LocalFileEditorMode.values)
                         Padding(
-                          padding: const EdgeInsets.only(right: 4),
+                          padding: const EdgeInsets.only(right: AppSpacing.xs),
                           child: TextButton(
                             key: ValueKey('mode-${mode.name}:${file.path}'),
                             style: TextButton.styleFrom(
@@ -656,7 +662,7 @@ class _LocalFileEditorState extends ConsumerState<LocalFileEditor> {
                                   ? colors.primary.withValues(alpha: .09)
                                   : null,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
+                                horizontal: AppSpacing.md,
                               ),
                               minimumSize: const Size(44, 28),
                             ),
@@ -680,8 +686,8 @@ class _LocalFileEditorState extends ConsumerState<LocalFileEditor> {
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.xs,
                 ),
                 color: colors.secondaryContainer.withValues(alpha: .25),
                 child: Text(
@@ -693,10 +699,18 @@ class _LocalFileEditorState extends ConsumerState<LocalFileEditor> {
               ),
             Expanded(child: _body(file)),
             Container(
-              height: 26,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              height: 28,
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
               decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: colors.outlineVariant)),
+                border: Border(
+                  top: BorderSide(
+                    color: colors.onSurface.withValues(
+                      alpha: Theme.of(context).brightness == Brightness.light
+                          ? 0.07
+                          : 0.06,
+                    ),
+                  ),
+                ),
               ),
               child: Row(
                 children: [
@@ -715,7 +729,7 @@ class _LocalFileEditorState extends ConsumerState<LocalFileEditor> {
                   if (file.document.editable)
                     Flexible(child: _positionIndicator(file))
                   else
-                    Text(
+                    NotemarkNumeric(
                       '${file.document.byteSize} 字节',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
@@ -769,9 +783,17 @@ class _LocalFileEditorState extends ConsumerState<LocalFileEditor> {
     return Container(
       key: ValueKey('find-bar:${file.path}'),
       height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: colors.outlineVariant)),
+        border: Border(
+          bottom: BorderSide(
+            color: colors.onSurface.withValues(
+              alpha: Theme.of(context).brightness == Brightness.light
+                  ? 0.07
+                  : 0.06,
+            ),
+          ),
+        ),
       ),
       child: Row(
         children: <Widget>[
@@ -796,8 +818,8 @@ class _LocalFileEditorState extends ConsumerState<LocalFileEditor> {
               onSubmitted: (String value) => _findIn(value),
             ),
           ),
-          const SizedBox(width: 8),
-          Text(position, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(width: AppSpacing.sm),
+          NotemarkNumeric(position, style: Theme.of(context).textTheme.bodySmall),
           IconButton(
             tooltip: '上一个 (Shift+Enter)',
             visualDensity: VisualDensity.compact,
@@ -831,7 +853,7 @@ class _LocalFileEditorState extends ConsumerState<LocalFileEditor> {
     );
   }
 
-  Widget _statusText(LocalFileBuffer file, String position) => Text(
+  Widget _statusText(LocalFileBuffer file, String position) => NotemarkNumeric(
     '$position  ·  UTF-8  ·  ${file.document.lineEnding == '\r\n' ? 'CRLF' : 'LF'}${file.dirty ? '  ·  未保存' : ''}',
     style: Theme.of(context).textTheme.bodySmall,
     maxLines: 1,
@@ -925,7 +947,10 @@ class _LocalFileEditorState extends ConsumerState<LocalFileEditor> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.only(right: 8, top: 2),
+          padding: const EdgeInsets.only(
+            right: AppSpacing.sm,
+            top: AppSpacing.xxs,
+          ),
           child: Align(
             alignment: Alignment.centerRight,
             child: TextButton.icon(
@@ -944,10 +969,10 @@ class _LocalFileEditorState extends ConsumerState<LocalFileEditor> {
             child: SingleChildScrollView(
               controller: _previewScroll,
               padding: const EdgeInsets.only(
-                left: 16,
+                left: AppSpacing.lg,
                 right: AppScrollbar.gap,
-                top: 4,
-                bottom: 24,
+                top: AppSpacing.xs,
+                bottom: AppSpacing.xl,
               ),
               // 预览是独立面：选区容器由视图自己建，跨块选中复制与正文一致。
               child: AppBodyTextScale(

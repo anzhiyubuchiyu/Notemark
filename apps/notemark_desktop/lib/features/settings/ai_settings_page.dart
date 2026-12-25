@@ -413,7 +413,6 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
       children: <Widget>[
         NotemarkSettingRow(
           icon: const LucideIcon('sliders-horizontal'),
-          tone: AppTone.blue,
           title: 'AI 偏好',
           description: '繁忙时的发送行为与运行轮次',
           trailing: OutlinedButton(
@@ -426,7 +425,6 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
         ),
         NotemarkSettingRow(
           icon: const LucideIcon('shield'),
-          tone: AppTone.orange,
           title: '应用权限',
           description: '工作区权限三档与应用数据权限八项',
           trailing: OutlinedButton(
@@ -575,7 +573,6 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
           children: <Widget>[
             NotemarkIconTile(
               icon: LucideIcon(chatgpt ? 'bot' : 'sliders-horizontal'),
-              tone: chatgpt ? AppTone.green : AppTone.purple,
               size: 32,
             ),
             const SizedBox(width: AppSpacing.md),
@@ -647,7 +644,6 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
       children: <Widget>[
         NotemarkSettingRow(
           icon: const LucideIcon('bot'),
-          tone: AppTone.green,
           title: 'ChatGPT 登录',
           description: '订阅账号设备授权，登录后作为独立供应商加入列表',
           trailing: OutlinedButton(
@@ -695,7 +691,6 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
               ),
               NotemarkSettingRow(
                 icon: const LucideIcon('workflow'),
-                tone: AppTone.purple,
                 title: 'AI 记忆图谱',
                 description: hasSpace
                     ? '在独立页面查看与整理记忆节点、模块与项目认知关系'
@@ -739,7 +734,6 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
       children: <Widget>[
         NotemarkSettingRow(
           icon: const LucideIcon('braces'),
-          tone: AppTone.blue,
           title: '脚本调用（codemode）',
           description: '模型可在隔离的脚本中批量调用工具，只将脚本输出带回对话。选择“脚本调用”的 MCP 服务会自动启用此功能',
           trailing: Switch.adaptive(
@@ -751,7 +745,6 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
         ),
         NotemarkSettingRow(
           icon: const LucideIcon('search'),
-          tone: AppTone.teal,
           title: '工具按需检索（tool_search）',
           description: '笔记、知识库、待办等工具可按操作检索或按组加载。MCP 服务的“检索后调用”独立生效',
           trailing: Switch.adaptive(
@@ -850,7 +843,11 @@ class _ProviderCardSkeleton extends StatelessWidget {
         decoration: BoxDecoration(
           color: surfaces.raised,
           borderRadius: BorderRadius.circular(AppRadius.lg),
-          border: Border.all(color: surfaces.line),
+          border: theme.brightness == Brightness.light
+              ? Border.all(
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.06),
+                )
+              : null,
         ),
         padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.lg,

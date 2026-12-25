@@ -164,7 +164,6 @@ class _CodebaseIndexPanelState extends ConsumerState<CodebaseIndexPanel> {
               const NotemarkEmptyState(
                 compact: true,
                 icon: LucideIcon('code'),
-                tone: AppTone.teal,
                 title: '本机还没有代码索引',
                 message: '在项目会话或 AI 记忆图谱中打开项目后，应用会在后台建立代码索引。',
               )
@@ -206,7 +205,6 @@ class _CodebaseIndexPanelState extends ConsumerState<CodebaseIndexPanel> {
         children: <Widget>[
           const NotemarkIconTile(
             icon: LucideIcon('code', size: 15),
-            tone: AppTone.teal,
             size: 28,
           ),
           const SizedBox(width: AppSpacing.md),

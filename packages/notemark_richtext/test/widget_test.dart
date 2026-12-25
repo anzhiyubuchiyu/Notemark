@@ -1168,4 +1168,100 @@ void main() {
       reason: 'HTML 标题应被识别成标题块',
     );
   });
+
+  testWidgets('右键菜单「全选」一次选中整篇', (WidgetTester tester) async {
+    final NotemarkRichTextController controller = NotemarkRichTextController(
+      document: RichTextDocument.of(<BlockNode>[
+        TextBlockNode(
+          id: 'x0',
+          inlines: const <InlineNode>[InlineNode(text: '第一段')],
+        ),
+        TextBlockNode(
+          id: 'x1',
+          inlines: const <InlineNode>[InlineNode(text: '第二段')],
+        ),
+      ]),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 900,
+            height: 700,
+            child: NotemarkRichTextEditor(controller: controller),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _openContextMenu(tester);
+    await tester.tap(find.text('全选'));
+    await tester.pumpAndSettle();
+
+    expect(controller.selection.start.blockIndex, 0);
+    expect(controller.selection.start.offset, 0);
+    expect(controller.selection.end.blockIndex, 1);
+    expect(
+      controller.selectedText().replaceAll(String.fromCharCode(10), ''),
+      '第一段第二段',
+    );
+  });
+
+  testWidgets('两次 Ctrl+A 复制的纯文本与「复制整篇」Markdown 一致', (WidgetTester tester) async {
+    String? copiedText;
+    String? copiedHtml;
+    final NotemarkRichTextController controller = NotemarkRichTextController(
+      document: const MarkdownCodec().decode(
+        '# 标题一\n\n正文里有**加粗**与`代码`。\n\n| 列A | 列B |\n| --- | --- |\n| 1 | 2 |\n',
+      ),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 900,
+            height: 700,
+            child: NotemarkRichTextEditor(
+              controller: controller,
+              onWriteRichClipboard: (String html, String text) async {
+                copiedHtml = html;
+                copiedText = text;
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    tester
+        .widgetList<TextField>(find.byType(TextField))
+        .first
+        .focusNode!
+        .requestFocus();
+    await tester.pumpAndSettle();
+    controller.setCaret(0, 0);
+    await tester.pump();
+
+    Future<void> press(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    await press(LogicalKeyboardKey.keyA);
+    await press(LogicalKeyboardKey.keyA);
+    await press(LogicalKeyboardKey.keyC);
+
+    // 纯文本槽是整篇 Markdown 源码，与宿主「复制整篇」一致。
+    expect(copiedText, controller.toMarkdown());
+    expect(copiedText, contains('# 标题一'));
+    expect(copiedText, contains('| 列A |'));
+    // HTML 槽仍是富文本，供支持 HTML 的软件识别格式。
+    expect(copiedHtml, isNotNull);
+    expect(copiedHtml, contains('<table'));
+  });
 }

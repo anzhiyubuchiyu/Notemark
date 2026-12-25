@@ -476,7 +476,11 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.xl),
-        side: BorderSide(color: context.surfaces.line),
+        side: BorderSide(
+          color: scheme.onSurface.withValues(
+            alpha: theme.brightness == Brightness.light ? 0.07 : 0.08,
+          ),
+        ),
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: 760, maxHeight: maxHeight),
@@ -792,7 +796,11 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(AppRadius.md),
-          border: Border.all(color: scheme.outlineVariant),
+          border: Border.all(
+            color: scheme.onSurface.withValues(
+              alpha: theme.brightness == Brightness.light ? 0.1 : 0.12,
+            ),
+          ),
         ),
         child: Row(
           children: <Widget>[
@@ -878,7 +886,12 @@ class _RemoteConnectionDialogState extends State<RemoteConnectionDialog> {
     return InputDecoration(
       labelText: label,
       floatingLabelBehavior: FloatingLabelBehavior.always,
-      contentPadding: const EdgeInsets.fromLTRB(12, 20, 12, 10),
+      contentPadding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.lg + AppSpacing.xs,
+        AppSpacing.md,
+        AppSpacing.sm,
+      ),
       labelStyle: TextStyle(
         fontSize: AppTextSize.footnote,
         height: 1.4,

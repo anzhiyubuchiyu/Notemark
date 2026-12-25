@@ -787,8 +787,10 @@ class _AssistantTeamPanelState extends State<AssistantTeamPanel> {
     return Container(
       decoration: BoxDecoration(
         color: scheme.surface,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: theme.brightness == Brightness.light
+            ? Border.all(color: scheme.onSurface.withValues(alpha: 0.06))
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

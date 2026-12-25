@@ -203,7 +203,15 @@ class _SessionToolbar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
       decoration: BoxDecoration(
         color: context.surfaces.chrome,
-        border: Border(bottom: BorderSide(color: context.surfaces.line)),
+        border: Border(
+          bottom: BorderSide(
+            color: Theme.of(context).colorScheme.onSurface.withValues(
+              alpha: Theme.of(context).brightness == Brightness.light
+                  ? 0.07
+                  : 0.06,
+            ),
+          ),
+        ),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {

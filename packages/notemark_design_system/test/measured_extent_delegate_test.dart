@@ -162,4 +162,49 @@ void main() {
     }
     expect(ledger.estimatedTotalFor(const <String>['n0', 'n1']), 240);
   });
+
+  testWidgets('估算总高偏高时滚到底收回到真实高度，尾部不留空白', (WidgetTester tester) async {
+    // 估算总高把内容高估一倍：未到达末尾时滚动范围偏大，但一旦滚到最后一条，
+    // 稳定 sliver 必须改用真实布局底部，不能让滚动范围停在内容之外。
+    const int count = 40;
+    const double itemHeight = 100;
+    final double actual = count * itemHeight;
+    final ScrollController controller = ScrollController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CustomScrollView(
+            controller: controller,
+            slivers: <Widget>[
+              NotemarkStableExtentSliver(
+                totalExtent: actual * 2,
+                delegate: NotemarkMeasuredExtentChildDelegate(
+                  (BuildContext context, int index) =>
+                      SizedBox(height: itemHeight, child: Text('item $index')),
+                  childCount: count,
+                  totalExtent: actual * 2,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 反复滚到底：每滚到底都会以真实布局底部重新收口。
+    for (int i = 0; i < 4; i++) {
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+    }
+
+    final double expected = actual - controller.position.viewportDimension;
+    expect(
+      controller.position.maxScrollExtent,
+      closeTo(expected, 1.5),
+      reason: '到达末尾后滚动范围应等于真实内容高度，而不是估算总高',
+    );
+  });
 }

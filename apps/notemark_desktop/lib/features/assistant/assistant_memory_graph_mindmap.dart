@@ -54,17 +54,8 @@ const double _canvasPadding = 36;
 const double _collapseZone = 22;
 const double _collapseDiameter = 18;
 
-/// 分支配色：一级分支按顺序取设计系统的语义色调，深浅主题各自取值。
-const List<AppTone> _branchTones = <AppTone>[
-  AppTone.blue,
-  AppTone.green,
-  AppTone.orange,
-  AppTone.purple,
-  AppTone.teal,
-  AppTone.pink,
-  AppTone.indigo,
-  AppTone.red,
-];
+/// 分支配色阶梯的槽位数：与 `memoryGraphMindMapBranchColors` 一一对应。
+const int _branchToneCount = 8;
 
 /// 没有项目根可用时的根节点标题。
 const String _unspecifiedProjectTitle = '未关联项目';
@@ -263,11 +254,17 @@ class MemoryGraphMindMapLayout {
       Object.hash(Object.hashAll(nodes), Object.hashAll(edges), size);
 }
 
-/// 分支配色表：按一级分支顺序取设计系统语义色调。
+/// 分支配色表：收敛为单陶土主色与中性灰的 8 档明度阶梯，保留 0–7 索引契约。
 @visibleForTesting
 List<Color> memoryGraphMindMapBranchColors(ColorScheme colors) => <Color>[
-  for (final AppTone tone in _branchTones)
-    AppToneColor.of(tone, colors.brightness),
+  colors.primary,
+  Color.lerp(colors.surfaceContainerLowest, colors.onSurfaceVariant, 0.85)!,
+  Color.lerp(colors.surfaceContainerLowest, colors.primary, 0.72)!,
+  Color.lerp(colors.surfaceContainerLowest, colors.onSurfaceVariant, 0.68)!,
+  Color.lerp(colors.surfaceContainerLowest, colors.primary, 0.56)!,
+  Color.lerp(colors.surfaceContainerLowest, colors.onSurface, 0.62)!,
+  Color.lerp(colors.surfaceContainerLowest, colors.primary, 0.42)!,
+  Color.lerp(colors.surfaceContainerLowest, colors.onSurfaceVariant, 0.52)!,
 ];
 
 /// 滚轮滚动量换算成缩放倍数。
@@ -671,7 +668,7 @@ MemoryGraphMindMapLayout layoutMemoryGraphMindMap({
       visited.add(childId);
       // 一级分支各取一种颜色，更深层沿用所属一级分支的颜色。
       final int colorIndex = item.depth == 0
-          ? index % _branchTones.length
+          ? index % _branchToneCount
           : item.colorIndex;
       final _MindMapItem child = wrap(
         childId,
@@ -712,7 +709,7 @@ MemoryGraphMindMapLayout layoutMemoryGraphMindMap({
       final _MindMapItem item = wrap(
         id,
         1,
-        root.children.length % _branchTones.length,
+        root.children.length % _branchToneCount,
         root.node.id,
       );
       root.children.add(item);
@@ -1281,25 +1278,29 @@ class _AssistantMemoryGraphMindMapState
     final Color border = selected
         ? colors.primary
         : module
-        ? branch.withValues(alpha: .45)
-        : colors.outlineVariant;
+        ? branch.withValues(alpha: .36)
+        : colors.onSurface.withValues(
+            alpha: colors.brightness == Brightness.light ? 0.08 : 0.07,
+          );
     return Container(
       decoration: BoxDecoration(
         color: selected
             ? colors.primaryContainer
             : Color.alphaBlend(
-                branch.withValues(alpha: module ? .08 : .04),
+                branch.withValues(alpha: module ? .06 : .03),
                 colors.surface,
               ),
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: border, width: selected ? 1.6 : 1),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: colors.shadow.withValues(alpha: .16),
-            blurRadius: 3,
-            offset: const Offset(0, 1),
-          ),
-        ],
+        border: Border.all(color: border, width: selected ? 1.5 : 1),
+        boxShadow: colors.brightness == Brightness.light
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: colors.shadow.withValues(alpha: .06),
+                  blurRadius: 4,
+                  offset: const Offset(0, 1),
+                ),
+              ]
+            : null,
       ),
       child: Row(
         children: <Widget>[
@@ -1361,12 +1362,18 @@ class _AssistantMemoryGraphMindMapState
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: colors.surface,
-                  border: Border.all(color: colors.outlineVariant),
+                  border: Border.all(
+                    color: colors.onSurface.withValues(
+                      alpha: colors.brightness == Brightness.light
+                          ? 0.09
+                          : 0.1,
+                    ),
+                  ),
                 ),
                 child: Center(
                   child: LucideIcon(
                     node.collapsed ? 'plus' : 'minus',
-                    size: 10,
+                    size: 12,
                     color: colors.onSurfaceVariant,
                   ),
                 ),
@@ -1382,7 +1389,11 @@ class _AssistantMemoryGraphMindMapState
     decoration: BoxDecoration(
       color: colors.surface,
       borderRadius: BorderRadius.circular(AppRadius.pill),
-      border: Border.all(color: colors.outlineVariant),
+      border: Border.all(
+        color: colors.onSurface.withValues(
+          alpha: colors.brightness == Brightness.light ? 0.07 : 0.08,
+        ),
+      ),
     ),
     child: Row(
       mainAxisSize: MainAxisSize.min,
@@ -1393,10 +1404,17 @@ class _AssistantMemoryGraphMindMapState
           key: const ValueKey<String>('mindmap-zoom-label'),
           style: theme.textTheme.labelSmall?.copyWith(
             color: colors.onSurfaceVariant,
+            fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
           ),
         ),
         _zoomAction('放大', 'plus', () => _zoomBy(1.25), colors),
-        Container(width: 1, height: 14, color: colors.outlineVariant),
+        Container(
+          width: 1,
+          height: 14,
+          color: colors.onSurface.withValues(
+            alpha: colors.brightness == Brightness.light ? 0.07 : 0.08,
+          ),
+        ),
         _zoomAction('适应窗口', 'maximize', _fitToViewport, colors),
       ],
     ),
@@ -1438,7 +1456,11 @@ class _AssistantMemoryGraphMindMapState
       padding: EdgeInsets.zero,
       backgroundColor: colors.surfaceContainerHighest,
       foregroundColor: colors.onSurfaceVariant,
-      side: BorderSide(color: colors.outlineVariant),
+      side: BorderSide(
+        color: colors.onSurface.withValues(
+          alpha: colors.brightness == Brightness.light ? 0.07 : 0.08,
+        ),
+      ),
     ),
   );
 }

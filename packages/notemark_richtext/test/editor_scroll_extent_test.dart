@@ -148,4 +148,56 @@ void main() {
       );
     }
   });
+
+  testWidgets('含超高块时滚到底停在最后一行，尾部不留大片空白', (WidgetTester tester) async {
+    // 顶部一个超高块（模拟整页图片/大表格）会把冻结基线的均值抬高，若继续用估算
+    // 总高就会把滚动范围撑到内容之外。滚到底后必须收回到真实内容底部。
+    final List<BlockNode> blocks = <BlockNode>[
+      TextBlockNode(
+        id: 'tall',
+        inlines: <InlineNode>[
+          InlineNode(
+            text: '这是一段很长的正文内容，用来模拟一张整页图片那样的超高块。' * 200,
+          ),
+        ],
+      ),
+      for (int i = 0; i < 24; i++)
+        TextBlockNode(
+          id: 'a$i',
+          inlines: <InlineNode>[InlineNode(text: '短行 $i')],
+        ),
+      for (int i = 0; i < 30; i++)
+        TextBlockNode(
+          id: 'b$i',
+          inlines: <InlineNode>[InlineNode(text: '短行 $i')],
+        ),
+    ];
+    final NotemarkRichTextController controller = NotemarkRichTextController(
+      document: RichTextDocument.of(blocks),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(page(controller));
+    await tester.pumpAndSettle();
+
+    final ScrollController scroll = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    for (int i = 0; i < 5; i++) {
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+    }
+
+    final BlockNode last = controller.document.blocks.items.last;
+    final Rect lastRect = tester.getRect(
+      find.byKey(ValueKey<String>('rich-editor-item-${last.id}')),
+    );
+    final double viewportBottom = tester
+        .getRect(find.byType(CustomScrollView))
+        .bottom;
+    expect(
+      viewportBottom - lastRect.bottom,
+      lessThan(80),
+      reason: '最后一行下方不应留出超过末尾空行的空白滚动区',
+    );
+  });
 }

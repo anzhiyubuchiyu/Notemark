@@ -2798,14 +2798,21 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
   ///
   /// 高度随内容收缩，超出可用高度时内部滚动，因此短内容不会留下成片空白。
   Widget _buildActivitiesPanel(SpaceDescriptor space) {
+    final ThemeData theme = Theme.of(context);
+    final bool isLight = theme.brightness == Brightness.light;
     return ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 520),
       child: Container(
         width: 292,
         decoration: BoxDecoration(
           color: context.surfaces.chrome,
-          borderRadius: BorderRadius.circular(AppRadius.sm),
-          border: Border.all(color: context.surfaces.line),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          border: Border.all(
+            color: theme.colorScheme.onSurface.withValues(
+              alpha: isLight ? 0.07 : 0.08,
+            ),
+          ),
+          boxShadow: isLight ? AppElevation.popover : const <BoxShadow>[],
         ),
         clipBehavior: Clip.antiAlias,
         child: AssistantActivitySidebar(
@@ -3336,7 +3343,7 @@ class _ConversationRow extends StatelessWidget {
                 children: <Widget>[
                   SizedBox(
                     width: 22,
-                    child: Text(
+                    child: NotemarkNumeric(
                       index.toString().padLeft(2, '0'),
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: selected
@@ -3467,11 +3474,17 @@ class _ActivitiesBadgeState extends State<_ActivitiesBadge> {
             color: background,
             borderRadius: BorderRadius.circular(AppRadius.md),
             border: Border.all(
-              color: _hovered || widget.expanded
-                  ? scheme.outline
-                  : scheme.outlineVariant,
+              color: scheme.onSurface.withValues(
+                alpha: _hovered || widget.expanded
+                    ? 0.14
+                    : (Theme.of(context).brightness == Brightness.light
+                          ? 0.07
+                          : 0.08),
+              ),
             ),
-            boxShadow: AppElevation.card,
+            boxShadow: Theme.of(context).brightness == Brightness.light
+                ? AppElevation.card
+                : const <BoxShadow>[],
           ),
           child: Material(
             color: Colors.transparent,
@@ -3532,7 +3545,9 @@ class _PendingQueuePanel extends StatelessWidget {
       decoration: BoxDecoration(
         color: surfaces.subtle,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: surfaces.line),
+        border: theme.brightness == Brightness.light
+            ? Border.all(color: scheme.onSurface.withValues(alpha: 0.06))
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3552,7 +3567,7 @@ class _PendingQueuePanel extends StatelessWidget {
                   child: const LucideIcon('clock'),
                 ),
                 const SizedBox(width: 6),
-                Text(
+                NotemarkNumeric(
                   _hasQueuedTurn ? '待发送 ${items.length}' : '待发送 · 引导',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: scheme.onSurfaceVariant,

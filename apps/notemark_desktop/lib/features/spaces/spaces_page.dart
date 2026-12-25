@@ -232,7 +232,6 @@ class _ActiveSpaceSummary extends StatelessWidget {
         children: <Widget>[
           const NotemarkIconTile(
             icon: LucideIcon('circle-check'),
-            tone: AppTone.blue,
             size: 34,
           ),
           const SizedBox(width: AppSpacing.md),
@@ -276,7 +275,7 @@ class _ActiveSpaceSummary extends StatelessWidget {
               ],
             ),
           ),
-          Text(
+          NotemarkNumeric(
             active == null
                 ? ''
                 : '最近打开 ${formatTimestamp(active!.lastOpenedMs)}',
@@ -342,14 +341,19 @@ class _SpaceCardState extends State<_SpaceCard> {
             border: Border.all(
               color: widget.isActive
                   ? scheme.primary.withValues(alpha: 0.55)
-                  : (_hovering ? scheme.outline : context.surfaces.line),
+                  : (_hovering
+                        ? scheme.onSurface.withValues(alpha: 0.16)
+                        : scheme.onSurface.withValues(
+                            alpha: theme.brightness == Brightness.light
+                                ? 0.07
+                                : 0.0,
+                          )),
             ),
           ),
           child: Row(
             children: <Widget>[
-              NotemarkIconTile(
-                icon: const LucideIcon('folder'),
-                tone: widget.isActive ? AppTone.blue : AppTone.gray,
+              const NotemarkIconTile(
+                icon: LucideIcon('folder'),
                 size: 34,
               ),
               const SizedBox(width: AppSpacing.md),
@@ -389,8 +393,8 @@ class _SpaceCardState extends State<_SpaceCard> {
                         fontFamilyFallback: NotemarkTheme.monoFallback,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
+                    const SizedBox(height: AppSpacing.xs),
+                    NotemarkNumeric(
                       '创建于 ${formatTimestamp(space.createdMs)} · 最近打开 ${formatTimestamp(space.lastOpenedMs)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -444,7 +448,13 @@ class _SpacesSkeleton extends StatelessWidget {
               decoration: BoxDecoration(
                 color: context.surfaces.raised,
                 borderRadius: BorderRadius.circular(AppRadius.lg),
-                border: Border.all(color: context.surfaces.line),
+                border: Theme.of(context).brightness == Brightness.light
+                    ? Border.all(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.onSurface.withValues(alpha: 0.06),
+                      )
+                    : null,
               ),
               child: const NotemarkSkeletonList(rows: 1),
             ),

@@ -728,9 +728,10 @@ class _AssistantScrollToLatestButtonState
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
+    final bool isLight = theme.brightness == Brightness.light;
     final Color background = _hovered
         ? scheme.surfaceContainerHighest
-        : scheme.surfaceContainerHigh.withValues(alpha: 0.86);
+        : scheme.surfaceContainerHigh.withValues(alpha: 0.9);
     return Tooltip(
       message: '回到最新',
       child: NotemarkHoverRegion(
@@ -746,8 +747,11 @@ class _AssistantScrollToLatestButtonState
             color: background,
             borderRadius: BorderRadius.circular(AppRadius.md),
             border: Border.all(
-              color: _hovered ? scheme.outline : scheme.outlineVariant,
+              color: scheme.onSurface.withValues(
+                alpha: _hovered ? 0.14 : (isLight ? 0.08 : 0.07),
+              ),
             ),
+            boxShadow: isLight ? AppElevation.card : const <BoxShadow>[],
           ),
           child: Material(
             color: Colors.transparent,

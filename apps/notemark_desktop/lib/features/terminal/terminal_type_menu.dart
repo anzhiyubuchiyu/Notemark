@@ -22,7 +22,11 @@ Future<TerminalKind?> showTerminalTypeMenu(
     surfaceTintColor: Colors.transparent,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(AppRadius.lg),
-      side: BorderSide(color: context.surfaces.line),
+      side: BorderSide(
+        color: scheme.onSurface.withValues(
+          alpha: theme.brightness == Brightness.light ? 0.07 : 0.08,
+        ),
+      ),
     ),
     constraints: const BoxConstraints(minWidth: 396, maxWidth: 396),
     items: <PopupMenuEntry<TerminalKind>>[

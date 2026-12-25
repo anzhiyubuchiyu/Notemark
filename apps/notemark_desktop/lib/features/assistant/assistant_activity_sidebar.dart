@@ -418,25 +418,25 @@ class _AssistantActivitySidebarState
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: <Widget>[
-                                Text(
+                                NotemarkNumeric(
                                   _compactTokens(used),
                                   style: PaneChrome.serif(
                                     theme,
                                     size: 30,
-                                    weight: FontWeight.w400,
+                                    weight: FontWeight.w500,
                                   ).copyWith(height: 1, letterSpacing: -0.6),
                                 ),
-                                const SizedBox(width: 6),
+                                const SizedBox(width: AppSpacing.xs + 2),
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: 3),
-                                  child: Text(
+                                  child: NotemarkNumeric(
                                     '/ ${_compactTokens(budget)} tokens',
-                                    style: PaneChrome.mono(theme, size: 9.5),
+                                    style: PaneChrome.mono(theme),
                                   ),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 9),
+                            const SizedBox(height: AppSpacing.sm),
                             // 占用变化时进度条平滑过渡、颜色随占用升高变暖，
                             // 不再瞬时跳变：视觉上更顺。
                             TweenAnimationBuilder<double>(
@@ -458,37 +458,42 @@ class _AssistantActivitySidebarState
                                       ((value - 0.5) / 0.5).clamp(0.0, 1.0) *
                                           0.85,
                                     )!;
-                                    return LinearProgressIndicator(
-                                      minHeight: 2,
-                                      value: value,
-                                      backgroundColor: scheme.outlineVariant
-                                          .withValues(alpha: 0.35),
-                                      valueColor: AlwaysStoppedAnimation<Color>(
-                                        barColor,
+                                    return ClipRRect(
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadius.pill,
+                                      ),
+                                      child: LinearProgressIndicator(
+                                        minHeight: 3,
+                                        value: value,
+                                        backgroundColor: scheme.onSurface
+                                            .withValues(alpha: 0.08),
+                                        valueColor:
+                                            AlwaysStoppedAnimation<Color>(
+                                              barColor,
+                                            ),
                                       ),
                                     );
                                   },
                             ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: AppSpacing.sm),
                             Row(
                               children: <Widget>[
                                 Text(
-                                  'CONTEXT',
+                                  '上下文占比',
                                   style: PaneChrome.mono(
                                     theme,
-                                    size: 8.5,
                                     color: scheme.onSurfaceVariant.withValues(
-                                      alpha: 0.7,
+                                      alpha: 0.75,
                                     ),
-                                  ).copyWith(letterSpacing: 1.4),
+                                  ),
                                 ),
                                 const Spacer(),
-                                Text(
+                                NotemarkNumeric(
                                   formatCacheHitRate(
                                     used: used,
                                     cached: widget.cachedTokens,
                                   ),
-                                  style: PaneChrome.mono(theme, size: 10),
+                                  style: PaneChrome.mono(theme),
                                 ),
                               ],
                             ),
@@ -633,9 +638,8 @@ class _GroupLabel extends StatelessWidget {
         '— $label',
         style: PaneChrome.mono(
           theme,
-          size: 9.5,
           color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.75),
-        ).copyWith(letterSpacing: 0.6),
+        ),
       ),
     );
   }
@@ -677,7 +681,9 @@ class _SideSectionState extends State<_SideSection> {
         children: <Widget>[
           Container(
             height: 1,
-            color: scheme.outlineVariant.withValues(alpha: 0.55),
+            color: scheme.onSurface.withValues(
+              alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+            ),
           ),
           Material(
             color: Colors.transparent,
@@ -687,17 +693,12 @@ class _SideSectionState extends State<_SideSection> {
                 padding: const EdgeInsets.fromLTRB(0, 10, 0, 6),
                 child: Row(
                   children: <Widget>[
-                    Text(
+                    NotemarkNumeric(
                       widget.index,
-                      style:
-                          PaneChrome.mono(
-                            theme,
-                            size: 9,
-                            color: scheme.primary,
-                          ).copyWith(
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 1.1,
-                          ),
+                      style: PaneChrome.mono(
+                        theme,
+                        color: scheme.primary,
+                      ).copyWith(fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(width: AppSpacing.sm),
                     Expanded(
@@ -814,7 +815,7 @@ class _SideRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.right,
-                  style: PaneChrome.mono(theme, size: 10.5),
+                  style: PaneChrome.mono(theme),
                 ),
               ),
               if (tappable) ...<Widget>[
@@ -920,13 +921,12 @@ class AssistantJobRow extends StatelessWidget {
                       fontFamily: 'Consolas',
                     ),
                   ),
-                  Text(
+                  NotemarkNumeric(
                     detail,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: statusColor,
-                      fontSize: 10,
                     ),
                   ),
                 ],

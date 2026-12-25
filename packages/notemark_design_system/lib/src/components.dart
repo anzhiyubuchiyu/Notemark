@@ -454,10 +454,10 @@ class NotemarkPill extends StatelessWidget {
         children: <Widget>[
           if (icon != null) ...<Widget>[
             IconTheme(
-              data: IconThemeData(color: foreground, size: 11),
+              data: IconThemeData(color: foreground, size: 12),
               child: icon!,
             ),
-            const SizedBox(width: 3),
+            const SizedBox(width: AppSpacing.xs),
           ],
           Text(
             label,
@@ -465,6 +465,7 @@ class NotemarkPill extends StatelessWidget {
               color: foreground,
               fontWeight: FontWeight.w600,
               letterSpacing: 0,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
             ),
           ),
         ],
@@ -604,7 +605,7 @@ class NotemarkPanel extends StatelessWidget {
   const NotemarkPanel({
     super.key,
     required this.children,
-    this.padding = EdgeInsets.zero,
+    this.padding = const EdgeInsets.all(AppSpacing.xs),
     this.divider = true,
   });
 
@@ -887,34 +888,71 @@ class _NotemarkListRowState extends State<NotemarkListRow> {
                             ],
                           ),
                         ),
-                        if (widget.meta != null) ...<Widget>[
+                        if (widget.meta != null &&
+                            widget.actions.isNotEmpty) ...<Widget>[
                           const SizedBox(width: AppSpacing.md),
-                          NotemarkNumeric(
-                            widget.meta!,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
+                          Stack(
+                            alignment: Alignment.centerRight,
+                            children: <Widget>[
+                              AnimatedOpacity(
+                                duration: AppMotion.of(
+                                  context,
+                                  AppDuration.fast,
+                                ),
+                                opacity: showActions ? 0 : 1,
+                                child: NotemarkNumeric(
+                                  widget.meta!,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                              AnimatedOpacity(
+                                duration: AppMotion.of(
+                                  context,
+                                  AppDuration.fast,
+                                ),
+                                opacity: showActions ? 1 : 0,
+                                child: IgnorePointer(
+                                  ignoring: !showActions,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: widget.actions,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
+                        ] else ...<Widget>[
+                          if (widget.meta != null) ...<Widget>[
+                            const SizedBox(width: AppSpacing.md),
+                            NotemarkNumeric(
+                              widget.meta!,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                          if (widget.actions.isNotEmpty)
+                            AnimatedOpacity(
+                              duration: AppMotion.of(context, AppDuration.fast),
+                              opacity: showActions ? 1 : 0,
+                              child: IgnorePointer(
+                                ignoring: !showActions,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    const SizedBox(width: AppSpacing.xs),
+                                    ...widget.actions,
+                                  ],
+                                ),
+                              ),
+                            ),
                         ],
                         if (widget.trailing != null) ...<Widget>[
                           const SizedBox(width: AppSpacing.sm),
                           widget.trailing!,
                         ],
-                        if (widget.actions.isNotEmpty)
-                          AnimatedOpacity(
-                            duration: AppMotion.of(context, AppDuration.fast),
-                            opacity: showActions ? 1 : 0,
-                            child: IgnorePointer(
-                              ignoring: !showActions,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  const SizedBox(width: AppSpacing.xs),
-                                  ...widget.actions,
-                                ],
-                              ),
-                            ),
-                          ),
                         if (widget.showChevron) ...<Widget>[
                           const SizedBox(width: AppSpacing.xs),
                           AnimatedSlide(

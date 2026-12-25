@@ -125,7 +125,7 @@ class AssistantUserMessageBubble extends StatelessWidget {
                 bottomLeft: Radius.circular(AppRadius.xl),
                 bottomRight: Radius.circular(AppRadius.sm),
               ),
-              border: Border.all(color: scheme.primary.withValues(alpha: 0.18)),
+              border: Border.all(color: scheme.primary.withValues(alpha: 0.12)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -224,7 +224,9 @@ class AssistantQuestionAnswerTrail extends StatelessWidget {
         decoration: BoxDecoration(
           color: scheme.surfaceContainerLow,
           borderRadius: BorderRadius.circular(AppRadius.lg),
-          border: Border.all(color: scheme.outlineVariant),
+          border: theme.brightness == Brightness.light
+              ? Border.all(color: scheme.onSurface.withValues(alpha: 0.06))
+              : null,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -358,7 +360,7 @@ class AssistantErrorNoticeLine extends StatelessWidget {
         decoration: BoxDecoration(
           color: accent.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(AppRadius.md),
-          border: Border.all(color: accent.withValues(alpha: 0.24)),
+          border: Border.all(color: accent.withValues(alpha: 0.14)),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(
@@ -483,7 +485,9 @@ class AssistantAgentNoticeBubbleState
         decoration: BoxDecoration(
           color: surfaces.subtle,
           borderRadius: BorderRadius.circular(AppRadius.lg),
-          border: Border.all(color: surfaces.line),
+          border: theme.brightness == Brightness.light
+              ? Border.all(color: scheme.onSurface.withValues(alpha: 0.06))
+              : null,
         ),
         clipBehavior: Clip.antiAlias,
         child: Stack(
@@ -761,7 +765,9 @@ class AssistantSteerMessageTrail extends StatelessWidget {
         decoration: BoxDecoration(
           color: scheme.surfaceContainerLow,
           borderRadius: BorderRadius.circular(AppRadius.lg),
-          border: Border.all(color: scheme.outlineVariant),
+          border: theme.brightness == Brightness.light
+              ? Border.all(color: scheme.onSurface.withValues(alpha: 0.06))
+              : null,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

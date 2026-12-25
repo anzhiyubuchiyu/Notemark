@@ -125,8 +125,10 @@ class _AssistantComposerCapsuleState extends State<AssistantComposerCapsule>
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final base = Theme.of(context).brightness == Brightness.dark
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final bool isLight = theme.brightness == Brightness.light;
+    final base = !isLight
         ? Color.alphaBlend(
             scheme.onSurface.withValues(alpha: 0.055),
             context.surfaces.raised,
@@ -230,11 +232,9 @@ class _AssistantComposerCapsuleState extends State<AssistantComposerCapsule>
                 color: color,
                 borderRadius: radius,
                 border: Border.all(
-                  color: Color.lerp(
-                    scheme.outlineVariant,
-                    scheme.outline,
-                    _hover.value * 0.32,
-                  )!,
+                  color: scheme.onSurface.withValues(
+                    alpha: (isLight ? 0.08 : 0.07) + _hover.value * 0.05,
+                  ),
                 ),
               ),
               // 固定前景层，避免聚焦动画在按下和松开之间重建编辑器、断开输入法。
@@ -322,6 +322,7 @@ class AssistantComposerIconAction extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     final bool enabled = onPressed != null;
+    final bool reduced = AppMotion.reduced(context);
     return Tooltip(
       message: tooltip,
       child: SizedBox(
@@ -331,7 +332,7 @@ class AssistantComposerIconAction extends StatelessWidget {
           cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
           builder: (BuildContext context, NotemarkInteractionState state) {
             return Transform.scale(
-              scale: 1 - 0.08 * state.press,
+              scale: reduced ? 1.0 : 1 - 0.08 * state.press,
               child: Material(
                 color: Colors.transparent,
                 shape: const CircleBorder(),
@@ -404,6 +405,7 @@ class AssistantComposerPrimaryButton extends StatelessWidget {
     final Color hover = danger || filled
         ? foreground.withValues(alpha: 0.12)
         : scheme.onSurface.withValues(alpha: 0.06);
+    final bool reduced = AppMotion.reduced(context);
     return Tooltip(
       message: tooltip,
       child: SizedBox.square(
@@ -411,7 +413,7 @@ class AssistantComposerPrimaryButton extends StatelessWidget {
         child: NotemarkInteractive(
           builder: (BuildContext context, NotemarkInteractionState state) {
             return Transform.scale(
-              scale: 1 - 0.06 * state.press,
+              scale: reduced ? 1.0 : 1 - 0.06 * state.press,
               child: AnimatedContainer(
                 duration: AppMotion.of(context, AppDuration.normal),
                 curve: AppDuration.easeStandard,

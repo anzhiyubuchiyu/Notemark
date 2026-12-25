@@ -201,6 +201,22 @@ class NotemarkRichTextController extends ChangeNotifier {
     );
   }
 
+  /// 全选整篇：一次选中从第一块首字符到最后一块末字符。
+  ///
+  /// 菜单里的「全选」用这个入口，点击一次即整篇选中；键盘 Ctrl+A 仍走
+  /// [selectAllIncremental] 的两级节奏，两者最终都覆盖整篇。
+  void selectAllDocument() {
+    final int last = _document.blocks.length - 1;
+    if (last < 0) return;
+    _selectAllLevel = 2;
+    setSelection(
+      DocumentSelection(
+        const DocumentPosition(0, 0),
+        DocumentPosition(last, _blockLength(_document.blockAt(last))),
+      ),
+    );
+  }
+
   /// 静默设置选区：不触发监听，供输入管线在写入文本前同步光标位置。
   void setSelectionSilently(DocumentSelection selection) {
     _selection = _clamp(selection);
@@ -851,6 +867,17 @@ class NotemarkRichTextController extends ChangeNotifier {
 
   /// 导出整篇为 Markdown 源码；用于「复制整篇」与外部编辑器粘接。
   String toMarkdown() => const MarkdownCodec().encode(_document);
+
+  /// 当前选区是否覆盖整篇（从第一块首字符到最后一块末字符）。
+  bool get isWholeDocumentSelected {
+    final DocumentSelection selection = _selection.normalized();
+    if (selection.isCollapsed) return false;
+    final int last = _document.blocks.length - 1;
+    return selection.start.blockIndex == 0 &&
+        selection.start.offset == 0 &&
+        selection.end.blockIndex == last &&
+        selection.end.offset == _blockLength(_document.blockAt(last));
+  }
 
   /// 粘贴 HTML 片段：解析为块后插入光标块之后。
   bool pasteHtml(String html) {

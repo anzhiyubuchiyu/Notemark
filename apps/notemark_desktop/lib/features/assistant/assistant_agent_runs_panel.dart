@@ -460,13 +460,12 @@ class _AgentRunRow extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 2),
-                      Text(
+                      NotemarkNumeric(
                         '${entry.subtitle} · ${entry.toolCalls} 次工具',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: scheme.onSurfaceVariant,
-                          fontSize: 10,
                         ),
                       ),
                     ],

@@ -267,9 +267,8 @@ class _KnowledgePageState extends ConsumerState<KnowledgePage> {
         if (total == 0)
           const NotemarkEmptyState(
             icon: LucideIcon('tag'),
-            title: '此标签尚未关联内容。',
+            title: '此标签尚未关联内容',
             compact: true,
-            tone: AppTone.blue,
           )
         else
           NotemarkPanel(
@@ -311,7 +310,7 @@ class _KnowledgePageState extends ConsumerState<KnowledgePage> {
         if (sets.isEmpty)
           NotemarkEmptyState(
             icon: const LucideIcon('link'),
-            title: '这个链接集还是空的',
+            title: '还没有链接集',
             message: '新建链接集，把相关笔记组织在一起。',
             compact: true,
           )
@@ -390,16 +389,13 @@ class _KnowledgePageState extends ConsumerState<KnowledgePage> {
             ],
           ),
         ),
-        NotemarkCard(
-          padding: const EdgeInsets.all(AppSpacing.md),
-          child: TextField(
-            decoration: const InputDecoration(
-              prefixIcon: LucideIcon('search', size: 17),
-              hintText: '按标题筛选',
-              isDense: true,
-            ),
-            onChanged: (String text) => setState(() => _query = text),
+        TextField(
+          decoration: const InputDecoration(
+            prefixIcon: LucideIcon('search', size: 17),
+            hintText: '按标题筛选',
+            isDense: true,
           ),
+          onChanged: (String text) => setState(() => _query = text),
         ),
         const SizedBox(height: AppSpacing.md),
         // 筛选命中、空态与内容列表之间整体交叉淡入；输入框在切换区之外。

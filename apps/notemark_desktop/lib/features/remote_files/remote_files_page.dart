@@ -126,9 +126,19 @@ class _RemoteFilesPageState extends ConsumerState<RemoteFilesPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             _browserToolbar(context, session, theme, scheme),
-            Divider(height: 1, color: context.surfaces.line),
+            Divider(
+              height: 1,
+              color: scheme.onSurface.withValues(
+                alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+              ),
+            ),
             _breadcrumbs(context, session, theme, scheme),
-            Divider(height: 1, color: context.surfaces.line),
+            Divider(
+              height: 1,
+              color: scheme.onSurface.withValues(
+                alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+              ),
+            ),
             Expanded(
               // 目录切换与刷新结果交叉淡入：数据到达才换内容，逐帧进度不参与切换。
               child: NotemarkFadeSwitcher(
@@ -187,7 +197,7 @@ class _RemoteFilesPageState extends ConsumerState<RemoteFilesPage> {
         children: <Widget>[
           NotemarkIconTile(
             icon: const LucideIcon('network'),
-            tone: AppTone.blue,
+            tone: AppTone.gray,
             size: 24,
           ),
           const SizedBox(width: AppSpacing.sm),

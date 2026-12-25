@@ -408,16 +408,17 @@ class _AssistantModelMenuState extends State<AssistantModelMenu> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
+    final bool isLight = theme.brightness == Brightness.light;
     return Container(
       width: 300,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLowest,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: scheme.outlineVariant),
-        boxShadow: scheme.brightness == Brightness.light
-            ? AppElevation.popover
-            : const <BoxShadow>[],
+        border: Border.all(
+          color: scheme.onSurface.withValues(alpha: isLight ? 0.07 : 0.08),
+        ),
+        boxShadow: isLight ? AppElevation.popover : const <BoxShadow>[],
       ),
       // 两页之间切换时高度平滑过渡：浮层贴着输入区向上长，不跳变。
       child: AnimatedSize(
@@ -445,7 +446,12 @@ class _AssistantModelMenuState extends State<AssistantModelMenu> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _modelRow(theme),
-        Divider(height: 1, color: scheme.outlineVariant),
+        Divider(
+          height: 1,
+          color: scheme.onSurface.withValues(
+            alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+          ),
+        ),
         if (!widget.config.reasoningEnabled)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
@@ -669,7 +675,12 @@ class _AssistantModelMenuState extends State<AssistantModelMenu> {
           ),
         ),
         list,
-        Divider(height: 1, color: scheme.outlineVariant),
+        Divider(
+          height: 1,
+          color: scheme.onSurface.withValues(
+            alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+          ),
+        ),
         _MenuRow(
           rowKey: const ValueKey<String>('assistant-model-open-settings'),
           onTap: widget.onOpenSettings,

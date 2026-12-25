@@ -300,8 +300,10 @@ class _TeamMessageBubble extends StatelessWidget {
         color: isMine
             ? scheme.primary.withValues(alpha: 0.06)
             : scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: theme.brightness == Brightness.light
+            ? Border.all(color: scheme.onSurface.withValues(alpha: 0.06))
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

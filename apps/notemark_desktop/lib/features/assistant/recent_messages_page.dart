@@ -364,9 +364,8 @@ class _RecentMessagesPageState extends ConsumerState<RecentMessagesPage> {
     );
   }
 
-  /// 标题行：未读指示圆点、标题、搜索开关与「更多」菜单。
+  /// 标题行：标题、搜索开关与「更多」菜单。
   Widget _titleBar(ThemeData theme) {
-    final ColorScheme scheme = theme.colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.md,
@@ -376,9 +375,6 @@ class _RecentMessagesPageState extends ConsumerState<RecentMessagesPage> {
       ),
       child: Row(
         children: <Widget>[
-          // 未读指示占位：当前没有未读数据来源，这里只显示品牌色圆点。
-          NotemarkStatusDot(color: scheme.primary, size: 7),
-          const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
               '最近消息',
@@ -432,7 +428,6 @@ class _RecentMessagesPageState extends ConsumerState<RecentMessagesPage> {
           return NotemarkListRow(
             order: index,
             icon: const LucideIcon('user'),
-            tone: AppTone.blue,
             title: entry.title,
             subtitle: entry.subtitle,
             meta: formatTimestamp(entry.userMessage.createdMs),

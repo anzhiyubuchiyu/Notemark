@@ -101,26 +101,24 @@ class _RecentNotesPageState extends ConsumerState<RecentNotesPage> {
           if (snapshot != null &&
               !value.isLoading &&
               !value.hasError) ...<Widget>[
-            NotemarkCard(
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: TextField(
-                      decoration: const InputDecoration(
-                        prefixIcon: LucideIcon('search', size: 17),
-                        hintText: '按标题筛选',
-                        isDense: true,
-                      ),
-                      onChanged: (String text) => setState(() => _query = text),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: TextField(
+                    decoration: const InputDecoration(
+                      prefixIcon: LucideIcon('search', size: 17),
+                      hintText: '按标题筛选',
+                      isDense: true,
                     ),
+                    onChanged: (String text) => setState(() => _query = text),
                   ),
-                  const SizedBox(width: AppSpacing.md),
-                  NotemarkPill(
-                    label: '${contents.length} 个内容',
-                    icon: const LucideIcon('file-text', size: 11),
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(width: AppSpacing.md),
+                NotemarkPill(
+                  label: '${contents.length} 个内容',
+                  icon: const LucideIcon('file-text', size: 12),
+                ),
+              ],
             ),
             const SizedBox(height: AppSpacing.md),
             // 搜索命中、无匹配与列表之间整体交叉淡入，输入框本身不参与切换。
@@ -138,7 +136,6 @@ class _RecentNotesPageState extends ConsumerState<RecentNotesPage> {
                         message: _query.isEmpty
                             ? '打开过的笔记和文档会出现在这里。'
                             : '没有匹配的内容。',
-                        tone: AppTone.blue,
                         action: _query.isEmpty
                             ? FilledButton.tonalIcon(
                                 onPressed: () =>

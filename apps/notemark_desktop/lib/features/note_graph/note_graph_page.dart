@@ -327,8 +327,7 @@ class _NoteGraphPageState extends ConsumerState<NoteGraphPage>
     if (next == _emphasisId) {
       return;
     }
-    final bool reduceMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final bool reduceMotion = AppMotion.reduced(context);
     setState(() {
       _emphasisPreviousId = _emphasisId;
       _emphasisId = next;
@@ -1110,7 +1109,11 @@ class _NoteGraphPageState extends ConsumerState<NoteGraphPage>
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerLowest,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: theme.colorScheme.outlineVariant),
+        border: Border.all(
+          color: theme.colorScheme.onSurface.withValues(
+            alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+          ),
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
@@ -1252,7 +1255,11 @@ class _NoteGraphPageState extends ConsumerState<NoteGraphPage>
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: theme.colorScheme.outlineVariant),
+        border: theme.brightness == Brightness.light
+            ? Border.all(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.07),
+              )
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1261,7 +1268,7 @@ class _NoteGraphPageState extends ConsumerState<NoteGraphPage>
           Row(
             children: <Widget>[
               _iconForContentKind(node.kind),
-              const SizedBox(width: 6),
+              const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(
                   node.title,
@@ -1333,14 +1340,7 @@ Widget _iconForContentKind(String kind) {
   };
 }
 
-AppTone _toneForContentKind(String kind) {
-  return switch (kind) {
-    'document' => AppTone.blue,
-    'note' => AppTone.purple,
-    'todoProject' || 'todo' => AppTone.teal,
-    _ => AppTone.gray,
-  };
-}
+AppTone _toneForContentKind(String kind) => AppTone.gray;
 
 /// 可折叠分组：标题带计数，点击标题展开或收起内容。
 class _NoteGraphLinkGroup extends StatelessWidget {
@@ -1369,7 +1369,11 @@ class _NoteGraphLinkGroup extends StatelessWidget {
       decoration: BoxDecoration(
         color: surfaces.raised,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: surfaces.line),
+        border: theme.brightness == Brightness.light
+            ? Border.all(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.07),
+              )
+            : null,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -1445,7 +1449,12 @@ class _NoteGraphLinkGroup extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Container(height: 1, color: surfaces.line),
+        Container(
+          height: 1,
+          color: theme.colorScheme.onSurface.withValues(
+            alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+          ),
+        ),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
           child: Column(
@@ -1489,18 +1498,28 @@ class _GraphZoomControls extends StatelessWidget {
 
     return Material(
       color: scheme.surfaceContainerHigh.withValues(alpha: 0.94),
-      elevation: 4,
-      borderRadius: BorderRadius.circular(AppRadius.pill),
+      elevation: theme.brightness == Brightness.light ? 2 : 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        side: BorderSide(
+          color: scheme.onSurface.withValues(
+            alpha: theme.brightness == Brightness.light ? 0.07 : 0.08,
+          ),
+        ),
+      ),
       clipBehavior: Clip.antiAlias,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.xs,
+          vertical: AppSpacing.xxs,
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             action('minus', '缩小', onZoomOut),
             SizedBox(
-              width: 46,
-              child: Text(
+              width: 48,
+              child: NotemarkNumeric(
                 '${(scale * 100).round()}%',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.labelSmall?.copyWith(
@@ -1510,7 +1529,13 @@ class _GraphZoomControls extends StatelessWidget {
               ),
             ),
             action('plus', '放大', onZoomIn),
-            Container(width: 1, height: 18, color: scheme.outlineVariant),
+            Container(
+              width: 1,
+              height: 18,
+              color: scheme.onSurface.withValues(
+                alpha: theme.brightness == Brightness.light ? 0.07 : 0.08,
+              ),
+            ),
             action('focus', '适应窗口', onFit),
           ],
         ),
@@ -1838,14 +1863,14 @@ class _GraphPainter extends CustomPainter {
       progress: emphasisT,
     );
     Color edgeColor(bool active, bool hasFocus) => active
-        ? scheme.primary.withValues(alpha: 0.75)
-        : scheme.outline.withValues(alpha: hasFocus ? 0.08 : 0.22);
+        ? scheme.primary.withValues(alpha: 0.72)
+        : scheme.outline.withValues(alpha: hasFocus ? 0.08 : 0.16);
     final Paint baseEdgePaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = stroke;
     final Paint activeEdgePaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8 * stroke;
+      ..strokeWidth = 1.6 * stroke;
     // 箭头与所在连线同色：连线强调时一起变亮变粗。
     final Paint arrowPaint = Paint()..style = PaintingStyle.fill;
     final Path arrowPath = Path();
@@ -1915,9 +1940,9 @@ class _GraphPainter extends CustomPainter {
             ..color = scheme.primary,
         );
       }
-      // 可见节点都画标题：缩得很小时靠字号补偿，节点再小也认得出是哪篇内容。
+      // 可见节点都画标题：缩小视图时提高字号补偿，标题置于节点下方避开横向连线。
       final double labelBoost = effectiveScale < 1
-          ? (1 / effectiveScale).clamp(1.0, 1.45)
+          ? (1 / effectiveScale).clamp(1.0, 2.2)
           : 1.0;
       final TextPainter painter = TextPainter(
         text: TextSpan(
@@ -1925,19 +1950,18 @@ class _GraphPainter extends CustomPainter {
           style: (textTheme.labelSmall ?? const TextStyle()).copyWith(
             color: scheme.onSurface.withValues(alpha: opacity),
             fontSize:
-                (selected || node.id == hoverId ? 11.5 : 10.5) * labelBoost,
+                (selected || node.id == hoverId ? 12.5 : 11.5) * labelBoost,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),
         ),
         textDirection: TextDirection.ltr,
         maxLines: 1,
         ellipsis: '…',
-      )..layout(maxWidth: 132 * labelBoost);
-      double labelX = node.x + radius + 4;
-      if (labelX + painter.width > size.width - 4) {
-        labelX = node.x - radius - 4 - painter.width;
-      }
-      final double labelY = (node.y - painter.height / 2)
+      )..layout(maxWidth: 148 * labelBoost);
+      final double labelX = (node.x - painter.width / 2)
+          .clamp(2.0, math.max(2.0, size.width - painter.width - 2))
+          .toDouble();
+      final double labelY = (node.y + radius + 5 * labelBoost)
           .clamp(2.0, math.max(2.0, size.height - painter.height - 2))
           .toDouble();
       painter.paint(canvas, Offset(labelX, labelY));
@@ -1950,8 +1974,14 @@ class _GraphPainter extends CustomPainter {
   Color _colorForKind(String kind) {
     return switch (kind) {
       'document' => scheme.primary,
-      'note' => scheme.tertiary,
-      'todo' || 'todoProject' => scheme.secondary,
+      'note' =>
+        Color.lerp(scheme.surfaceContainerLowest, scheme.primary, 0.56)!,
+      'todo' || 'todoProject' =>
+        Color.lerp(
+          scheme.surfaceContainerLowest,
+          scheme.onSurfaceVariant,
+          0.72,
+        )!,
       _ => scheme.outline,
     };
   }

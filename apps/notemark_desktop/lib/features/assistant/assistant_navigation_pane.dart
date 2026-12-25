@@ -454,10 +454,20 @@ class _AssistantNavigationPaneState
                 ],
               ),
             ),
-            Divider(height: 1, color: context.surfaces.line),
+            Divider(
+              height: 1,
+              color: theme.colorScheme.onSurface.withValues(
+                alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+              ),
+            ),
             if (_error != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.sm,
+                  AppSpacing.lg,
+                  0,
+                ),
                 child: Text(
                   _error!,
                   style: theme.textTheme.bodySmall?.copyWith(

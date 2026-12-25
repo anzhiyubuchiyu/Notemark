@@ -810,7 +810,12 @@ class _AssistantMemoryGraphPageState
                                 Container(
                                   width: 1,
                                   height: AppSpacing.lg,
-                                  color: theme.colorScheme.outlineVariant,
+                                  color: theme.colorScheme.onSurface.withValues(
+                                    alpha:
+                                        theme.brightness == Brightness.light
+                                        ? 0.07
+                                        : 0.08,
+                                  ),
                                 ),
                                 const SizedBox(width: AppSpacing.md),
                                 _viewModeSelector(theme, lens, viewMode),
@@ -1008,7 +1013,11 @@ class _AssistantMemoryGraphPageState
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(AppRadius.sm),
-        border: Border.all(color: theme.colorScheme.outlineVariant),
+        border: Border.all(
+          color: theme.colorScheme.onSurface.withValues(
+            alpha: theme.brightness == Brightness.light ? 0.07 : 0.08,
+          ),
+        ),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
@@ -1378,7 +1387,11 @@ ButtonStyle _graphButtonStyle(ThemeData theme) {
       return null;
     }),
     side: WidgetStatePropertyAll<BorderSide>(
-      BorderSide(color: scheme.outlineVariant),
+      BorderSide(
+        color: scheme.onSurface.withValues(
+          alpha: scheme.brightness == Brightness.light ? 0.07 : 0.08,
+        ),
+      ),
     ),
     shape: WidgetStatePropertyAll<OutlinedBorder>(
       RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.sm)),

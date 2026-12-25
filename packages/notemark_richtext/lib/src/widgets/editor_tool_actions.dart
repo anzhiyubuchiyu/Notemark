@@ -311,7 +311,14 @@ extension _EditorToolActions on _NotemarkRichTextEditorState {
     if (!selection.isCollapsed && controller.selection != selection) {
       controller.setSelection(selection);
     }
-    final String text = controller.selectedText();
+    // 整篇复制时纯文本槽改用 Markdown 源码，与宿主「复制整篇」一致：只读纯文本
+    // 的外部软件也能拿到带标题/表格/列表的结构，而不是被打平的段落；HTML 槽仍
+    // 写富文本，支持 HTML 的软件照常识别格式。局部选区仍写纯文本。
+    // 仅在宿主提供富剪贴板通道时这样做；没有通道的纯文本场景保持原样。
+    final String text =
+        controller.isWholeDocumentSelected && widget.onWriteRichClipboard != null
+        ? controller.toMarkdown()
+        : controller.selectedText();
     if (text.isEmpty) return;
     final writer = widget.onWriteRichClipboard;
     if (writer == null) {
@@ -1248,7 +1255,7 @@ extension _EditorToolActions on _NotemarkRichTextEditorState {
       case 'paste':
         await _pasteFromClipboard();
       case 'selectAll':
-        _selectAllIncremental();
+        _selectAllWholeDocument();
       case 'clearFormat':
         widget.controller.executeCommand(const ClearStyleCommand());
       case 'copyBlock':

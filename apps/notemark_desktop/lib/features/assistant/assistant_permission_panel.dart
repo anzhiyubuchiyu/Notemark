@@ -177,8 +177,12 @@ class _AssistantPermissionPanelState extends State<AssistantPermissionPanel> {
       backgroundColor: colors.surface,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        side: BorderSide(color: context.surfaces.line),
+        borderRadius: BorderRadius.circular(AppRadius.xl),
+        side: BorderSide(
+          color: colors.onSurface.withValues(
+            alpha: theme.brightness == Brightness.light ? 0.07 : 0.08,
+          ),
+        ),
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
@@ -190,15 +194,20 @@ class _AssistantPermissionPanelState extends State<AssistantPermissionPanel> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               _header(theme, colors),
-              Divider(height: 1, color: context.surfaces.line),
+              Divider(
+                height: 1,
+                color: colors.onSurface.withValues(
+                  alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+                ),
+              ),
               Flexible(
                 child: NotemarkScrollbar(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(
-                      28,
+                      AppSpacing.xl,
                       AppSpacing.xs,
-                      28 + AppScrollbar.gap,
-                      28,
+                      AppSpacing.xl + AppScrollbar.gap,
+                      AppSpacing.xl,
                     ),
                     child: config == null
                         ? _missingConfigHint(theme, colors)
@@ -207,7 +216,12 @@ class _AssistantPermissionPanelState extends State<AssistantPermissionPanel> {
                 ),
               ),
               if (config != null) ...<Widget>[
-                Divider(height: 1, color: context.surfaces.line),
+                Divider(
+                  height: 1,
+                  color: colors.onSurface.withValues(
+                    alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+                  ),
+                ),
                 _footer(theme, colors),
               ],
             ],
@@ -217,9 +231,14 @@ class _AssistantPermissionPanelState extends State<AssistantPermissionPanel> {
     );
   }
 
-  /// 面板头：等宽栏目名、衬线标题与一行统计，右侧关闭。
+  /// 面板头：无衬线标题与一行统计，右侧关闭。
   Widget _header(ThemeData theme, ColorScheme colors) => Padding(
-    padding: const EdgeInsets.fromLTRB(28, 18, AppSpacing.md, 14),
+    padding: const EdgeInsets.fromLTRB(
+      AppSpacing.xl,
+      AppSpacing.lg,
+      AppSpacing.md,
+      AppSpacing.md,
+    ),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -228,36 +247,20 @@ class _AssistantPermissionPanelState extends State<AssistantPermissionPanel> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Container(width: 6, height: 6, color: colors.primary),
-                  const SizedBox(width: AppSpacing.sm),
-                  Text(
-                    'PERMISSIONS · 权限',
-                    style: _monoStyle(theme, colors).copyWith(
-                      fontSize: 10,
-                      letterSpacing: 1.4,
-                      fontWeight: FontWeight.w600,
-                      color: colors.primary,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.sm + 2),
               Text(
                 '应用权限',
                 style: theme.textTheme.headlineSmall?.copyWith(
-                  fontFamily: NotemarkTheme.editorialFont,
-                  fontFamilyFallback: NotemarkTheme.editorialFallback,
-                  fontSize: 26,
+                  fontFamily: NotemarkTheme.displayFont,
+                  fontFamilyFallback: NotemarkTheme.displayFallback,
+                  fontSize: AppTextSize.pageHeader,
                   fontWeight: FontWeight.w600,
-                  height: 1.15,
-                  letterSpacing: 0.5,
+                  height: 1.2,
+                  letterSpacing: -0.3,
                   color: colors.onSurface,
                 ),
               ),
-              const SizedBox(height: AppSpacing.xs + 2),
-              Text(
+              const SizedBox(height: AppSpacing.xs),
+              NotemarkNumeric(
                 _config == null
                     ? '工作区与应用数据'
                     : '内置函数  ${availableDesktopTools(_config!).length} / ${desktopToolSpecs.length} 可用',
@@ -311,7 +314,7 @@ class _AssistantPermissionPanelState extends State<AssistantPermissionPanel> {
         child: Text(
           'Pi · ${PiWorkerGateway.builtinToolsFor(config).join('、')}',
           key: const ValueKey('assistant-permission-pi-tools'),
-          style: _metaStyle(theme, colors).copyWith(fontSize: 10.5),
+          style: _metaStyle(theme, colors),
         ),
       ),
       _sectionRule(theme, colors),
@@ -355,13 +358,18 @@ class _AssistantPermissionPanelState extends State<AssistantPermissionPanel> {
     ],
   );
 
-  /// 小节之间的发丝线：把三段权限分开，不靠底色块堆叠。
+  /// 小节之间的极弱中性细线：把三段权限分开，不靠底色块堆叠。
   Widget _sectionRule(ThemeData theme, ColorScheme colors) => Padding(
     padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
-    child: Divider(height: 1, color: colors.outlineVariant),
+    child: Divider(
+      height: 1,
+      color: colors.onSurface.withValues(
+        alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+      ),
+    ),
   );
 
-  /// 小节标题：等宽编号 + 衬线标题，下方一行脚注说明。
+  /// 小节标题：等宽编号 + 无衬线标题，下方一行脚注说明。
   Widget _sectionHeader(
     ThemeData theme,
     ColorScheme colors, {
@@ -369,7 +377,7 @@ class _AssistantPermissionPanelState extends State<AssistantPermissionPanel> {
     required String title,
     required String description,
   }) => Padding(
-    padding: const EdgeInsets.only(bottom: AppSpacing.sm + 2),
+    padding: const EdgeInsets.only(bottom: AppSpacing.sm),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -378,24 +386,22 @@ class _AssistantPermissionPanelState extends State<AssistantPermissionPanel> {
           crossAxisAlignment: CrossAxisAlignment.baseline,
           textBaseline: TextBaseline.alphabetic,
           children: <Widget>[
-            Text(
+            NotemarkNumeric(
               index,
               style: _monoStyle(theme, colors).copyWith(
-                fontSize: 10.5,
-                letterSpacing: 1.2,
                 fontWeight: FontWeight.w600,
                 color: colors.primary,
               ),
             ),
-            const SizedBox(width: AppSpacing.sm + 2),
+            const SizedBox(width: AppSpacing.sm),
             Text(
               title,
               style: theme.textTheme.titleSmall?.copyWith(
-                fontFamily: NotemarkTheme.editorialFont,
-                fontFamilyFallback: NotemarkTheme.editorialFallback,
-                fontSize: 17,
+                fontFamily: NotemarkTheme.displayFont,
+                fontFamilyFallback: NotemarkTheme.displayFallback,
+                fontSize: AppTextSize.cardTitle + 1,
                 fontWeight: FontWeight.w600,
-                letterSpacing: 0.4,
+                letterSpacing: -0.2,
                 color: colors.onSurface,
               ),
             ),
@@ -431,7 +437,9 @@ class _AssistantPermissionPanelState extends State<AssistantPermissionPanel> {
           if (index > 0)
             Divider(
               height: 1,
-              color: colors.outlineVariant.withValues(alpha: 0.7),
+              color: colors.onSurface.withValues(
+                alpha: theme.brightness == Brightness.light ? 0.06 : 0.05,
+              ),
             ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxs),
@@ -494,19 +502,12 @@ class _AssistantPermissionPanelState extends State<AssistantPermissionPanel> {
   /// 未配置 AI 模型时的说明：面板照常打开，但不提供可操作的项。
   Widget _missingConfigHint(ThemeData theme, ColorScheme colors) => Container(
     margin: const EdgeInsets.only(top: AppSpacing.lg),
-    padding: const EdgeInsets.fromLTRB(
-      AppSpacing.md,
-      AppSpacing.md,
-      AppSpacing.md,
-      AppSpacing.md,
-    ),
+    padding: const EdgeInsets.all(AppSpacing.md),
     decoration: BoxDecoration(
-      border: Border(
-        left: BorderSide(color: colors.primary, width: 2),
-        top: BorderSide(color: colors.outlineVariant),
-        right: BorderSide(color: colors.outlineVariant),
-        bottom: BorderSide(color: colors.outlineVariant),
+      color: colors.primary.withValues(
+        alpha: theme.brightness == Brightness.dark ? 0.1 : 0.06,
       ),
+      borderRadius: BorderRadius.circular(AppRadius.md),
     ),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -654,80 +655,92 @@ class _WorkspaceModeRowState extends State<_WorkspaceModeRow> {
                 colors.primary.withValues(alpha: 0.08),
               ),
               highlightColor: Colors.transparent,
-              child: AnimatedContainer(
-                duration: AppMotion.of(context, AppDuration.fast),
-                curve: AppDuration.easeStandard,
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.sm - 4,
-                  AppSpacing.sm,
-                  AppSpacing.sm,
-                  AppSpacing.sm,
-                ),
-                decoration: BoxDecoration(
-                  color: hovered
-                      ? AppSelectionStyle.hoverBackground(context)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
-                  border: Border(
-                    left: BorderSide(
-                      color: selected ? colors.primary : Colors.transparent,
-                      width: 2,
+              child: Stack(
+                children: <Widget>[
+                  AnimatedContainer(
+                    duration: AppMotion.of(context, AppDuration.fast),
+                    curve: AppDuration.easeStandard,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.sm + 2,
+                      AppSpacing.sm,
+                      AppSpacing.sm,
+                      AppSpacing.sm,
+                    ),
+                    decoration: BoxDecoration(
+                      color: hovered
+                          ? AppSelectionStyle.hoverBackground(context)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: LucideIcon(
+                            widget.icon,
+                            size: 15,
+                            color: selected
+                                ? colors.primary
+                                : colors.onSurfaceVariant.withValues(
+                                    alpha: hovered ? 0.95 : 0.8,
+                                  ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                widget.title,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontFamily: NotemarkTheme.displayFont,
+                                  fontFamilyFallback:
+                                      NotemarkTheme.displayFallback,
+                                  fontSize: AppTextSize.cardTitle,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.35,
+                                  color: selected
+                                      ? colors.primary
+                                      : colors.onSurface,
+                                ),
+                              ),
+                              const SizedBox(height: AppSpacing.xxs),
+                              Text(
+                                widget.hint,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: _hintStyle(theme, colors),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.md),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: _SelectionRing(selected: selected),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Padding(
-                      padding: const EdgeInsets.only(top: 3),
-                      child: LucideIcon(
-                        widget.icon,
-                        size: 15,
-                        color: selected
-                            ? colors.primary
-                            : colors.onSurfaceVariant.withValues(
-                                alpha: hovered ? 0.95 : 0.8,
-                              ),
+                  if (selected)
+                    Positioned(
+                      left: 0,
+                      top: AppSpacing.sm,
+                      bottom: AppSpacing.sm,
+                      width: 3,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: colors.primary,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
                       ),
                     ),
-                    const SizedBox(width: AppSpacing.sm + 1),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text(
-                            widget.title,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontFamily: NotemarkTheme.editorialFont,
-                              fontFamilyFallback:
-                                  NotemarkTheme.editorialFallback,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              height: 1.35,
-                              letterSpacing: 0.3,
-                              color: selected
-                                  ? colors.primary
-                                  : colors.onSurface,
-                            ),
-                          ),
-                          const SizedBox(height: 1),
-                          Text(
-                            widget.hint,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: _hintStyle(theme, colors),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.md),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: _SelectionRing(selected: selected),
-                    ),
-                  ],
-                ),
+                ],
               ),
             ),
           ),
@@ -841,12 +854,12 @@ class _DataPermissionTileState extends State<_DataPermissionTile> {
                 children: <Widget>[
                   LucideIcon(
                     widget.icon,
-                    size: 13,
+                    size: 14,
                     color: granted
-                        ? colors.primary
-                        : colors.onSurfaceVariant.withValues(alpha: 0.75),
+                        ? colors.onSurfaceVariant
+                        : colors.onSurfaceVariant.withValues(alpha: 0.55),
                   ),
-                  const SizedBox(width: AppSpacing.sm - 2),
+                  const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
                       widget.label,
@@ -862,17 +875,16 @@ class _DataPermissionTileState extends State<_DataPermissionTile> {
                     ),
                   ),
                   const SizedBox(width: AppSpacing.xs),
-                  Text(
+                  NotemarkNumeric(
                     '${widget.active}/${widget.total}',
                     maxLines: 1,
                     style: _metaStyle(theme, colors).copyWith(
-                      fontSize: 10.5,
                       color: colors.onSurfaceVariant.withValues(
-                        alpha: granted ? 0.9 : 0.55,
+                        alpha: granted ? 0.85 : 0.5,
                       ),
                     ),
                   ),
-                  const SizedBox(width: AppSpacing.sm - 2),
+                  const SizedBox(width: AppSpacing.sm),
                   _MiniCheck(on: granted),
                 ],
               ),
@@ -963,86 +975,101 @@ class _RemotePermissionRowState extends State<_RemotePermissionRow> {
               colors.primary.withValues(alpha: 0.08),
             ),
             highlightColor: Colors.transparent,
-            child: AnimatedContainer(
-              duration: AppMotion.of(context, AppDuration.fast),
-              curve: AppDuration.easeStandard,
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.sm - 4,
-                AppSpacing.sm,
-                AppSpacing.xs + 2,
-                AppSpacing.sm,
-              ),
-              decoration: BoxDecoration(
-                color: _hovering
-                    ? AppSelectionStyle.hoverBackground(context)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-                border: Border(
-                  left: BorderSide(
-                    color: granted ? colors.primary : Colors.transparent,
-                    width: 2,
+            child: Stack(
+              children: <Widget>[
+                AnimatedContainer(
+                  duration: AppMotion.of(context, AppDuration.fast),
+                  curve: AppDuration.easeStandard,
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.sm + 2,
+                    AppSpacing.sm,
+                    AppSpacing.xs + 2,
+                    AppSpacing.sm,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _hovering
+                        ? AppSelectionStyle.hoverBackground(context)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: LucideIcon(
+                          'network',
+                          size: 15,
+                          color: granted
+                              ? colors.primary
+                              : colors.onSurfaceVariant.withValues(alpha: 0.8),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(
+                              '远程',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontFamily: NotemarkTheme.displayFont,
+                                fontFamilyFallback:
+                                    NotemarkTheme.displayFallback,
+                                fontSize: AppTextSize.cardTitle,
+                                fontWeight: FontWeight.w600,
+                                height: 1.35,
+                                color: granted
+                                    ? colors.primary
+                                    : colors.onSurface,
+                              ),
+                            ),
+                            const SizedBox(height: AppSpacing.xxs),
+                            Text(
+                              granted
+                                  ? '已允许 AI 使用授权主机的 SSH 终端和 SFTP'
+                                  : 'AI 无法查看主机或使用 SSH 终端和 SFTP',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: _hintStyle(theme, colors),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Transform.scale(
+                        scale: 0.72,
+                        alignment: Alignment.topCenter,
+                        child: Switch(
+                          key: const ValueKey<String>(
+                            'assistant-permission-remote',
+                          ),
+                          value: granted,
+                          onChanged: widget.enabled
+                              ? (_) => widget.onToggle()
+                              : null,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3),
-                    child: LucideIcon(
-                      'network',
-                      size: 15,
-                      color: granted
-                          ? colors.primary
-                          : colors.onSurfaceVariant.withValues(alpha: 0.8),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.sm + 1),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          '远程',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontFamily: NotemarkTheme.editorialFont,
-                            fontFamilyFallback: NotemarkTheme.editorialFallback,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            height: 1.35,
-                            letterSpacing: 0.3,
-                            color: granted ? colors.primary : colors.onSurface,
-                          ),
+                if (granted)
+                  Positioned(
+                    left: 0,
+                    top: AppSpacing.sm,
+                    bottom: AppSpacing.sm,
+                    width: 3,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: colors.primary,
+                          borderRadius: BorderRadius.circular(2),
                         ),
-                        const SizedBox(height: 1),
-                        Text(
-                          granted
-                              ? '已允许 AI 使用授权主机的 SSH 终端和 SFTP'
-                              : 'AI 无法查看主机或使用 SSH 终端和 SFTP',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: _hintStyle(theme, colors),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Transform.scale(
-                    scale: 0.72,
-                    alignment: Alignment.topCenter,
-                    child: Switch(
-                      key: const ValueKey<String>(
-                        'assistant-permission-remote',
                       ),
-                      value: granted,
-                      onChanged: widget.enabled
-                          ? (_) => widget.onToggle()
-                          : null,
                     ),
                   ),
-                ],
-              ),
+              ],
             ),
           ),
         ),
@@ -1063,15 +1090,17 @@ TextStyle _hintStyle(ThemeData theme, ColorScheme colors) =>
       color: colors.onSurfaceVariant,
     );
 
-/// 元信息：等宽小字，用于栏目名、编号、统计与范围说明。
+/// 元信息：等宽小字，保持 12px 下限并启用等宽数字。
 TextStyle _monoStyle(ThemeData theme, ColorScheme colors) =>
     (theme.textTheme.labelSmall ?? theme.textTheme.bodySmall!).copyWith(
       fontFamily: NotemarkTheme.monoFont,
       fontFamilyFallback: NotemarkTheme.monoFallback,
+      fontSize: AppTextSize.footnote,
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
       height: 1.45,
       color: colors.onSurfaceVariant,
     );
 
-/// 元信息：等宽 11 号小字。
+/// 元信息：与 [_monoStyle] 一致，避免低于 12px 的可读性下限。
 TextStyle _metaStyle(ThemeData theme, ColorScheme colors) =>
-    _monoStyle(theme, colors).copyWith(fontSize: 11);
+    _monoStyle(theme, colors);

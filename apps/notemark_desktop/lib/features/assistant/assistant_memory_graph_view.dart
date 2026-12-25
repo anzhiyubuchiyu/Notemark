@@ -1065,7 +1065,11 @@ class _MemoryGraphPainter extends CustomPainter {
             from.node.id == effectiveSelected ||
             to.node.id == effectiveSelected;
         final Color color = switch (edge.relation) {
-          '对象引用' => colors.tertiary,
+          '对象引用' => Color.lerp(
+            colors.surfaceContainerLowest,
+            colors.primary,
+            0.58,
+          )!,
           '调用' => colors.primary,
           _ when focused => colors.primary,
           _ => colors.onSurfaceVariant,
@@ -1112,11 +1116,30 @@ class _MemoryGraphPainter extends CustomPainter {
       final bool hovered = node.id == hoveredId;
       final bool selected = node.id == effectiveSelected;
       final Color color = executing
-          ? colors.tertiary
+          ? colors.primary
           : switch (node.kind) {
-              'module' || 'project' || 'fact' || 'code-file' => colors.primary,
-              'preference' || 'entity' || 'code-symbol' => colors.tertiary,
-              _ => colors.onSurfaceVariant,
+              'project' => colors.primary,
+              'module' => Color.lerp(
+                colors.surfaceContainerLowest,
+                colors.primary,
+                0.76,
+              )!,
+              'fact' => Color.lerp(
+                colors.surfaceContainerLowest,
+                colors.primary,
+                0.62,
+              )!,
+              'code-file' => Color.lerp(
+                colors.surfaceContainerLowest,
+                colors.primary,
+                0.48,
+              )!,
+              'entity' || 'code-symbol' => colors.onSurfaceVariant,
+              _ => Color.lerp(
+                colors.surfaceContainerLowest,
+                colors.onSurface,
+                0.72,
+              )!,
             };
       final double r = radius(item);
       if (executing && !disableAnimations) {

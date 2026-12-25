@@ -384,7 +384,6 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
                           NotemarkEmptyState(
                             compact: true,
                             icon: const LucideIcon('workflow'),
-                            tone: AppTone.teal,
                             title: '尚未配置 MCP 服务',
                             message: '添加 STDIO 或 HTTP 服务，选择模型调用工具的方式。',
                           ),
@@ -411,7 +410,6 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
         children: <Widget>[
           const NotemarkIconTile(
             icon: LucideIcon('workflow'),
-            tone: AppTone.purple,
             size: 28,
           ),
           const SizedBox(width: AppSpacing.md),
@@ -474,9 +472,6 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
                   ? 'terminal'
                   : 'globe',
             ),
-            tone: server.transport == AssistantMcpTransportKind.stdio
-                ? AppTone.blue
-                : AppTone.teal,
             size: 28,
           ),
           const SizedBox(width: AppSpacing.md),
@@ -624,7 +619,11 @@ class AssistantMcpSettingsViewState extends State<AssistantMcpSettingsView> {
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLowest,
         borderRadius: BorderRadius.circular(AppRadius.sm),
-        border: Border.all(color: scheme.outlineVariant),
+        border: Border.all(
+          color: scheme.onSurface.withValues(
+            alpha: theme.brightness == Brightness.light ? 0.07 : 0.08,
+          ),
+        ),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<AssistantMcpExposure>(

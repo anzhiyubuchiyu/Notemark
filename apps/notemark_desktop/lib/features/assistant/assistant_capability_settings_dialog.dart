@@ -292,7 +292,6 @@ class _AssistantCapabilitySettingsViewState
         children: <Widget>[
           const NotemarkIconTile(
             icon: LucideIcon('folder'),
-            tone: AppTone.orange,
             size: 24,
           ),
           const SizedBox(width: AppSpacing.md),
@@ -324,12 +323,7 @@ class _AssistantCapabilitySettingsViewState
     height: 1.45,
   );
 
-  static AppTone _toneOfSource(String source) => switch (source) {
-    '全局' => AppTone.blue,
-    '自定义' => AppTone.purple,
-    'Pi 全局' => AppTone.teal,
-    _ => AppTone.green,
-  };
+  static AppTone _toneOfSource(String source) => AppTone.gray;
 
   /// 清单主体：加载骨架、空态与技能/工具行，全部落在同一个滚动区内。
   Widget _buildCapabilityList(
@@ -350,7 +344,6 @@ class _AssistantCapabilitySettingsViewState
         return NotemarkEmptyState(
           compact: true,
           icon: const LucideIcon('sparkles'),
-          tone: AppTone.purple,
           title: query.isEmpty ? '未发现技能' : '没有匹配的技能',
           message: query.isEmpty
               ? '请确认技能文件夹中包含 SKILL.md。'
@@ -367,7 +360,6 @@ class _AssistantCapabilitySettingsViewState
       return NotemarkEmptyState(
         compact: true,
         icon: const LucideIcon('wrench'),
-        tone: AppTone.blue,
         title: '没有匹配的工具',
         message: '换个关键词试试：搜索同时匹配名称与说明。',
       );
@@ -512,7 +504,6 @@ class _AssistantCapabilitySettingsViewState
             opacity: reason == null ? 1 : 0.45,
             child: const NotemarkIconTile(
               icon: LucideIcon('wrench'),
-              tone: AppTone.blue,
               size: 28,
             ),
           ),
@@ -573,7 +564,13 @@ class _AssistantCapabilitySettingsViewState
     final ColorScheme scheme = theme.colorScheme;
     return Container(
       decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+        border: Border(
+          top: BorderSide(
+            color: scheme.onSurface.withValues(
+              alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+            ),
+          ),
+        ),
       ),
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.xl,

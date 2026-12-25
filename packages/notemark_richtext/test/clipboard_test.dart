@@ -20,6 +20,29 @@ void main() {
 
   tearDown(() => controller.dispose());
 
+  test('菜单全选一次选中整篇，与 Ctrl+A 两次后的终态一致', () {
+    controller.setCaret(1, 1);
+    controller.selectAllDocument();
+    final DocumentSelection menuSel = controller.selection;
+    expect(menuSel.start.blockIndex, 0);
+    expect(menuSel.start.offset, 0);
+    expect(menuSel.end.blockIndex, controller.document.blocks.length - 1);
+    expect(
+      controller.selectedText().replaceAll(String.fromCharCode(10), ''),
+      'alphabetagamma',
+    );
+
+    // Ctrl+A 两级：第一次选当前块，第二次扩到整篇，终态与菜单一致。
+    controller.setCaret(1, 1);
+    controller.selectAllIncremental();
+    expect(controller.selectedText(), 'beta');
+    controller.selectAllIncremental();
+    expect(
+      controller.selectedText().replaceAll(String.fromCharCode(10), ''),
+      'alphabetagamma',
+    );
+  });
+
   test('跨块复制生成块载荷并按偏移截断首尾块', () {
     controller.setSelection(
       const DocumentSelection(DocumentPosition(0, 2), DocumentPosition(2, 2)),

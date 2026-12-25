@@ -525,15 +525,39 @@ class NotemarkStableExtentRenderSliver extends RenderSliverList {
     if (totalExtent <= 0 || current == null || current.scrollExtent <= 0) {
       return;
     }
-    // 以台账总高为来源：到末尾时也用同一个表达式，消除 reachedEnd 分支跳变。
-    // 真实布局底部超过估算时抬高到真实值，避免滚动范围短于已加载内容。
-    final double stable = math.max(totalExtent, current.scrollExtent);
+    // 已布局到最后一条子项时，框架给出的 scrollExtent 就是真实内容底部，直接采用。
+    // 台账总高是「已测高度 + 未测条目按基线补齐」的估算，含图片/表格等高块时
+    // 基线偏高，估出来的总高会超过真实内容；若此时仍取 max(台账, 真实)，滚动范围
+    // 就被撑到内容之外，滚到底后尾部留出一大片可继续拖动的空白。到末尾以真实
+    // 底部收口，滚到底即停在最后一行。
+    //
+    // 尚未布局到末尾时仍以台账总高为准，滚动中拇指长度保持稳定；真实布局底部
+    // 超过估算时抬高到真实值，避免滚动范围短于已加载内容。
+    final bool reachedEnd = _reachedEnd();
+    final double stable = reachedEnd
+        ? current.scrollExtent
+        : math.max(totalExtent, current.scrollExtent);
     if (stable == current.scrollExtent && stable == current.maxPaintExtent) {
       return;
     }
     geometry = current.copyWith(
       scrollExtent: stable,
-      maxPaintExtent: math.max(current.maxPaintExtent, stable),
+      maxPaintExtent: reachedEnd
+          ? stable
+          : math.max(current.maxPaintExtent, stable),
     );
+  }
+
+  /// 最后一条子项是否已经布局出来（到达真实末尾）。
+  ///
+  /// 用「已布局的最后一条是不是最后一条子项」判断，而不是统计从头开始的连续
+  /// 子项数量：滚动到中后段时开头的子项已被回收，统计数量会误判成未到末尾。
+  bool _reachedEnd() {
+    final int? total = childManager.estimatedChildCount;
+    final RenderBox? last = lastChild;
+    if (total == null || last == null) return false;
+    final Object? parentData = last.parentData;
+    return parentData is SliverMultiBoxAdaptorParentData &&
+        parentData.index == total - 1;
   }
 }

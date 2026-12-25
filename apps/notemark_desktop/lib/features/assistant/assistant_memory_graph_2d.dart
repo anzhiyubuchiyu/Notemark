@@ -559,7 +559,7 @@ class _AssistantMemoryGraph2DState extends State<AssistantMemoryGraph2D>
     // 标签直接压在网格与圆点上，用画布色的柔和描边保证文字可读。
     final TextStyle labelStyle =
         (theme.textTheme.labelSmall ?? const TextStyle()).copyWith(
-          fontSize: 11,
+          fontSize: AppTextSize.footnote,
           height: 1.2,
           shadows: <Shadow>[
             Shadow(color: colors.surfaceContainerLowest, blurRadius: 2),
@@ -772,7 +772,7 @@ class _AssistantMemoryGraph2DState extends State<AssistantMemoryGraph2D>
                   children: <Widget>[
                     Expanded(
                       child: IgnorePointer(
-                        child: Text(
+                        child: NotemarkNumeric(
                           memoryGraph2DStats(widget.graph),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -822,7 +822,11 @@ class _AssistantMemoryGraph2DState extends State<AssistantMemoryGraph2D>
       padding: EdgeInsets.zero,
       backgroundColor: colors.surfaceContainerHighest,
       foregroundColor: colors.onSurfaceVariant,
-      side: BorderSide(color: colors.outlineVariant),
+      side: BorderSide(
+        color: colors.onSurface.withValues(
+          alpha: colors.brightness == Brightness.light ? 0.07 : 0.08,
+        ),
+      ),
     ),
   );
 }
@@ -1678,7 +1682,7 @@ Size _labelSize(
 
 /// 标签样式：项目与模块比叶子大一号并加粗，字号不随缩放变化。
 TextStyle _labelStyleFor(AssistantMemoryGraphNode node, TextStyle base) {
-  final double fontSize = base.fontSize ?? 11;
+  final double fontSize = base.fontSize ?? AppTextSize.footnote;
   return switch (node.kind) {
     'project' => base.copyWith(
       fontSize: fontSize + _headingLabelStep,
@@ -1707,7 +1711,10 @@ List<({String id, Rect rect})> memoryGraph2DPlacedLabels({
   required List<AssistantMemoryGraphNode> nodes,
   required List<AssistantMemoryGraphEdge> edges,
   required Size size,
-  TextStyle labelStyle = const TextStyle(fontSize: 11, height: 1.2),
+  TextStyle labelStyle = const TextStyle(
+    fontSize: AppTextSize.footnote,
+    height: 1.2,
+  ),
   TextScaler textScaler = TextScaler.noScaling,
   String? selectedId,
   String? hoveredId,
@@ -1827,15 +1834,18 @@ class _MemoryGraph2DPainter extends CustomPainter {
 
   double _radius(String id) => viewport.radius(radii[id] ?? 7);
 
-  /// 节点颜色按类型取自主题：项目用品牌色、模块用暖色，
-  /// 记忆、实体与两类代码对象取设计系统的语义色调。
+  /// 节点颜色收敛为单陶土主色与中性灰阶梯，与 3D / 思维导图保持一致。
   Color _kindColor(String kind) => switch (kind) {
     'project' => colors.primary,
-    'module' => colors.tertiary,
-    'entity' => AppToneColor.of(AppTone.gray, colors.brightness),
-    'code-file' => AppToneColor.of(AppTone.teal, colors.brightness),
-    'code-symbol' => AppToneColor.of(AppTone.green, colors.brightness),
-    _ => AppToneColor.of(AppTone.purple, colors.brightness),
+    'module' => Color.lerp(colors.surfaceContainerLowest, colors.primary, 0.76)!,
+    'fact' => Color.lerp(colors.surfaceContainerLowest, colors.primary, 0.62)!,
+    'code-file' => Color.lerp(
+      colors.surfaceContainerLowest,
+      colors.primary,
+      0.48,
+    )!,
+    'entity' || 'code-symbol' => colors.onSurfaceVariant,
+    _ => Color.lerp(colors.surfaceContainerLowest, colors.onSurface, 0.72)!,
   };
 
   @override

@@ -19,7 +19,7 @@ Future<void> showAssistantImageViewer(
     barrierDismissible: true,
     barrierLabel: '关闭图片预览',
     barrierColor: Colors.black.withValues(alpha: 0.74),
-    transitionDuration: AppDuration.normal,
+    transitionDuration: AppMotion.of(context, AppDuration.normal),
     pageBuilder: (BuildContext context, _, _) =>
         _AssistantImageViewer(image: image, onSave: onSave),
     transitionBuilder:

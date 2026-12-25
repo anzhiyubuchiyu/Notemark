@@ -91,10 +91,7 @@ class AssistantMemoryGraphDialogState
         title: const Text('重命名模块'),
         content: TextField(
           controller: controller,
-          decoration: const InputDecoration(
-            labelText: '模块名称',
-            border: OutlineInputBorder(),
-          ),
+          decoration: const InputDecoration(labelText: '模块名称'),
         ),
         actions: <Widget>[
           TextButton(
@@ -171,7 +168,6 @@ class AssistantMemoryGraphDialogState
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     return AlertDialog(
       title: const Text('管理记忆模块'),
       content: SizedBox(
@@ -197,7 +193,6 @@ class AssistantMemoryGraphDialogState
                           decoration: const InputDecoration(
                             labelText: '新模块名称',
                             isDense: true,
-                            border: OutlineInputBorder(),
                           ),
                         ),
                       ),
@@ -208,9 +203,9 @@ class AssistantMemoryGraphDialogState
                   if (_error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: AppSpacing.sm),
-                      child: Text(
-                        _error!,
-                        style: TextStyle(color: theme.colorScheme.error),
+                      child: NotemarkBanner(
+                        tone: NotemarkTone.danger,
+                        message: _error!,
                       ),
                     ),
                   const SizedBox(height: AppSpacing.sm),
@@ -225,7 +220,9 @@ class AssistantMemoryGraphDialogState
                           return ListTile(
                             dense: true,
                             title: Text(module.name),
-                            subtitle: Text('${_counts[module.name] ?? 0} 条消息'),
+                            subtitle: NotemarkNumeric(
+                              '${_counts[module.name] ?? 0} 条消息',
+                            ),
                             trailing: PopupMenuButton<String>(
                               onSelected: (String action) {
                                 switch (action) {

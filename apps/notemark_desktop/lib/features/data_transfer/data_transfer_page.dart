@@ -141,6 +141,7 @@ class _DataTransferPageState extends ConsumerState<DataTransferPage> {
                 DropdownButtonFormField<String>(
                   key: ValueKey('export-$selected'),
                   initialValue: selected,
+                  icon: const LucideIcon('chevron-down', size: 15),
                   decoration: const InputDecoration(labelText: '知识库或笔记'),
                   items: <DropdownMenuItem<String>>[
                     for (final content in contents)
@@ -251,8 +252,12 @@ class _DataTransferPageState extends ConsumerState<DataTransferPage> {
 
   /// 可交互分区：悬停时描边颜色由 [NotemarkInteractive] 的 0→1 进度插值。
   Widget _section(BuildContext context, {required Widget child}) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
     final NotemarkSurfaces surfaces = context.surfaces;
+    final Color restBorder = theme.brightness == Brightness.light
+        ? scheme.onSurface.withValues(alpha: 0.06)
+        : scheme.onSurface.withValues(alpha: 0.0);
     return NotemarkInteractive(
       cursor: MouseCursor.defer,
       builder: (BuildContext context, NotemarkInteractionState state) {
@@ -262,7 +267,11 @@ class _DataTransferPageState extends ConsumerState<DataTransferPage> {
             color: surfaces.raised,
             borderRadius: BorderRadius.circular(AppRadius.lg),
             border: Border.all(
-              color: Color.lerp(surfaces.line, scheme.outline, state.hover)!,
+              color: Color.lerp(
+                restBorder,
+                scheme.onSurface.withValues(alpha: 0.14),
+                state.hover,
+              )!,
             ),
           ),
           child: child,

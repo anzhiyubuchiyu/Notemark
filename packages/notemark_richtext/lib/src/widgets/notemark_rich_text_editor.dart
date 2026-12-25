@@ -1087,6 +1087,12 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
       ): widget.controller.redo,
       const SingleActivator(LogicalKeyboardKey.keyY, control: true):
           widget.controller.redo,
+      // 宿主菜单的「全选」按 Ctrl+A 绑定查找这里：菜单命令一次即整篇选中；
+      // 键盘 Ctrl+A 由块级按键处理器接管，仍是两级节奏。表格单元格有自己的
+      // 选区，聚焦单元格时保留原生整格全选。
+      if (!cellFocused)
+        const SingleActivator(LogicalKeyboardKey.keyA, control: true):
+            _selectAllWholeDocument,
       if (!cellFocused && !_effectiveSelection.isCollapsed) ...{
         const SingleActivator(LogicalKeyboardKey.keyC, control: true): () =>
             unawaited(_copySelection()),
@@ -5171,6 +5177,30 @@ class _NotemarkRichTextEditorState extends State<NotemarkRichTextEditor> {
     // 只有单块选区能由一个输入框如实表达。跨块时若把输入框选区改小，
     // 它的 selectionListener 会把这个小范围静默写回控制器，整篇选区当场丢失；
     // 因此跨块只标记「由文档同步」，不动输入框选区。
+    if (selection.start.blockIndex != selection.end.blockIndex) {
+      setState(() {});
+      return;
+    }
+    final String blockId = widget.controller.document
+        .blockAt(selection.start.blockIndex)
+        .id;
+    final TextEditingController? field = _textControllers[blockId];
+    if (field != null) {
+      _applyingFromDocument = true;
+      field.selection = TextSelection(
+        baseOffset: selection.start.offset,
+        extentOffset: selection.end.offset,
+      );
+      _applyingFromDocument = false;
+    }
+    setState(() {});
+  }
+
+  /// 全选整篇：菜单「全选」用，点击一次即整篇选中。同步逻辑与
+  /// [_selectAllIncremental] 相同——跨块只标记文档同步，单块才写输入框选区。
+  void _selectAllWholeDocument() {
+    widget.controller.selectAllDocument();
+    final DocumentSelection selection = widget.controller.selection;
     if (selection.start.blockIndex != selection.end.blockIndex) {
       setState(() {});
       return;

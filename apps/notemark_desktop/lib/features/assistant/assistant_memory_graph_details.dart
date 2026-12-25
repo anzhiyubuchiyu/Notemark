@@ -257,7 +257,7 @@ class AssistantMemoryGraphInspector extends StatelessWidget {
                       const SizedBox(height: AppSpacing.md),
                       Text('关系', style: theme.textTheme.titleSmall),
                       const SizedBox(height: AppSpacing.xs),
-                      Text(
+                      NotemarkNumeric(
                         relations.isEmpty
                             ? '此对象没有可解析的关系。'
                             : '被指向 ${relations.length - outgoing} · 指向 $outgoing',
@@ -310,8 +310,7 @@ class _EvidenceField extends StatelessWidget {
                   onPressed: () async {
                     await Clipboard.setData(ClipboardData(text: value));
                     if (!context.mounted) return;
-                    ScaffoldMessenger.of(context)
-                        .showSnackBar(const SnackBar(content: Text('已复制对象标识')));
+                    NotemarkToast.show(context, '已复制对象标识');
                   },
                   icon: const LucideIcon('copy', size: 14),
                 ),

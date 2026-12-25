@@ -181,8 +181,12 @@ class _AssistantSlashMenuState extends State<AssistantSlashMenu> {
         decoration: BoxDecoration(
           color: scheme.surfaceContainerHigh.withValues(alpha: 1),
           borderRadius: BorderRadius.circular(AppRadius.lg),
-          border: Border.all(color: scheme.onSurface.withValues(alpha: 0.12)),
-          boxShadow: scheme.brightness == Brightness.light
+          border: Border.all(
+            color: scheme.onSurface.withValues(
+              alpha: theme.brightness == Brightness.light ? 0.07 : 0.08,
+            ),
+          ),
+          boxShadow: theme.brightness == Brightness.light
               ? AppElevation.popover
               : const <BoxShadow>[],
         ),

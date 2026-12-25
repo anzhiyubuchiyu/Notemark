@@ -326,7 +326,9 @@ class _PaletteSample extends StatelessWidget {
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: profile?.color(brightness, 'background', canvas) ?? canvas,
-        border: Border.all(color: colors.outlineVariant),
+        border: Border.all(
+          color: colors.onSurface.withValues(alpha: dark ? 0.08 : 0.07),
+        ),
         borderRadius: BorderRadius.circular(AppRadius.md),
       ),
       child: Column(
@@ -691,10 +693,19 @@ class _CustomThemeEditorState extends State<CustomThemeEditor> {
                                           border: Border.all(
                                             color: Theme.of(context)
                                                 .colorScheme
-                                                .outlineVariant,
+                                                .onSurface
+                                                .withValues(
+                                                  alpha:
+                                                      Theme.of(
+                                                        context,
+                                                      ).brightness ==
+                                                          Brightness.light
+                                                      ? 0.08
+                                                      : 0.1,
+                                                ),
                                           ),
                                           borderRadius: BorderRadius.circular(
-                                            4,
+                                            AppRadius.xs,
                                           ),
                                         ),
                                         child: const SizedBox(

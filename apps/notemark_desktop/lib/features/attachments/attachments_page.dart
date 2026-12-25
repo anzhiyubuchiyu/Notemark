@@ -174,6 +174,7 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
         children: [
           NotemarkPageHeader(
             title: '附件管理',
+            eyebrow: '当前数据空间',
             description:
                 '共 ${items.length} 个 · ${_size(items.fold<int>(0, (sum, item) => sum + (item.file.byteSize ?? 0)))} · 缺失 ${items.where((item) => item.missing).length} 个',
             actions: [
@@ -181,14 +182,14 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
                 onPressed: _busy
                     ? null
                     : () => ref.invalidate(attachmentInventoryProvider),
-                icon: const LucideIcon('refresh-cw'),
+                icon: const LucideIcon('refresh-cw', size: 15),
                 label: const Text('扫描引用'),
               ),
               FilledButton.icon(
                 onPressed: disabled || unused.isEmpty
                     ? null
                     : () => _clean(unused),
-                icon: const LucideIcon('eraser'),
+                icon: const LucideIcon('eraser', size: 15),
                 label: Text('清理当前结果（${unused.length}）'),
               ),
             ],
@@ -197,23 +198,29 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
             expanded: value.isLoading || _busy,
             duration: AppDuration.fast,
             fade: false,
-            child: const LinearProgressIndicator(),
+            child: const LinearProgressIndicator(minHeight: 2),
           ),
           NotemarkAnimatedExpand(
             expanded: _error != null || value.hasError,
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: AppSelectableText(
-                _error ?? '${value.error}',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              padding: const EdgeInsets.only(top: AppSpacing.sm),
+              child: NotemarkBanner(
+                tone: NotemarkTone.danger,
+                message: _error ?? '${value.error}',
               ),
             ),
           ),
-          const Text('按引用来源查找附件。清理仅包含当前筛选结果中的未引用文件，删除前会重新核对引用。'),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            '按引用来源查找附件。清理仅包含当前筛选结果中的未引用文件，删除前会重新核对引用。',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
             children: [
               for (final entry in <String, String>{
                 'all': '全部 ${items.length}',
@@ -230,10 +237,10 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
                 ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppSpacing.md),
           Wrap(
-            spacing: 12,
-            runSpacing: 8,
+            spacing: AppSpacing.md,
+            runSpacing: AppSpacing.sm,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               SizedBox(
@@ -241,27 +248,55 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
                 child: TextField(
                   controller: _search,
                   decoration: InputDecoration(
-                    prefixIcon: const LucideIcon('search'),
+                    prefixIcon: const LucideIcon('search', size: 17),
                     hintText: '搜索文件名、路径或引用来源',
+                    isDense: true,
                     suffixIcon: _search.text.isEmpty
                         ? null
                         : IconButton(
                             tooltip: '清除搜索',
-                            icon: const LucideIcon('x'),
+                            icon: const LucideIcon('x', size: 15),
                             onPressed: () => setState(_search.clear),
                           ),
                   ),
                   onChanged: (_) => setState(() {}),
                 ),
               ),
-              DropdownButton<String>(
-                value: _sort,
-                onChanged: (value) => setState(() => _sort = value ?? 'recent'),
-                items: const [
-                  DropdownMenuItem(value: 'recent', child: Text('最近添加')),
-                  DropdownMenuItem(value: 'name', child: Text('按名称')),
-                  DropdownMenuItem(value: 'size', child: Text('按大小')),
-                ],
+              Container(
+                height: AppControlHeight.large,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerLowest,
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.onSurface.withValues(
+                      alpha: Theme.of(context).brightness == Brightness.light
+                          ? 0.08
+                          : 0.1,
+                    ),
+                  ),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: _sort,
+                    isDense: true,
+                    icon: const Padding(
+                      padding: EdgeInsets.only(left: AppSpacing.xs),
+                      child: LucideIcon('chevron-down', size: 15),
+                    ),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                    onChanged: (value) =>
+                        setState(() => _sort = value ?? 'recent'),
+                    items: const [
+                      DropdownMenuItem(value: 'recent', child: Text('最近添加')),
+                      DropdownMenuItem(value: 'name', child: Text('按名称')),
+                      DropdownMenuItem(value: 'size', child: Text('按大小')),
+                    ],
+                  ),
+                ),
               ),
               if (unused.isNotEmpty)
                 TextButton(
@@ -281,18 +316,20 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
                 ),
                 OutlinedButton.icon(
                   onPressed: disabled ? null : () => _clean(selected),
-                  icon: const LucideIcon('trash-2'),
+                  icon: const LucideIcon('trash-2', size: 15),
                   label: Text('删除已选（${selected.length}）'),
                 ),
               ],
             ],
           ),
-          const SizedBox(height: 12),
-          Text(
+          const SizedBox(height: AppSpacing.md),
+          NotemarkNumeric(
             '显示 ${visible.length} 个附件 · 当前可清理 ${unused.length} 个（${_size(unused.fold<int>(0, (sum, item) => sum + (item.file.byteSize ?? 0)))}）',
-            style: Theme.of(context).textTheme.bodySmall,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: AppSpacing.sm),
           // 筛选、搜索、加载与空态之间交叉淡入，长列表不逐项加常驻动画。
           NotemarkFadeSwitcher(
             duration: AppDuration.fast,
@@ -307,21 +344,20 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
                     ? 'empty-$_filter-$query'
                     : 'list-$_filter-$query-${visible.length}'}',
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  for (final item in visible) _item(item, disabled),
-                  if (!value.isLoading && !value.hasError && visible.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        items.isEmpty
-                            ? '暂无附件。在文档中插入图片、粘贴截图或拖入文件后，会在这里显示。'
-                            : '没有匹配的附件。试试文件名或引用文档的标题。',
-                      ),
+              child: !value.isLoading && !value.hasError && visible.isEmpty
+                  ? NotemarkEmptyState(
+                      icon: const LucideIcon('paperclip'),
+                      title: items.isEmpty ? '还没有附件' : '没有匹配的附件',
+                      message: items.isEmpty
+                          ? '在文档中插入图片、粘贴截图或拖入文件后，会在这里显示。'
+                          : '试试文件名或引用文档的标题。',
+                      compact: true,
+                    )
+                  : NotemarkPanel(
+                      children: <Widget>[
+                        for (final item in visible) _item(item, disabled),
+                      ],
                     ),
-                ],
-              ),
             ),
           ),
         ],
@@ -351,8 +387,9 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
           LucideIcon(
             attachmentIconName(_name(item), mimeType: item.file.mimeType),
             size: 18,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
               _name(item),
@@ -362,28 +399,42 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
           ),
         ],
       ),
-      subtitle: Text(
-        '${_size(item.file.byteSize)} · ${item.references.map((usage) => '${usage.entityType}:${usage.entityId}').toSet().length} 个引用${item.missing
+      trailingMeta: NotemarkNumeric(
+        _size(item.file.byteSize),
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+      subtitle: NotemarkNumeric(
+        '${item.references.map((usage) => '${usage.entityType}:${usage.entityId}').toSet().length} 个引用${item.missing
             ? ' · 文件缺失'
             : item.unreferenced
             ? ' · 未引用'
             : ''}',
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
       ),
       detail: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.xxl + AppSpacing.md,
+          0,
+          AppSpacing.lg,
+          AppSpacing.md,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.sm,
               children: [
                 if (_isImage(item))
                   OutlinedButton.icon(
                     onPressed: disabled || item.missing
                         ? null
                         : () => _preview(item),
-                    icon: const LucideIcon('image'),
+                    icon: const LucideIcon('image', size: 15),
                     label: const Text('预览图片'),
                   ),
                 OutlinedButton.icon(
@@ -392,14 +443,14 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
                       : () => _run(
                           () => ExternalLinkLauncher().open(Uri.file(path)),
                         ),
-                  icon: const LucideIcon('external-link'),
+                  icon: const LucideIcon('external-link', size: 15),
                   label: const Text('打开附件'),
                 ),
                 OutlinedButton.icon(
                   onPressed: disabled || item.missing || path == null
                       ? null
                       : () => _save(item),
-                  icon: const LucideIcon('download'),
+                  icon: const LucideIcon('download', size: 15),
                   label: const Text('另存文件'),
                 ),
                 Tooltip(
@@ -408,39 +459,51 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
                     onPressed: disabled || !item.unreferenced
                         ? null
                         : () => _clean([item]),
-                    icon: const LucideIcon('trash-2'),
+                    icon: const LucideIcon('trash-2', size: 15),
                     label: Text(item.missing ? '移除缺失记录' : '删除附件'),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.md),
             AppSelectableText(
               path ?? '无本地文件路径',
-              style: Theme.of(context).textTheme.bodySmall,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
             if (item.missing)
               const Padding(
-                padding: EdgeInsets.only(top: 8),
+                padding: EdgeInsets.only(top: AppSpacing.sm),
                 child: Text('文件已不在原位置。引用信息仍保留，可通过下方来源检查文档。'),
               ),
             if (item.references.isEmpty)
               const Padding(
-                padding: EdgeInsets.only(top: 12),
+                padding: EdgeInsets.only(top: AppSpacing.md),
                 child: Text('未发现引用'),
               ),
             for (final usage in item.references)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const LucideIcon('link'),
-                title: Text(
-                  item.entityTitles[usage.entityId] ?? usage.entityId,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(_kind(item, usage.entityId, usage.entityType)),
-                onTap: () => context.go(
-                  '/${usage.entityType == 'todo' ? 'todos' : 'documents'}/${Uri.encodeComponent(usage.entityId)}',
+              Material(
+                color: Colors.transparent,
+                child: ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                  ),
+                  leading: const LucideIcon('link', size: 15),
+                  title: Text(
+                    item.entityTitles[usage.entityId] ?? usage.entityId,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    _kind(item, usage.entityId, usage.entityType),
+                  ),
+                  onTap: () => context.go(
+                    '/${usage.entityType == 'todo' ? 'todos' : 'documents'}/${Uri.encodeComponent(usage.entityId)}',
+                  ),
                 ),
               ),
           ],
@@ -459,7 +522,7 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
             child: Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(AppSpacing.md),
                   child: Row(
                     children: [
                       Expanded(
@@ -485,7 +548,7 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
                       File(item.file.localPath!),
                       fit: BoxFit.contain,
                       errorBuilder: (_, _, _) => const Padding(
-                        padding: EdgeInsets.all(24),
+                        padding: EdgeInsets.all(AppSpacing.xl),
                         child: Text('此图片格式无法预览，请使用“打开附件”。'),
                       ),
                     ),
@@ -522,7 +585,7 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
               Text(
                 '共 ${_size(items.fold<int>(0, (sum, item) => sum + (item.file.byteSize ?? 0)))}。现存文件会从附件目录删除，缺失文件仅移除登记。',
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: AppSpacing.md),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 240),
                 child: NotemarkScrollbar(
@@ -535,7 +598,7 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: AppSpacing.md),
               const Text('执行前会重新扫描引用；仍被引用的附件会保留。'),
             ],
           ),
@@ -546,6 +609,10 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
             child: const Text('取消'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('删除'),
           ),
@@ -594,12 +661,9 @@ class _AttachmentsPageState extends ConsumerState<AttachmentsPage> {
       }
       if (mounted) {
         ref.invalidate(attachmentInventoryProvider);
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(
-              '已清理 $deleted 个附件${failures.isEmpty ? '' : '，保留 ${failures.length} 项'}',
-            ),
-          ),
+        NotemarkToast.show(
+          context,
+          '已清理 $deleted 个附件${failures.isEmpty ? '' : '，保留 ${failures.length} 项'}',
         );
       }
       if (failures.isNotEmpty) throw StateError(failures.join('\n'));
@@ -616,12 +680,14 @@ class _AttachmentItemTile extends StatefulWidget {
     required this.leading,
     required this.title,
     required this.subtitle,
+    required this.trailingMeta,
     required this.detail,
   });
 
   final Widget leading;
   final Widget title;
   final Widget subtitle;
+  final Widget trailingMeta;
   final Widget detail;
 
   @override
@@ -659,8 +725,8 @@ class _AttachmentItemTileState extends State<_AttachmentItemTile> {
                 hoverColor: Colors.transparent,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 6,
+                    horizontal: AppSpacing.xs,
+                    vertical: AppSpacing.sm,
                   ),
                   child: Row(
                     children: <Widget>[
@@ -672,7 +738,9 @@ class _AttachmentItemTileState extends State<_AttachmentItemTile> {
                           children: <Widget>[widget.title, widget.subtitle],
                         ),
                       ),
-                      const SizedBox(width: AppSpacing.xs),
+                      const SizedBox(width: AppSpacing.md),
+                      widget.trailingMeta,
+                      const SizedBox(width: AppSpacing.sm),
                       NotemarkChevron(
                         expanded: _expanded,
                         size: 16,

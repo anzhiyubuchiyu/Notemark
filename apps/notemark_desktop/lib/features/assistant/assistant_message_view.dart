@@ -1791,7 +1791,9 @@ class AssistantInsertedMessageEntry extends StatelessWidget {
         decoration: BoxDecoration(
           color: scheme.surfaceContainerLow,
           borderRadius: BorderRadius.circular(AppRadius.lg),
-          border: Border.all(color: scheme.outlineVariant),
+          border: theme.brightness == Brightness.light
+              ? Border.all(color: scheme.onSurface.withValues(alpha: 0.06))
+              : null,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

@@ -509,7 +509,9 @@ class _AssistantProviderSettingsFormState
                   Divider(
                     height: 1,
                     thickness: 1,
-                    color: theme.colorScheme.outlineVariant,
+                    color: theme.colorScheme.onSurface.withValues(
+                      alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+                    ),
                   ),
                   const SizedBox(height: AppSpacing.lg),
                   Row(
@@ -643,7 +645,13 @@ class _AssistantProviderSettingsFormState
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: scheme.outlineVariant),
+        border: Border.all(
+          color: scheme.onSurface.withValues(
+            alpha: Theme.of(context).brightness == Brightness.light
+                ? 0.07
+                : 0.08,
+          ),
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: Material(

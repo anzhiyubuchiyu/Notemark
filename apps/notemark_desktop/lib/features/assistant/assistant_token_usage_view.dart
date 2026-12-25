@@ -74,8 +74,8 @@ class _UsageHero extends StatelessWidget {
                 children: <Widget>[
                   const NotemarkIconTile(
                     icon: LucideIcon('chart-no-axes-combined'),
-                    tone: AppTone.blue,
-                    size: 38,
+                    tone: AppTone.gray,
+                    size: 40,
                   ),
                   const SizedBox(width: AppSpacing.md),
                   Expanded(
@@ -98,7 +98,7 @@ class _UsageHero extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.baseline,
                             textBaseline: TextBaseline.alphabetic,
                             children: <Widget>[
-                              Text(
+                              NotemarkNumeric(
                                 _compactNumber(billable),
                                 maxLines: 1,
                                 style: theme.textTheme.displaySmall?.copyWith(
@@ -119,7 +119,7 @@ class _UsageHero extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: AppSpacing.xs),
-                        Text(
+                        NotemarkNumeric(
                           '${_formatInt(billable)} tokens · '
                           '${_formatInt(total.requests)} 次请求 · '
                           '$usageConversations 个会话',
@@ -173,14 +173,16 @@ class _UsageHero extends StatelessWidget {
                 share: _percent(promptShare),
               ),
               _UsageLegend(
-                color: AppToneColor.of(AppTone.green, theme.brightness),
+                color: theme.colorScheme.primary.withValues(alpha: 0.35),
                 label: '输出',
                 value: _compactNumber(total.completionTokens),
                 share: _percent(completionShare),
               ),
               if (cacheReported)
                 _UsageLegend(
-                  color: AppToneColor.of(AppTone.teal, theme.brightness),
+                  color: theme.colorScheme.onSurfaceVariant.withValues(
+                    alpha: 0.45,
+                  ),
                   label: '缓存命中',
                   value: _compactNumber(total.cachedTokens),
                   share: _percent(total.cacheHitRate),
@@ -193,7 +195,7 @@ class _UsageHero extends StatelessWidget {
   }
 }
 
-/// 输入/输出构成条：品牌色占输入比例，绿色占输出比例。
+/// 输入/输出构成条：单主色双阶明度区分输入与输出。
 class _CompositionBar extends StatelessWidget {
   const _CompositionBar({required this.promptShare});
 
@@ -204,26 +206,22 @@ class _CompositionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final Color promptColor = theme.colorScheme.primary;
-    final Color completionColor = AppToneColor.of(
-      AppTone.green,
-      theme.brightness,
-    );
+    final Color completionColor = promptColor.withValues(alpha: 0.28);
     final double factor = promptShare.clamp(0.0, 1.0);
     return ClipRRect(
       borderRadius: BorderRadius.circular(AppRadius.xs),
       child: SizedBox(
-        height: 10,
+        height: 8,
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            ColoredBox(color: completionColor),
+            ColoredBox(color: factor <= 0 ? context.surfaces.sunken : completionColor),
             if (factor > 0)
               FractionallySizedBox(
                 alignment: Alignment.centerLeft,
                 widthFactor: factor,
                 child: ColoredBox(color: promptColor),
               ),
-            if (factor <= 0) ColoredBox(color: context.surfaces.sunken),
           ],
         ),
       ),
@@ -253,12 +251,9 @@ class _UsageLegend extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(AppRadius.xs),
-          ),
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: AppSpacing.sm),
         Text(
@@ -269,7 +264,7 @@ class _UsageLegend extends StatelessWidget {
           ),
         ),
         const SizedBox(width: AppSpacing.xs),
-        Text(
+        NotemarkNumeric(
           value,
           style: theme.textTheme.bodySmall?.copyWith(
             fontWeight: FontWeight.w600,
@@ -277,7 +272,7 @@ class _UsageLegend extends StatelessWidget {
           ),
         ),
         const SizedBox(width: AppSpacing.xs),
-        Text(
+        NotemarkNumeric(
           share,
           style: theme.textTheme.bodySmall?.copyWith(
             fontSize: AppTextSize.footnote,
@@ -303,7 +298,7 @@ class _UsageMetrics extends StatelessWidget {
     final List<Widget> cards = <Widget>[
       _UsageMetric(
         icon: const LucideIcon('activity'),
-        tone: AppTone.indigo,
+        tone: AppTone.gray,
         label: '请求次数',
         value: _formatInt(total.requests),
         footnote:
@@ -312,7 +307,7 @@ class _UsageMetrics extends StatelessWidget {
       ),
       _UsageMetric(
         icon: const LucideIcon('columns-3'),
-        tone: AppTone.blue,
+        tone: AppTone.gray,
         label: '上下文 Tokens',
         value: _compactNumber(total.contextTokens),
         footnote: cacheReported
@@ -322,7 +317,7 @@ class _UsageMetrics extends StatelessWidget {
       ),
       _UsageMetric(
         icon: const LucideIcon('zap'),
-        tone: AppTone.teal,
+        tone: AppTone.gray,
         label: '缓存命中率',
         value: cacheReported ? _percent(total.cacheHitRate) : '—',
         footnote: cacheReported
@@ -402,7 +397,7 @@ class _UsageMetric extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppSpacing.md),
-          Text(
+          NotemarkNumeric(
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -414,7 +409,7 @@ class _UsageMetric extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.xs),
-          Text(
+          NotemarkNumeric(
             footnote,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -483,16 +478,13 @@ class _ModelRow extends StatelessWidget {
   final AssistantTokenUsage usage;
   final int totalTokens;
 
-  /// 名次色轮：同一行在深浅主题下保持可辨且不与含义色冲突。
-  static const List<AppTone> _tones = <AppTone>[
-    AppTone.blue,
-    AppTone.purple,
-    AppTone.teal,
-    AppTone.green,
-    AppTone.orange,
-    AppTone.indigo,
-    AppTone.pink,
-    AppTone.red,
+  /// 单主色透明度阶梯：按名次递减突出头部模型，避免多色混拼。
+  static const List<double> _opacityScale = <double>[
+    1.0,
+    0.72,
+    0.52,
+    0.36,
+    0.26,
   ];
 
   @override
@@ -500,15 +492,17 @@ class _ModelRow extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     final NotemarkSurfaces surfaces = context.surfaces;
-    final AppTone tone = _tones[index % _tones.length];
-    final Color color = AppToneColor.of(tone, theme.brightness);
+    final double barAlpha = index < _opacityScale.length
+        ? _opacityScale[index]
+        : 0.2;
+    final Color barColor = scheme.primary.withValues(alpha: barAlpha);
+    final bool isTop = index == 0;
     final double share = totalTokens <= 0 ? 0 : usage.totalTokens / totalTokens;
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: surfaces.subtle,
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: surfaces.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -521,14 +515,16 @@ class _ModelRow extends StatelessWidget {
                 height: 22,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
+                  color: isTop
+                      ? scheme.primary.withValues(alpha: 0.14)
+                      : scheme.onSurface.withValues(alpha: 0.06),
                   shape: BoxShape.circle,
                 ),
-                child: Text(
+                child: NotemarkNumeric(
                   '${index + 1}',
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontSize: AppTextSize.footnote,
-                    color: color,
+                    color: isTop ? scheme.primary : scheme.onSurfaceVariant,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -546,9 +542,13 @@ class _ModelRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),
-              NotemarkPill(label: _percent(share), tone: color, toned: true),
+              NotemarkPill(
+                label: _percent(share),
+                tone: isTop ? scheme.primary : scheme.onSurfaceVariant,
+                toned: isTop,
+              ),
               const SizedBox(width: AppSpacing.sm),
-              Text(
+              NotemarkNumeric(
                 _compactNumber(usage.totalTokens),
                 style: theme.textTheme.bodyMedium?.copyWith(
                   fontWeight: FontWeight.w600,
@@ -566,9 +566,9 @@ class _ModelRow extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppSpacing.sm),
-          _ShareBar(share: share, color: color),
+          _ShareBar(share: share, color: barColor),
           const SizedBox(height: AppSpacing.sm),
-          Text(
+          NotemarkNumeric(
             '${_formatInt(usage.requests)} 次 · '
             '输入 ${_compactNumber(usage.promptTokens)} · '
             '输出 ${_compactNumber(usage.completionTokens)}'
@@ -584,7 +584,7 @@ class _ModelRow extends StatelessWidget {
   }
 }
 
-/// 份额条：底色为色调浅层，前景按占比填充。
+/// 份额条：中性淡轨，前景按名次主色阶梯填充。
 class _ShareBar extends StatelessWidget {
   const _ShareBar({required this.share, required this.color});
 
@@ -600,7 +600,11 @@ class _ShareBar extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            ColoredBox(color: color.withValues(alpha: 0.12)),
+            ColoredBox(
+              color: Theme.of(context).colorScheme.onSurface.withValues(
+                alpha: 0.08,
+              ),
+            ),
             FractionallySizedBox(
               alignment: Alignment.centerLeft,
               widthFactor: share.clamp(0.0, 1.0),

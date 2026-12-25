@@ -192,7 +192,12 @@ class _RemoteFilesSessionListState extends State<RemoteFilesSessionList> {
             ),
           ),
         ),
-        Divider(height: 1, color: context.surfaces.line),
+        Divider(
+          height: 1,
+          color: scheme.onSurface.withValues(
+            alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+          ),
+        ),
         Expanded(
           child: active == null
               ? Padding(
@@ -217,7 +222,12 @@ class _RemoteFilesSessionListState extends State<RemoteFilesSessionList> {
                 ),
         ),
         if (widget.savedConnections.isNotEmpty) ...<Widget>[
-          Divider(height: 1, color: context.surfaces.line),
+          Divider(
+            height: 1,
+            color: scheme.onSurface.withValues(
+              alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+            ),
+          ),
           _SavedConnectionSection(
             connections: widget.savedConnections,
             activeId: active?.sourceKey,
@@ -257,7 +267,7 @@ class _RemoteFilesSessionListState extends State<RemoteFilesSessionList> {
               ),
             ),
             const SizedBox(width: AppSpacing.xs),
-            NotemarkPill(label: '${group.length}', toned: true),
+            NotemarkPill(label: '${group.length}'),
           ],
         ),
       ),
@@ -428,7 +438,7 @@ class _SavedConnectionSectionState extends State<_SavedConnectionSection> {
                     ),
                   ),
                   const SizedBox(width: AppSpacing.xs),
-                  NotemarkPill(label: '${connections.length}', toned: true),
+                  NotemarkPill(label: '${connections.length}'),
                 ],
               ),
             ),
