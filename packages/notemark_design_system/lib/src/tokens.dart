@@ -23,14 +23,14 @@ abstract final class AppSpacing {
 /// [capsule] 专用于悬浮在内容之上的对话输入卡片：单行时约等于高度的一半，
 /// 多行展开后仍保持大圆角而不会退化成普通输入框。
 abstract final class AppRadius {
-  static const double xs = 4;
-  static const double sm = 7;
-  static const double md = 9;
-  static const double lg = 14;
-  static const double xl = 18;
-  static const double xxl = 18;
+  static const double xs = 6;
+  static const double sm = 8;
+  static const double md = 10;
+  static const double lg = 16;
+  static const double xl = 20;
+  static const double xxl = 20;
   static const double workspaceTab = 11;
-  static const double capsule = 28;
+  static const double capsule = 24;
   static const double pill = 980;
 }
 
@@ -269,6 +269,9 @@ abstract final class AppTextSize {
   /// 页面标题。
   static const double pageTitle = 22;
 
+  /// 页面报头标题：比 [pageTitle] 再提一档，用于每页开篇标题。
+  static const double pageHeader = 26;
+
   /// 区块标题。
   static const double sectionTitle = 20;
 
@@ -312,53 +315,53 @@ abstract final class AppToneColor {
 
 /// 视觉主题调色板。
 ///
-/// 暖纸画布与侧栏分层，陶土色用于交互与选中反馈。
+/// 低色偏三档中性表面建立前后层级，陶土色仅用于核心激活态与重点强调。
 abstract final class AppPalette {
-  static const Color lightCanvas = Color(0xFFFAF9F5);
-  static const Color lightChrome = Color(0xFFF1EFE8);
-  static const Color lightRaised = Color(0xFFFFFEFB);
-  static const Color lightSubtle = Color(0xFFF6F5F0);
-  static const Color lightSunken = Color(0xFFEDEBE3);
-  static const Color lightInk = Color(0xFF292824);
-  static const Color lightInkSecondary = Color(0xFF66645D);
-  static const Color lightInkTertiary = Color(0xFF79766E);
-  static const Color lightInkDisabled = Color(0xFF99968C);
-  static const Color lightLine = Color(0xFFE5E2D9);
-  static const Color lightLineStrong = Color(0xFFD1CDC1);
+  static const Color lightCanvas = Color(0xFFF4F4F2);
+  static const Color lightChrome = Color(0xFFEBEBE8);
+  static const Color lightRaised = Color(0xFFFFFFFF);
+  static const Color lightSubtle = Color(0xFFF8F8F7);
+  static const Color lightSunken = Color(0xFFE6E6E3);
+  static const Color lightInk = Color(0xFF1C1B19);
+  static const Color lightInkSecondary = Color(0xFF575650);
+  static const Color lightInkTertiary = Color(0xFF6E6D66);
+  static const Color lightInkDisabled = Color(0xFF94928B);
+  static const Color lightLine = Color(0xFFE5E5E1);
+  static const Color lightLineStrong = Color(0xFFCFCFC8);
   static const Color lightAccent = Color(0xFFAC4E32);
   static const Color lightAccentPressed = Color(0xFF923A22);
-  static const Color lightAccentSoft = Color(0xFFF9E9DF);
+  static const Color lightAccentSoft = Color(0xFFF7E8DF);
   static const Color lightOnAccent = Color(0xFFFFFFFF);
   static const Color lightSuccess = Color(0xFF397157);
   static const Color lightWarning = Color(0xFF93621C);
   static const Color lightDanger = Color(0xFFB74340);
   static const Color lightViolet = Color(0xFF77618D);
-  static const Color lightTitleBar = Color(0xFFEDEBE3);
-  static const Color lightTitleBarInactive = Color(0xFFF4F3EE);
+  static const Color lightTitleBar = Color(0xFFE6E6E3);
+  static const Color lightTitleBarInactive = Color(0xFFEFEFEC);
   static const Color lightSelection = lightAccentSoft;
   static const Color lightOnSelection = lightAccent;
 
-  static const Color darkCanvas = Color(0xFF262624);
-  static const Color darkChrome = Color(0xFF20201E);
-  static const Color darkRaised = Color(0xFF30302D);
-  static const Color darkSubtle = Color(0xFF2B2B28);
-  static const Color darkSunken = Color(0xFF1E1E1C);
-  static const Color darkInk = Color(0xFFF3F1EA);
-  static const Color darkInkSecondary = Color(0xFFC1BFB5);
-  static const Color darkInkTertiary = Color(0xFFA3A095);
-  static const Color darkInkDisabled = Color(0xFF817F77);
-  static const Color darkLine = Color(0xFF42423D);
-  static const Color darkLineStrong = Color(0xFF5D5C54);
+  static const Color darkCanvas = Color(0xFF151514);
+  static const Color darkChrome = Color(0xFF10100F);
+  static const Color darkRaised = Color(0xFF1E1E1C);
+  static const Color darkSubtle = Color(0xFF191917);
+  static const Color darkSunken = Color(0xFF121211);
+  static const Color darkInk = Color(0xFFF4F4F0);
+  static const Color darkInkSecondary = Color(0xFFA8A7A0);
+  static const Color darkInkTertiary = Color(0xFF87867F);
+  static const Color darkInkDisabled = Color(0xFF6E6D67);
+  static const Color darkLine = Color(0xFF2D2D2A);
+  static const Color darkLineStrong = Color(0xFF42423D);
   static const Color darkAccent = Color(0xFFEE9876);
   static const Color darkAccentPressed = Color(0xFFF7AC8A);
-  static const Color darkAccentSoft = Color(0xFF49332B);
-  static const Color darkOnAccent = Color(0xFF2D1C15);
+  static const Color darkAccentSoft = Color(0xFF3B2821);
+  static const Color darkOnAccent = Color(0xFF261710);
   static const Color darkSuccess = Color(0xFF8BC6A0);
   static const Color darkWarning = Color(0xFFE6B970);
   static const Color darkDanger = Color(0xFFFA9388);
   static const Color darkViolet = Color(0xFFB5A1CF);
-  static const Color darkTitleBar = Color(0xFF1D1D1B);
-  static const Color darkTitleBarInactive = Color(0xFF292927);
+  static const Color darkTitleBar = Color(0xFF0D0D0C);
+  static const Color darkTitleBarInactive = Color(0xFF181817);
   static const Color darkSelection = darkAccentSoft;
   static const Color darkOnSelection = darkAccent;
 

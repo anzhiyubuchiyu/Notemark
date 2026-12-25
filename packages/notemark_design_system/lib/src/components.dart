@@ -149,7 +149,7 @@ class NotemarkPageHeader extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: theme.textTheme.headlineSmall?.copyWith(
-            fontSize: 26,
+            fontSize: AppTextSize.pageHeader,
             fontWeight: FontWeight.w600,
             letterSpacing: -0.3,
             height: 1.3,
@@ -157,7 +157,7 @@ class NotemarkPageHeader extends StatelessWidget {
           ),
         ),
         if (description != null) ...<Widget>[
-          const SizedBox(height: AppSpacing.sm - 2),
+          const SizedBox(height: AppSpacing.sm),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 620),
             child: Text(
@@ -210,7 +210,9 @@ class NotemarkPageHeader extends StatelessWidget {
                     const SizedBox(width: AppSpacing.xl),
                     Padding(
                       // 操作与标题首行对齐：有上下文标签时让开标签行高。
-                      padding: EdgeInsets.only(top: eyebrow == null ? 2 : 19),
+                      padding: EdgeInsets.only(
+                        top: eyebrow == null ? AppSpacing.xxs : AppSpacing.lg + AppSpacing.xs,
+                      ),
                       child: actionRow,
                     ),
                   ],
@@ -268,16 +270,16 @@ class NotemarkSectionHeader extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                           color: scheme.onSurface,
                         )
-                      // 区块标题比页面标题小一档，靠字重与收紧的字距保持层级。
+                      // 区块标题比页面报头小一档，靠字重与收紧的字距保持层级。
                       : theme.textTheme.titleLarge?.copyWith(
-                          fontSize: 18,
+                          fontSize: AppTextSize.sectionTitle,
                           fontWeight: FontWeight.w700,
                           letterSpacing: -0.2,
                           color: scheme.onSurface,
                         ),
                 ),
                 if (subtitle != null) ...<Widget>[
-                  const SizedBox(height: 2),
+                  const SizedBox(height: AppSpacing.xs),
                   Text(
                     subtitle!,
                     maxLines: 2,
@@ -354,7 +356,7 @@ class NotemarkIconTile extends StatelessWidget {
   const NotemarkIconTile({
     super.key,
     required this.icon,
-    this.tone = AppTone.blue,
+    this.tone = AppTone.gray,
     this.size = 30,
     this.filled = false,
   });
@@ -564,7 +566,15 @@ class _NotemarkCardState extends State<NotemarkCard> {
           border: Border.all(
             color: widget.highlighted
                 ? scheme.primary
-                : (_hovering && interactive ? scheme.outline : surfaces.line),
+                : (_hovering && interactive
+                      ? scheme.onSurface.withValues(
+                          alpha: theme.brightness == Brightness.light
+                              ? 0.1
+                              : 0.09,
+                        )
+                      : (theme.brightness == Brightness.light
+                            ? scheme.onSurface.withValues(alpha: 0.06)
+                            : Colors.transparent)),
           ),
           boxShadow: (widget.elevated || (_hovering && interactive))
               ? (_hovering && interactive
@@ -605,12 +615,17 @@ class NotemarkPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final bool isLight = theme.brightness == Brightness.light;
     final NotemarkSurfaces surfaces = context.surfaces;
     return Container(
       decoration: BoxDecoration(
         color: surfaces.raised,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: surfaces.line),
+        border: isLight
+            ? Border.all(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.06),
+              )
+            : null,
       ),
       clipBehavior: Clip.antiAlias,
       child: Padding(
@@ -629,7 +644,9 @@ class NotemarkPanel extends StatelessWidget {
                   height: 1,
                   indent: AppSpacing.lg,
                   endIndent: AppSpacing.lg,
-                  color: theme.colorScheme.outlineVariant,
+                  color: theme.colorScheme.onSurface.withValues(
+                    alpha: isLight ? 0.07 : 0.06,
+                  ),
                 ),
               children[index],
             ],
@@ -665,11 +682,14 @@ class NotemarkSectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
+    final bool isLight = theme.brightness == Brightness.light;
     return Container(
       decoration: BoxDecoration(
         color: context.surfaces.raised,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: context.surfaces.line),
+        border: isLight
+            ? Border.all(color: scheme.onSurface.withValues(alpha: 0.06))
+            : null,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -741,7 +761,7 @@ class NotemarkListRow extends StatefulWidget {
     this.subtitle,
     this.meta,
     this.icon,
-    this.tone = AppTone.blue,
+    this.tone = AppTone.gray,
     this.leading,
     this.trailing,
     this.actions = const <Widget>[],
@@ -869,7 +889,7 @@ class _NotemarkListRowState extends State<NotemarkListRow> {
                         ),
                         if (widget.meta != null) ...<Widget>[
                           const SizedBox(width: AppSpacing.md),
-                          Text(
+                          NotemarkNumeric(
                             widget.meta!,
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: scheme.onSurfaceVariant,
@@ -949,7 +969,7 @@ class NotemarkSettingRow extends StatelessWidget {
     required this.title,
     this.description,
     this.icon,
-    this.tone = AppTone.blue,
+    this.tone = AppTone.gray,
     this.leading,
     required this.trailing,
   });
@@ -968,7 +988,7 @@ class NotemarkSettingRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.lg,
-        vertical: AppSpacing.md + 2,
+        vertical: AppSpacing.lg,
       ),
       child: Row(
         children: <Widget>[
@@ -1034,7 +1054,7 @@ class NotemarkKeyValueRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.lg,
-        vertical: AppSpacing.sm + 2,
+        vertical: AppSpacing.md,
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -1057,6 +1077,7 @@ class NotemarkKeyValueRow extends StatelessWidget {
                 fontFamily: mono ? NotemarkTheme.monoFont : null,
                 fontFamilyFallback: mono ? NotemarkTheme.monoFallback : null,
                 fontSize: mono ? AppTextSize.footnote : null,
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
                 height: 1.45,
               ),
             ),
@@ -1086,7 +1107,7 @@ class NotemarkEmptyState extends StatelessWidget {
     this.message,
     this.action,
     this.compact = false,
-    this.tone = AppTone.blue,
+    this.tone = AppTone.gray,
     this.secondaryAction,
   });
 
@@ -1405,14 +1426,15 @@ class NotemarkBanner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.md,
-        AppSpacing.md - 2,
+        AppSpacing.md,
         AppSpacing.sm,
-        AppSpacing.md - 2,
+        AppSpacing.md,
       ),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
+        color: color.withValues(
+          alpha: scheme.brightness == Brightness.dark ? 0.1 : 0.06,
+        ),
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: color.withValues(alpha: 0.18)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1459,7 +1481,7 @@ class NotemarkBanner extends StatelessWidget {
               tooltip: '关闭',
               onPressed: onDismiss,
               iconSize: 14,
-              padding: const EdgeInsets.all(3),
+              padding: const EdgeInsets.all(AppSpacing.xs),
               constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
               icon: const LucideIcon('x'),
             ),
@@ -1613,7 +1635,7 @@ class _ToastHostState extends State<_ToastHost>
                     color:
                         theme.snackBarTheme.backgroundColor ??
                         scheme.inverseSurface,
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     boxShadow: AppElevation.popover,
                   ),
                   child: Row(
@@ -1698,7 +1720,7 @@ class NotemarkFilterBar<T> extends StatelessWidget {
     final String Function(T option) label =
         labelOf ?? (T option) => option.toString();
     return Container(
-      padding: const EdgeInsets.all(3),
+      padding: const EdgeInsets.all(AppSpacing.xxs),
       decoration: BoxDecoration(
         color: context.surfaces.sunken.withValues(alpha: 0.7),
         borderRadius: BorderRadius.circular(AppRadius.pill),
@@ -1768,8 +1790,9 @@ class _FilterChipState extends State<_FilterChip> {
                       : Colors.transparent),
             borderRadius: BorderRadius.circular(AppRadius.pill),
             border: Border.all(
-              color: widget.selected
-                  ? scheme.outlineVariant
+              color: widget.selected &&
+                      theme.brightness == Brightness.light
+                  ? scheme.onSurface.withValues(alpha: 0.07)
                   : Colors.transparent,
             ),
             boxShadow: widget.selected ? context.surfaces.cardShadow : null,
@@ -1871,7 +1894,13 @@ class NotemarkSideSheet extends StatelessWidget {
               height: double.infinity,
               decoration: BoxDecoration(
                 color: scheme.surfaceContainerLowest,
-                border: Border(left: BorderSide(color: scheme.outlineVariant)),
+                border: Border(
+                  left: BorderSide(
+                    color: scheme.onSurface.withValues(
+                      alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+                    ),
+                  ),
+                ),
                 boxShadow: AppElevation.sheet,
               ),
               child: SafeArea(
@@ -1891,7 +1920,7 @@ class NotemarkSideSheet extends StatelessWidget {
                           if (icon != null) ...<Widget>[
                             NotemarkIconTile(
                               icon: icon!,
-                              tone: tone ?? AppTone.blue,
+                              tone: tone ?? AppTone.gray,
                               size: 32,
                             ),
                             const SizedBox(width: AppSpacing.md),
@@ -2032,27 +2061,58 @@ class NotemarkKbd extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final NotemarkSurfaces surfaces = context.surfaces;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: surfaces.raised,
-        borderRadius: BorderRadius.circular(AppRadius.xs - 2),
-        border: Border.all(color: surfaces.line),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: theme.colorScheme.onSurface.withValues(alpha: 0.06),
-            offset: const Offset(0, 1),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(AppRadius.xs),
+        border: Border.all(
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.08),
+        ),
       ),
       child: Text(
         label,
         style: theme.textTheme.labelSmall?.copyWith(
           fontFamily: NotemarkTheme.monoFont,
           fontFamilyFallback: NotemarkTheme.monoFallback,
-          fontSize: 10,
+          fontSize: AppTextSize.footnote,
           height: 1.5,
           color: theme.colorScheme.onSurfaceVariant,
         ),
+      ),
+    );
+  }
+}
+
+/// 数值文本：统一启用等宽数字。
+///
+/// KPI、计数、金额、百分比、时长与表格数字列都使用本组件，
+/// 让数字在上下文中保持纵向对齐。
+class NotemarkNumeric extends StatelessWidget {
+  const NotemarkNumeric(
+    this.text, {
+    super.key,
+    this.style,
+    this.maxLines,
+    this.overflow = TextOverflow.clip,
+    this.textAlign,
+  });
+
+  final String text;
+  final TextStyle? style;
+  final int? maxLines;
+  final TextOverflow overflow;
+  final TextAlign? textAlign;
+
+  @override
+  Widget build(BuildContext context) {
+    final TextStyle base = style ?? DefaultTextStyle.of(context).style;
+    return Text(
+      text,
+      maxLines: maxLines,
+      overflow: overflow,
+      textAlign: textAlign,
+      style: base.copyWith(
+        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
       ),
     );
   }

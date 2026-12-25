@@ -760,7 +760,15 @@ class _Sidebar extends ConsumerWidget {
       width: AppLayout.sidebarCollapsed,
       decoration: BoxDecoration(
         color: context.surfaces.chrome,
-        border: Border(right: BorderSide(color: context.surfaces.line)),
+        border: Border(
+          right: BorderSide(
+            color: Theme.of(context).colorScheme.onSurface.withValues(
+              alpha: Theme.of(context).brightness == Brightness.light
+                  ? 0.07
+                  : 0.06,
+            ),
+          ),
+        ),
       ),
       child: ClipRect(
         child: OverflowBox(
@@ -1091,8 +1099,12 @@ class _CommandPaletteState extends ConsumerState<_CommandPalette> {
           borderRadius: BorderRadius.circular(AppRadius.lg),
           child: Container(
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppRadius.lg),
-              border: Border.all(color: context.surfaces.line),
+              borderRadius: BorderRadius.circular(AppRadius.xl),
+              border: Border.all(
+                color: scheme.onSurface.withValues(
+                  alpha: theme.brightness == Brightness.light ? 0.07 : 0.08,
+                ),
+              ),
               boxShadow: AppElevation.popover,
             ),
             child: Column(
@@ -1124,7 +1136,12 @@ class _CommandPaletteState extends ConsumerState<_CommandPalette> {
                     },
                   ),
                 ),
-                Divider(height: 1, color: context.surfaces.line),
+                Divider(
+                  height: 1,
+                  color: scheme.onSurface.withValues(
+                    alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+                  ),
+                ),
                 // 空态与结果列表共用同一块弹性区域：内容切换时交叉淡入，
                 // 列表在查询变化时保持同一个子件，行内选中动效不被重置。
                 Flexible(
@@ -1210,7 +1227,12 @@ class _CommandPaletteState extends ConsumerState<_CommandPalette> {
                     ),
                   ),
                 ),
-                Divider(height: 1, color: context.surfaces.line),
+                Divider(
+                  height: 1,
+                  color: scheme.onSurface.withValues(
+                    alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+                  ),
+                ),
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppSpacing.md,
@@ -1359,7 +1381,7 @@ class _PaletteRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
-                    fontSize: AppTextSize.body - 0.5,
+                    fontSize: AppTextSize.body,
                     fontWeight: FontWeight.w500,
                     color: scheme.onSurface,
                   ),

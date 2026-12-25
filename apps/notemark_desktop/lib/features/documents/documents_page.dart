@@ -437,7 +437,7 @@ class _DocumentsPageState extends ConsumerState<DocumentsPage> {
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
             child: Text(
               '全部',
-              style: PaneChrome.mono(theme, size: 10.5).copyWith(
+              style: PaneChrome.mono(theme).copyWith(
                 color: currentFolderId == null
                     ? colors.onSurface
                     : colors.primary,
@@ -448,7 +448,7 @@ class _DocumentsPageState extends ConsumerState<DocumentsPage> {
         for (final ContentEntity folder in ancestors) ...<Widget>[
           LucideIcon(
             'chevron-right',
-            size: 11,
+            size: 12,
             color: colors.onSurfaceVariant.withValues(alpha: 0.7),
           ),
           InkWell(
@@ -460,7 +460,7 @@ class _DocumentsPageState extends ConsumerState<DocumentsPage> {
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
               child: Text(
                 folder.title,
-                style: PaneChrome.mono(theme, size: 10.5).copyWith(
+                style: PaneChrome.mono(theme).copyWith(
                   color: folder.id == currentFolderId
                       ? colors.onSurface
                       : colors.primary,
@@ -1076,16 +1076,7 @@ class _DocumentsPageState extends ConsumerState<DocumentsPage> {
     };
   }
 
-  static AppTone _toneFor(ContentKind kind) {
-    return switch (kind) {
-      ContentKind.folder => AppTone.orange,
-      ContentKind.document => AppTone.blue,
-      ContentKind.note => AppTone.green,
-      ContentKind.todoNote => AppTone.green,
-      ContentKind.todoProject => AppTone.orange,
-      ContentKind.unknown => AppTone.gray,
-    };
-  }
+  static AppTone _toneFor(ContentKind kind) => AppTone.gray;
 
   static String _kindLabel(ContentKind kind) {
     return switch (kind) {
@@ -1149,7 +1140,7 @@ class _LibraryList extends StatelessWidget {
                       'library-folder-${folders[index].id}',
                     ),
                     icon: const LucideIcon('folder'),
-                    tone: AppTone.orange,
+                    tone: AppTone.gray,
                     title: folders[index].title,
                     subtitle: '${folderItemCounts[folders[index].id] ?? 0} 项',
                     meta: '文件夹',
@@ -1257,7 +1248,10 @@ class _CompactEntryTileState extends State<_CompactEntryTile> {
           child: AnimatedContainer(
             duration: AppMotion.of(context, AppDuration.fast),
             curve: AppDuration.easeStandard,
-            margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            margin: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: 1,
+            ),
             decoration: BoxDecoration(
               color: widget.selected
                   ? AppSelectionStyle.rowBackground(context)
@@ -1275,7 +1269,12 @@ class _CompactEntryTileState extends State<_CompactEntryTile> {
               ),
             ),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(8, 6, 2, 6),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.sm,
+                AppSpacing.sm,
+                AppSpacing.xs,
+                AppSpacing.sm,
+              ),
               child: Row(
                 children: <Widget>[
                   IconTheme(
@@ -1311,7 +1310,7 @@ class _CompactEntryTileState extends State<_CompactEntryTile> {
                           widget.subtitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: PaneChrome.mono(theme, size: 10).copyWith(
+                          style: PaneChrome.mono(theme).copyWith(
                             color: colors.onSurfaceVariant.withValues(
                               alpha: 0.85,
                             ),
@@ -1502,7 +1501,6 @@ class _SortMenu extends StatelessWidget {
             },
             style: PaneChrome.mono(
               theme,
-              size: 10.5,
             ).copyWith(color: scheme.onSurfaceVariant),
           ),
           const SizedBox(width: AppSpacing.xs),
@@ -1576,7 +1574,6 @@ class _DocumentPreview extends StatelessWidget {
             decoration: BoxDecoration(
               color: context.surfaces.subtle,
               borderRadius: BorderRadius.circular(AppRadius.md),
-              border: Border.all(color: context.surfaces.line),
             ),
             child: Row(
               children: <Widget>[

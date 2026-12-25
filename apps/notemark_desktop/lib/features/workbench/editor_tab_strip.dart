@@ -289,7 +289,11 @@ class _WorkbenchTabStripState extends ConsumerState<WorkbenchTabStrip>
         border: bareStrip
             ? null
             : Border(
-                bottom: BorderSide(color: theme.colorScheme.outlineVariant),
+                bottom: BorderSide(
+                  color: theme.colorScheme.onSurface.withValues(
+                    alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+                  ),
+                ),
               ),
       ),
       child: Row(
@@ -1410,16 +1414,16 @@ class _GroupHeader extends ConsumerWidget {
                 curve: AppDuration.easeStandard,
                 height: 28,
                 margin: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
-                padding: const EdgeInsets.only(left: 7, right: 2),
+                padding: const EdgeInsets.only(left: AppSpacing.sm, right: 2),
                 decoration: BoxDecoration(
                   color: hovering
                       ? scheme.primary.withValues(alpha: 0.16)
-                      : color.withValues(alpha: 0.09),
+                      : color.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(AppRadius.xs),
                   border: Border.all(
                     color: hovering
                         ? scheme.primary
-                        : color.withValues(alpha: 0.3),
+                        : color.withValues(alpha: 0.16),
                     width: hovering ? 1.4 : 1,
                   ),
                 ),
@@ -1443,7 +1447,7 @@ class _GroupHeader extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 5),
-                    Text(
+                    NotemarkNumeric(
                       hovering ? '松开以加入' : '$count',
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: scheme.onSurfaceVariant,

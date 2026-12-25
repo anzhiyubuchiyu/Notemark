@@ -1307,7 +1307,14 @@ class _EditorSkeleton extends StatelessWidget {
               decoration: BoxDecoration(
                 color: context.surfaces.raised,
                 borderRadius: BorderRadius.circular(AppRadius.lg),
-                border: Border.all(color: context.surfaces.line),
+                border: Theme.of(context).brightness == Brightness.light
+                    ? Border.all(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withValues(alpha: 0.06),
+                      )
+                    : null,
               ),
               padding: const EdgeInsets.fromLTRB(
                 AppSpacing.xxl,

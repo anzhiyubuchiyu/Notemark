@@ -465,10 +465,19 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
                           horizontal: AppSpacing.md,
                         ),
                         decoration: BoxDecoration(
+                          color: context.surfaces.subtle,
                           borderRadius: BorderRadius.circular(AppRadius.md),
-                          border: Border.all(color: context.surfaces.line),
+                          border: Theme.of(context).brightness ==
+                                  Brightness.light
+                              ? Border.all(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurface
+                                      .withValues(alpha: 0.06),
+                                )
+                              : null,
                         ),
-                        child: Text(
+                        child: NotemarkNumeric(
                           '${item.orderIndex + 1}',
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
@@ -647,7 +656,6 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
               decoration: BoxDecoration(
                 color: context.surfaces.subtle,
                 borderRadius: BorderRadius.circular(AppRadius.md),
-                border: Border.all(color: context.surfaces.line),
               ),
               child: Row(
                 children: <Widget>[
@@ -675,7 +683,7 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
             if (details?.noteIds.isEmpty ?? true)
               const NotemarkEmptyState(
                 icon: LucideIcon('square-pen'),
-                title: '还没有笔记。',
+                title: '还没有笔记',
                 message: '新建一份只属于这条待办的笔记，或关联一篇已有的笔记与文档。',
                 compact: true,
               ),
@@ -690,7 +698,7 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
     final bool alive = title.isNotEmpty;
     return NotemarkListRow(
       icon: const LucideIcon('square-pen'),
-      tone: owned ? AppTone.green : AppTone.blue,
+      tone: AppTone.gray,
       title: alive ? title : '笔记已删除',
       subtitle: owned
           ? '待办笔记'
@@ -783,7 +791,7 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
         if (details?.fileIds.isEmpty ?? true)
           const NotemarkEmptyState(
             icon: LucideIcon('paperclip'),
-            title: '尚未关联文件。',
+            title: '尚未关联文件',
             message: '把与这件事相关的文件挂在这里，方便随时打开。',
             compact: true,
           ),
@@ -809,7 +817,7 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
           icon: exists
               ? const LucideIcon('paperclip')
               : const LucideIcon('triangle-alert'),
-          tone: exists ? AppTone.blue : AppTone.red,
+          tone: exists ? AppTone.gray : AppTone.red,
           title: file?.localPath?.split(RegExp(r'[/\\]')).last ?? '附件已移除',
           subtitle: exists ? '${file.byteSize ?? 0} 字节' : '文件缺失',
           showChevron: exists,
@@ -880,10 +888,10 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
         if (details?.issues.isEmpty ?? true)
           const NotemarkEmptyState(
             icon: LucideIcon('circle-alert'),
-            title: '暂无问题。',
+            title: '暂无问题',
             message: '把阻塞或待确认的点记下来，处理完再删除。',
             compact: true,
-            tone: AppTone.orange,
+            tone: AppTone.gray,
           ),
       ],
     ),
@@ -913,7 +921,7 @@ class _TodoDetailPageState extends ConsumerState<TodoDetailPage> {
         for (final link in details?.links ?? <String>[])
           NotemarkListRow(
             icon: const LucideIcon('link'),
-            tone: AppTone.blue,
+            tone: AppTone.gray,
             title:
                 knowledge?.contents
                     .where((content) => content.id == link)
@@ -1259,7 +1267,9 @@ class _SubtaskCardState extends State<_SubtaskCard> {
       decoration: BoxDecoration(
         color: context.surfaces.raised,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: context.surfaces.line),
+        border: theme.brightness == Brightness.light
+            ? Border.all(color: scheme.onSurface.withValues(alpha: 0.06))
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1295,7 +1305,7 @@ class _SubtaskCardState extends State<_SubtaskCard> {
                     ),
                   ),
                   const SizedBox(width: AppSpacing.sm),
-                  Text(
+                  NotemarkNumeric(
                     widget.descendants == 0
                         ? '暂无子任务'
                         : '${widget.descendants} 个子任务',
@@ -1312,6 +1322,9 @@ class _SubtaskCardState extends State<_SubtaskCard> {
                             ? 0
                             : widget.completed / widget.descendants,
                         minHeight: 4,
+                        backgroundColor: scheme.onSurface.withValues(
+                          alpha: 0.08,
+                        ),
                       ),
                     ),
                   ),

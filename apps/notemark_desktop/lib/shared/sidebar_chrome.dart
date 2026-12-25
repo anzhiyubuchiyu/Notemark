@@ -11,7 +11,7 @@ class PaneChrome {
 
   /// 头部留白：单行标题，上下各留少量呼吸。
   static const EdgeInsets headerPadding = EdgeInsets.fromLTRB(
-    AppSpacing.md,
+    AppSpacing.sm,
     AppSpacing.sm,
     AppSpacing.xs,
     AppSpacing.xs,
@@ -31,34 +31,46 @@ class PaneChrome {
     right: AppScrollbar.gap,
   );
 
-  /// 二级列表的底色与右缘发丝线：与活动栏同属 chrome 层。
-  static BoxDecoration surface(BuildContext context) => BoxDecoration(
-    color: context.surfaces.chrome,
-    border: Border(right: BorderSide(color: context.surfaces.line)),
-  );
+  /// 二级列表的底色与右缘极弱分割线：与活动栏同属 chrome 层。
+  static BoxDecoration surface(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool isLight = scheme.brightness == Brightness.light;
+    return BoxDecoration(
+      color: context.surfaces.chrome,
+      border: Border(
+        right: BorderSide(
+          color: scheme.onSurface.withValues(alpha: isLight ? 0.07 : 0.06),
+        ),
+      ),
+    );
+  }
 
   /// 等宽元信息样式：栏目名、编号、计数与时间。
-  static TextStyle mono(ThemeData theme, {double size = 10.5, Color? color}) =>
-      (theme.textTheme.labelSmall ?? theme.textTheme.bodySmall!).copyWith(
-        fontFamily: NotemarkTheme.monoFont,
-        fontFamilyFallback: NotemarkTheme.monoFallback,
-        fontSize: size,
-        height: 1.45,
-        color: color ?? theme.colorScheme.onSurfaceVariant,
-      );
+  static TextStyle mono(
+    ThemeData theme, {
+    double size = AppTextSize.footnote,
+    Color? color,
+  }) => (theme.textTheme.labelSmall ?? theme.textTheme.bodySmall!).copyWith(
+    fontFamily: NotemarkTheme.monoFont,
+    fontFamilyFallback: NotemarkTheme.monoFallback,
+    fontSize: size,
+    fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    height: 1.45,
+    color: color ?? theme.colorScheme.onSurfaceVariant,
+  );
 
-  /// 衬线小标题样式：分节标题与分组名。
+  /// 侧栏小标题样式：现代无衬线字体，分节标题与分组名共用。
   static TextStyle serif(
     ThemeData theme, {
     double size = 16,
     FontWeight weight = FontWeight.w600,
     Color? color,
   }) => (theme.textTheme.titleSmall ?? theme.textTheme.bodyMedium!).copyWith(
-    fontFamily: NotemarkTheme.editorialFont,
-    fontFamilyFallback: NotemarkTheme.editorialFallback,
+    fontFamily: NotemarkTheme.displayFont,
+    fontFamilyFallback: NotemarkTheme.displayFallback,
     fontSize: size,
     fontWeight: weight,
-    letterSpacing: 0.4,
+    letterSpacing: -0.2,
     height: 1.25,
     color: color ?? theme.colorScheme.onSurface,
   );
@@ -90,7 +102,14 @@ class SidebarHeader extends StatelessWidget {
       padding: PaneChrome.headerPadding,
       child: Row(
         children: <Widget>[
-          Container(width: 6, height: 6, color: colors.primary),
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: colors.primary,
+              shape: BoxShape.circle,
+            ),
+          ),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text.rich(
@@ -98,13 +117,10 @@ class SidebarHeader extends StatelessWidget {
                 children: <InlineSpan>[
                   TextSpan(
                     text: title,
-                    style: PaneChrome.serif(theme, size: 18),
+                    style: PaneChrome.serif(theme, size: AppTextSize.cardTitle + 1),
                   ),
                   if (meta != null && meta!.isNotEmpty)
-                    TextSpan(
-                      text: '  $meta',
-                      style: PaneChrome.mono(theme, size: 10.5),
-                    ),
+                    TextSpan(text: ' $meta', style: PaneChrome.mono(theme)),
                 ],
               ),
               maxLines: 1,
@@ -113,7 +129,17 @@ class SidebarHeader extends StatelessWidget {
           ),
           if (actions.isNotEmpty) ...<Widget>[
             const SizedBox(width: AppSpacing.xs),
-            Row(mainAxisSize: MainAxisSize.min, children: actions),
+            IconButtonTheme(
+              data: IconButtonThemeData(
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(26, 26),
+                  fixedSize: const Size(26, 26),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+            ),
           ],
         ],
       ),
@@ -265,12 +291,12 @@ class SidebarActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 30,
-      height: 30,
+      width: 26,
+      height: 26,
       child: IconButton(
         tooltip: tooltip,
         padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+        constraints: const BoxConstraints.tightFor(width: 26, height: 26),
         onPressed: onPressed,
         icon: LucideIcon(icon, size: iconSize),
       ),
@@ -382,7 +408,7 @@ class _SidebarSegment<T> extends StatelessWidget {
                 Text(
                   count,
                   maxLines: 1,
-                  style: PaneChrome.mono(theme, size: 10).copyWith(
+                  style: PaneChrome.mono(theme).copyWith(
                     color: selected ? colors.primary : colors.onSurfaceVariant,
                   ),
                 ),
@@ -446,7 +472,7 @@ class SidebarGroupHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(width: AppSpacing.xs),
-        Text('$count', style: PaneChrome.mono(theme, size: 10.5)),
+        Text('$count', style: PaneChrome.mono(theme)),
       ],
     );
     return Padding(
@@ -516,7 +542,6 @@ class SidebarEmptyState extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: PaneChrome.mono(
                   theme,
-                  size: 10.5,
                   color: colors.onSurfaceVariant.withValues(alpha: 0.8),
                 ),
               ),

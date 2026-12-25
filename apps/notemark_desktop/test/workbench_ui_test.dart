@@ -967,7 +967,8 @@ void main() {
     await tester.tap(newTask);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('NEW TASK · 新建待办'), findsOneWidget);
+    expect(find.text('NEW TASK · 新建待办'), findsNothing);
+    expect(find.text('新建待办'), findsWidgets);
 
     final Finder title = find.byKey(const ValueKey<String>('todo-new-title'));
     expect(title, findsOneWidget);

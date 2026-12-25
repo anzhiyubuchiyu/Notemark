@@ -321,7 +321,7 @@ class _TodosPageState extends ConsumerState<TodosPage> {
                 const SizedBox(height: AppSpacing.sm),
                 Row(
                   children: <Widget>[
-                    Text(
+                    NotemarkNumeric(
                       '共 ${all.length} 项 · 未完成 $activeCount 项',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -381,7 +381,12 @@ class _TodosPageState extends ConsumerState<TodosPage> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.md,
+              AppSpacing.xxs,
+              AppSpacing.md,
+              AppSpacing.xxs,
+            ),
             child: SidebarSegments<_TodoFilter>(
               options: _TodoFilter.values,
               selected: _filter,
@@ -399,7 +404,12 @@ class _TodosPageState extends ConsumerState<TodosPage> {
             ),
           ),
           const SizedBox(height: AppSpacing.xs),
-          Divider(height: 1, color: scheme.outlineVariant),
+          Divider(
+            height: 1,
+            color: scheme.onSurface.withValues(
+              alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+            ),
+          ),
           Expanded(
             // 侧栏清单同样按状态与筛选签名交叉淡入。
             child: NotemarkFadeSwitcher(
@@ -673,21 +683,16 @@ class _TodoToolbar extends StatelessWidget {
                   child: LinearProgressIndicator(
                     value: progress,
                     minHeight: 4,
-                    backgroundColor: scheme.outlineVariant.withValues(
-                      alpha: 0.5,
-                    ),
+                    backgroundColor: scheme.onSurface.withValues(alpha: 0.08),
                   ),
                 ),
               ),
               const SizedBox(width: AppSpacing.md),
-              Text(
+              NotemarkNumeric(
                 '${(progress * 100).round()}%',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                   fontWeight: FontWeight.w600,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
-                  ],
                 ),
               ),
             ],
@@ -716,18 +721,25 @@ class _TodoList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color line = Theme.of(context).colorScheme.outlineVariant;
+    final ThemeData theme = Theme.of(context);
+    final bool isLight = theme.brightness == Brightness.light;
     return NotemarkScrollbar(
       controller: controller,
       child: ListView(
         controller: controller,
-        padding: const EdgeInsets.fromLTRB(0, 0, 20, AppSpacing.xl),
+        padding: const EdgeInsets.fromLTRB(0, 0, AppScrollbar.gap, AppSpacing.xl),
         children: <Widget>[
           Container(
             decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerLowest,
+              color: theme.colorScheme.surfaceContainerLowest,
               borderRadius: BorderRadius.circular(AppRadius.lg),
-              border: Border.all(color: line),
+              border: isLight
+                  ? Border.all(
+                      color: theme.colorScheme.onSurface.withValues(
+                        alpha: 0.06,
+                      ),
+                    )
+                  : null,
             ),
             clipBehavior: Clip.antiAlias,
             padding: const EdgeInsets.symmetric(
@@ -905,10 +917,10 @@ class _TodoRowState extends State<_TodoRow> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      Text(
+                      NotemarkNumeric(
                         formatTimestamp(item.createdMs),
                         style: theme.textTheme.labelSmall?.copyWith(
-                          fontSize: 10,
+                          fontSize: AppTextSize.footnote,
                           color: scheme.onSurfaceVariant.withValues(
                             alpha: 0.75,
                           ),
@@ -1121,7 +1133,7 @@ class _CompactTodoRowState extends State<_CompactTodoRow> {
                           const SizedBox(height: 2),
                           Text(
                             formatTimestamp(item.updatedMs),
-                            style: PaneChrome.mono(theme, size: 10).copyWith(
+                            style: PaneChrome.mono(theme).copyWith(
                               color: scheme.onSurfaceVariant.withValues(
                                 alpha: 0.85,
                               ),

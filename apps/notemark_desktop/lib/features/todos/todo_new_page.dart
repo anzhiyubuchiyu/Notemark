@@ -183,35 +183,24 @@ class _TodoNewPageState extends ConsumerState<TodoNewPage> {
                 icon: const LucideIcon('arrow-left', size: 14),
                 label: const Text('待办'),
               ),
-              const SizedBox(width: AppSpacing.xs),
-              Container(width: 6, height: 6, color: colors.primary),
-              const SizedBox(width: AppSpacing.sm),
-              Text(
-                'NEW TASK · 新建待办',
-                style: PaneChrome.mono(
-                  theme,
-                  size: 10,
-                  color: colors.primary,
-                ).copyWith(letterSpacing: 1.4, fontWeight: FontWeight.w600),
-              ),
             ],
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
             '新建待办',
             style: theme.textTheme.headlineSmall?.copyWith(
-              fontFamily: NotemarkTheme.editorialFont,
-              fontFamilyFallback: NotemarkTheme.editorialFallback,
-              fontSize: 26,
+              fontFamily: NotemarkTheme.displayFont,
+              fontFamilyFallback: NotemarkTheme.displayFallback,
+              fontSize: AppTextSize.pageHeader,
               fontWeight: FontWeight.w600,
-              height: 1.2,
-              letterSpacing: 0.6,
+              height: 1.25,
+              letterSpacing: -0.3,
               color: colors.onSurface,
             ),
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: AppSpacing.xs),
           Text(
-            '写下一件事，再选择所属项目、父任务与标签。创建后进入详情页继续补充。',
+            '填写标题与归属，创建后可继续补充详情',
             style: theme.textTheme.bodySmall?.copyWith(
               height: 1.6,
               color: colors.onSurfaceVariant,
@@ -383,7 +372,6 @@ class _TodoNewPageState extends ConsumerState<TodoNewPage> {
                   '创建后进入详情页',
                   style: PaneChrome.mono(
                     theme,
-                    size: 10.5,
                     color: colors.onSurfaceVariant.withValues(alpha: 0.8),
                   ),
                 ),
@@ -447,7 +435,6 @@ class _FieldBlock extends StatelessWidget {
                 hint!,
                 style: PaneChrome.mono(
                   theme,
-                  size: 10,
                   color: colors.onSurfaceVariant.withValues(alpha: 0.75),
                 ),
               ),

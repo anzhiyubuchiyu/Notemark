@@ -35,6 +35,15 @@ void main() {
     }
   });
 
+  testWidgets('数值文本统一启用等宽数字', (WidgetTester tester) async {
+    await tester.pumpWidget(host(const NotemarkNumeric('12,345')));
+    final Text text = tester.widget<Text>(find.text('12,345'));
+    expect(
+      text.style?.fontFeatures,
+      contains(const FontFeature.tabularFigures()),
+    );
+  });
+
   testWidgets('骨架屏在关闭动效时保持静止', (WidgetTester tester) async {
     await tester.pumpWidget(
       MediaQuery(

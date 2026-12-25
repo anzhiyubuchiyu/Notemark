@@ -111,10 +111,10 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               color: Theme.of(context).colorScheme.onSurface,
             ),
           ),
-          const SizedBox(height: AppSpacing.md),
+          const SizedBox(height: AppSpacing.lg),
           // 「最近打开」tile 滚动到本页卡片，不切换导航域、不打开整页列表。
           _QuickStartGrid(onScrollToRecent: () => _scrollToRecent(context)),
-          const SizedBox(height: AppSpacing.xxl),
+          const SizedBox(height: AppSpacing.xl),
           LayoutBuilder(
             builder: (context, constraints) {
               if (constraints.maxWidth < 720) {
@@ -130,9 +130,19 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: recent),
+                  Expanded(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 192),
+                      child: recent,
+                    ),
+                  ),
                   const SizedBox(width: AppSpacing.lg),
-                  Expanded(child: pending),
+                  Expanded(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 192),
+                      child: pending,
+                    ),
+                  ),
                 ],
               );
             },
@@ -151,7 +161,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               context.go(AppRoutes.spaces);
             },
           ),
-          const SizedBox(height: AppSpacing.md),
+          const SizedBox(height: AppSpacing.lg),
           _EnvironmentCard(
             dependencies: dependencies,
             spaceName: activeSpace?.name,
@@ -240,7 +250,7 @@ class _WelcomeHeader extends StatelessWidget {
           spacing: AppSpacing.sm,
           runSpacing: AppSpacing.xs,
           children: <Widget>[
-            Text(
+            NotemarkNumeric(
               dateLine(now),
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: scheme.onSurfaceVariant,
@@ -304,20 +314,22 @@ class _SearchEntry extends StatelessWidget {
       builder: (context, state) {
         final double t = state.focused ? 1 : state.hover;
         return Container(
-          constraints: const BoxConstraints(minHeight: 58),
+          constraints: const BoxConstraints(minHeight: 56),
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.lg,
             vertical: AppSpacing.sm,
           ),
           decoration: BoxDecoration(
             color: Color.lerp(surfaces.raised, surfaces.subtle, state.press),
-            borderRadius: BorderRadius.circular(AppRadius.xl),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
             border: Border.all(
               color: Color.lerp(
-                scheme.outline,
+                theme.brightness == Brightness.light
+                    ? scheme.onSurface.withValues(alpha: 0.07)
+                    : Colors.transparent,
                 state.focused
                     ? scheme.primary
-                    : scheme.primary.withValues(alpha: 0.58),
+                    : scheme.primary.withValues(alpha: 0.55),
                 t,
               )!,
             ),
@@ -348,23 +360,7 @@ class _SearchEntry extends StatelessWidget {
                   ),
                 ),
                 if (constraints.maxWidth >= 360)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.sm,
-                      vertical: AppSpacing.xs,
-                    ),
-                    decoration: BoxDecoration(
-                      color: surfaces.subtle,
-                      borderRadius: BorderRadius.circular(AppRadius.sm),
-                      border: Border.all(color: surfaces.line),
-                    ),
-                    child: Text(
-                      'Ctrl + Shift + F',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
+                  const NotemarkKbd(label: 'Ctrl + Shift + F'),
               ],
             ),
           ),
@@ -445,7 +441,7 @@ class _QuickStartGrid extends ConsumerWidget {
         final int columns = constraints.maxWidth >= 600
             ? 3
             : (constraints.maxWidth >= 400 ? 2 : 1);
-        const double gap = AppSpacing.md;
+        const double gap = AppSpacing.lg;
         final double itemWidth =
             (constraints.maxWidth - gap * (columns - 1)) / columns;
         return Wrap(
@@ -610,7 +606,17 @@ class _QuickActionTileState extends State<_QuickActionTile> {
                 border: Border.all(
                   color: state.focused
                       ? scheme.primary
-                      : Color.lerp(surfaces.line, scheme.outline, t)!,
+                      : Color.lerp(
+                          theme.brightness == Brightness.light
+                              ? scheme.onSurface.withValues(alpha: 0.06)
+                              : Colors.transparent,
+                          scheme.onSurface.withValues(
+                            alpha: theme.brightness == Brightness.light
+                                ? 0.1
+                                : 0.09,
+                          ),
+                          t,
+                        )!,
                 ),
                 borderRadius: BorderRadius.circular(AppRadius.lg),
                 boxShadow: BoxShadow.lerpList(null, surfaces.cardShadow, t),
@@ -618,8 +624,8 @@ class _QuickActionTileState extends State<_QuickActionTile> {
               child: Row(
                 children: [
                   Container(
-                    width: 36,
-                    height: 36,
+                    width: 40,
+                    height: 40,
                     decoration: BoxDecoration(
                       color: Color.lerp(
                         surfaces.subtle,
@@ -757,9 +763,7 @@ class _RecentOpenedCardState extends State<_RecentOpenedCard> {
                               'home-recent-${visible[index].id}',
                             ),
                             icon: _iconFor(visible[index].kind),
-                            tone: visible[index].kind == ContentKind.note
-                                ? AppTone.blue
-                                : AppTone.gray,
+                            tone: AppTone.gray,
                             title: visible[index].title.isEmpty
                                 ? '未命名内容'
                                 : visible[index].title,
@@ -823,7 +827,7 @@ class _PendingTodosCard extends StatelessWidget {
                   padding: EdgeInsets.only(bottom: AppSpacing.sm),
                   child: NotemarkEmptyState(
                     icon: LucideIcon('list-checks'),
-                    tone: AppTone.green,
+                    tone: AppTone.gray,
                     title: '没有未完成的待办',
                     message: '添加一件事，从今天开始',
                     compact: true,
@@ -1009,11 +1013,14 @@ class _HomeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
+    final bool isLight = theme.brightness == Brightness.light;
     return Container(
       decoration: BoxDecoration(
         color: context.surfaces.raised,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: context.surfaces.line),
+        border: isLight
+            ? Border.all(color: scheme.onSurface.withValues(alpha: 0.06))
+            : null,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -1023,7 +1030,7 @@ class _HomeCard extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(
               AppSpacing.lg,
-              AppSpacing.sm + 2,
+              AppSpacing.sm,
               AppSpacing.sm,
               0,
             ),
@@ -1044,7 +1051,7 @@ class _HomeCard extends StatelessWidget {
                   if (subtitle != null) ...<Widget>[
                     const SizedBox(width: AppSpacing.sm),
                     Expanded(
-                      child: Text(
+                      child: NotemarkNumeric(
                         subtitle!,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1141,7 +1148,7 @@ class _SummaryChip extends StatelessWidget {
     return TextButton.icon(
       onPressed: onTap,
       icon: icon,
-      label: Text(
+      label: NotemarkNumeric(
         '$value $label',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,

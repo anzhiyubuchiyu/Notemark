@@ -237,7 +237,7 @@ class LucideIcon extends StatelessWidget {
     super.key,
     this.size = 18,
     this.color,
-    this.strokeWidth = 2,
+    this.strokeWidth = 1.5,
     this.semanticLabel,
   });
 
@@ -250,7 +250,7 @@ class LucideIcon extends StatelessWidget {
   /// 图标颜色；为 null 时继承当前 [IconThemeData]。
   final Color? color;
 
-  /// 设计意图上的描边宽度。资产本身按 2 单位视框描边烘焙，
+  /// 设计意图上的描边宽度。资产本身按 1.5 单位视框描边烘焙，
   /// 此处不改变绘制，只用于同组图标的意图标注。
   final double strokeWidth;
 

@@ -363,7 +363,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // 二级页面：标题输入框、项目、父任务、标签与创建按钮。
-    expect(find.text('NEW TASK · 新建待办'), findsOneWidget);
+    expect(find.text('NEW TASK · 新建待办'), findsNothing);
+    expect(find.text('新建待办'), findsWidgets);
     final Finder title = find.byKey(const ValueKey<String>('todo-new-title'));
     expect(title, findsOneWidget);
     await tester.enterText(title, '整理剪贴板');

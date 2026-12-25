@@ -109,7 +109,7 @@ void main() {
 
     expect(find.text('新建笔记'), findsOneWidget);
     expect(find.text('关联笔记'), findsOneWidget);
-    expect(find.text('还没有笔记。'), findsOneWidget);
+    expect(find.text('还没有笔记'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

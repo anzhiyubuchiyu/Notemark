@@ -23,7 +23,13 @@ Future<ContentEntity?> pickNotemarkContent(BuildContext context) {
       backgroundColor: Theme.of(context).colorScheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.xl),
-        side: BorderSide(color: context.surfaces.line),
+        side: BorderSide(
+          color: Theme.of(context).colorScheme.onSurface.withValues(
+            alpha: Theme.of(context).brightness == Brightness.light
+                ? 0.07
+                : 0.08,
+          ),
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
@@ -121,7 +127,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           onClear: _clearQuery,
         ),
         if (widget.dialog)
-          Divider(height: 1, color: context.surfaces.line)
+          Divider(
+            height: 1,
+            color: scheme.onSurface.withValues(
+              alpha: theme.brightness == Brightness.light ? 0.07 : 0.06,
+            ),
+          )
         else
           const SizedBox(height: AppSpacing.md),
         if (state.query.trim().isNotEmpty) ...<Widget>[
@@ -198,6 +209,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                             ),
                     )
                   : _SearchResults(
+                      dialog: widget.dialog,
                       results: results,
                       selectedIndex: _selected.clamp(0, results.length - 1),
                       onHover: (int index) => setState(() => _selected = index),
@@ -261,7 +273,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     if (widget.dialog) {
       return SizedBox(
         width: 640,
-        height: state.query.trim().isEmpty ? 256 : 420,
+        height: state.query.trim().isEmpty ? 256 : 424,
         child: CallbackShortcuts(
           bindings: <ShortcutActivator, VoidCallback>{
             const SingleActivator(LogicalKeyboardKey.escape): () =>
@@ -381,12 +393,18 @@ class _SearchDialogFooter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool isLight = scheme.brightness == Brightness.light;
     return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
       decoration: BoxDecoration(
         color: context.surfaces.chrome,
-        border: Border(top: BorderSide(color: context.surfaces.line)),
+        border: Border(
+          top: BorderSide(
+            color: scheme.onSurface.withValues(alpha: isLight ? 0.07 : 0.06),
+          ),
+        ),
       ),
       child: DefaultTextStyle(
         style: Theme.of(context).textTheme.bodySmall!.copyWith(
@@ -395,18 +413,18 @@ class _SearchDialogFooter extends StatelessWidget {
         child: Row(
           children: <Widget>[
             const NotemarkKbd(label: '↑ ↓'),
-            const SizedBox(width: 6),
+            const SizedBox(width: AppSpacing.xs),
             const Text('选择'),
-            const SizedBox(width: 12),
+            const SizedBox(width: AppSpacing.md),
             const NotemarkKbd(label: 'Enter'),
-            const SizedBox(width: 6),
+            const SizedBox(width: AppSpacing.xs),
             const Text('打开'),
-            const SizedBox(width: 12),
-            const NotemarkKbd(label: 'esc'),
-            const SizedBox(width: 6),
+            const SizedBox(width: AppSpacing.md),
+            const NotemarkKbd(label: 'Esc'),
+            const SizedBox(width: AppSpacing.xs),
             const Text('关闭'),
             const Spacer(),
-            Text(
+            NotemarkNumeric(
               loading
                   ? '检索中…'
                   : count == null
@@ -454,7 +472,7 @@ class _SearchFieldState extends State<_SearchField> {
         return AnimatedContainer(
           duration: AppMotion.of(context, AppDuration.fast),
           curve: AppDuration.easeStandard,
-          height: widget.dialog ? 56 : 44,
+          height: widget.dialog ? 56 : 48,
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
           decoration: widget.dialog
               ? null
@@ -462,7 +480,11 @@ class _SearchFieldState extends State<_SearchField> {
                   color: context.surfaces.raised,
                   borderRadius: BorderRadius.circular(AppRadius.md),
                   border: Border.all(
-                    color: focused ? scheme.primary : context.surfaces.line,
+                    color: focused
+                        ? scheme.primary
+                        : (theme.brightness == Brightness.light
+                              ? scheme.onSurface.withValues(alpha: 0.07)
+                              : Colors.transparent),
                     width: focused ? 1.5 : 1,
                   ),
                   boxShadow: focused ? context.surfaces.cardShadow : null,
@@ -510,15 +532,21 @@ class _SearchFieldState extends State<_SearchField> {
                 IconButton(
                   tooltip: '关闭搜索',
                   onPressed: () => Navigator.of(context).pop(),
-                  icon: const NotemarkKbd(label: 'esc'),
+                  icon: const NotemarkKbd(label: 'Esc'),
                 )
               else
-                Text(
-                  'Esc 清空',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontSize: 10,
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const NotemarkKbd(label: 'Esc'),
+                    const SizedBox(width: AppSpacing.xs),
+                    Text(
+                      '清空',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                      ),
+                    ),
+                  ],
                 ),
             ],
           ),
@@ -609,6 +637,7 @@ class _ResultFilters extends StatelessWidget {
 /// 结果列表：整块分组，每条显示类型、标题、摘要与时间。
 class _SearchResults extends StatelessWidget {
   const _SearchResults({
+    required this.dialog,
     required this.results,
     required this.selectedIndex,
     required this.onHover,
@@ -616,6 +645,7 @@ class _SearchResults extends StatelessWidget {
     required this.onOpen,
   });
 
+  final bool dialog;
   final ValueChanged<ContentEntity> onOpen;
   final List<ContentSearchHit> results;
   final int selectedIndex;
@@ -626,37 +656,49 @@ class _SearchResults extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
+    final bool isLight = theme.brightness == Brightness.light;
+    final Widget rows = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (int index = 0; index < results.length; index += 1)
+          _SearchRow(
+            key: ValueKey<String>('search-${results[index].content.id}'),
+            hit: results[index],
+            index: index,
+            selected: index == selectedIndex,
+            query: query,
+            onHover: () => onHover(index),
+            onTap: () => onOpen(results[index].content),
+          ),
+      ],
+    );
 
     return NotemarkScrollbar(
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 20, AppSpacing.xl),
+        padding: EdgeInsets.fromLTRB(
+          dialog ? AppSpacing.sm : AppSpacing.lg,
+          dialog ? AppSpacing.xs : 0,
+          AppScrollbar.gap,
+          dialog ? AppSpacing.sm : AppSpacing.xl,
+        ),
         children: <Widget>[
-          Container(
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerLowest,
-              borderRadius: BorderRadius.circular(AppRadius.lg),
-              border: Border.all(color: context.surfaces.line),
+          if (dialog)
+            rows
+          else
+            Container(
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerLowest,
+                borderRadius: BorderRadius.circular(AppRadius.lg),
+                border: isLight
+                    ? Border.all(
+                        color: scheme.onSurface.withValues(alpha: 0.06),
+                      )
+                    : null,
+              ),
+              clipBehavior: Clip.antiAlias,
+              padding: const EdgeInsets.all(AppSpacing.xs),
+              child: rows,
             ),
-            clipBehavior: Clip.antiAlias,
-            padding: const EdgeInsets.all(AppSpacing.xs),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                for (int index = 0; index < results.length; index += 1)
-                  _SearchRow(
-                    key: ValueKey<String>(
-                      'search-${results[index].content.id}',
-                    ),
-                    hit: results[index],
-                    index: index,
-                    selected: index == selectedIndex,
-                    query: query,
-                    onHover: () => onHover(index),
-                    onTap: () => onOpen(results[index].content),
-                  ),
-              ],
-            ),
-          ),
         ],
       ),
     );
@@ -704,11 +746,13 @@ class _SearchRowState extends State<_SearchRow> {
             margin: const EdgeInsets.symmetric(vertical: 1),
             padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.md,
-              vertical: AppSpacing.md - 2,
+              vertical: AppSpacing.md,
             ),
             decoration: BoxDecoration(
               color: widget.selected
-                  ? scheme.primary.withValues(alpha: 0.08)
+                  ? scheme.onSurface.withValues(
+                      alpha: theme.brightness == Brightness.dark ? 0.07 : 0.045,
+                    )
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(AppRadius.md),
             ),
@@ -740,7 +784,7 @@ class _SearchRowState extends State<_SearchRow> {
                     const SizedBox(width: AppSpacing.sm),
                     NotemarkPill(label: _kindLabel(content.kind)),
                     const SizedBox(width: AppSpacing.sm),
-                    Text(
+                    NotemarkNumeric(
                       formatTimestamp(content.updatedMs),
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -748,9 +792,9 @@ class _SearchRowState extends State<_SearchRow> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: AppSpacing.xs),
                 Padding(
-                  padding: const EdgeInsets.only(left: 32),
+                  padding: const EdgeInsets.only(left: AppSpacing.xxl),
                   child: Text(
                     truncateText(widget.hit.snippet, maxLength: 180),
                     maxLines: 2,
@@ -818,16 +862,7 @@ class _SearchRowState extends State<_SearchRow> {
     };
   }
 
-  static AppTone _toneFor(ContentKind kind) {
-    return switch (kind) {
-      ContentKind.folder => AppTone.orange,
-      ContentKind.document => AppTone.blue,
-      ContentKind.note => AppTone.green,
-      ContentKind.todoNote => AppTone.green,
-      ContentKind.todoProject => AppTone.orange,
-      ContentKind.unknown => AppTone.gray,
-    };
-  }
+  static AppTone _toneFor(ContentKind kind) => AppTone.gray;
 
   static String _kindLabel(ContentKind kind) {
     return switch (kind) {

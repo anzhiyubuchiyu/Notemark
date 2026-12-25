@@ -712,8 +712,6 @@ class _FilesPageState extends ConsumerState<FilesPage>
                   },
                 ),
               ),
-              if (_busy || workspaceValue.isLoading)
-                const LinearProgressIndicator(minHeight: 2),
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),

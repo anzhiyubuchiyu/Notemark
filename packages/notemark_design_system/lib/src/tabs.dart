@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'drag_isolation.dart';
 import 'icons.dart';
-import 'theme.dart';
 import 'tokens.dart';
 
 /// 标签页高亮视觉令牌：工作台标签条、文件标签条与页面分区 TabBar 的统一取值。
@@ -124,11 +123,18 @@ class NotemarkTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool isLight = scheme.brightness == Brightness.light;
     return Container(
       padding: padding,
       decoration: showDivider
           ? BoxDecoration(
-              border: Border(bottom: BorderSide(color: context.surfaces.line)),
+              border: Border(
+                bottom: BorderSide(
+                  color: scheme.onSurface.withValues(
+                    alpha: isLight ? 0.07 : 0.06,
+                  ),
+                ),
+              ),
             )
           : null,
       child: TabBar(

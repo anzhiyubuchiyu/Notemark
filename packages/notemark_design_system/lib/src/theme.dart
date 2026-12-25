@@ -23,6 +23,12 @@ abstract final class NotemarkTheme {
   static const String monoFont = 'Cascadia Mono';
 
   static const List<String> displayFallback = <String>[
+    'Plus Jakarta Sans',
+    'Inter',
+    'Geist',
+    'MiSans',
+    'PingFang SC',
+    'HarmonyOS Sans SC',
     'Noto Sans SC',
     'Noto Sans CJK SC',
     'Microsoft YaHei UI',
@@ -130,12 +136,10 @@ abstract final class NotemarkTheme {
     );
 
     final TextTheme body = textTheme.apply(fontFamily: resolvedFont);
-    TextStyle? heading(TextStyle? style) => resolvedFont == bodyFont
-        ? style?.copyWith(
-            fontFamily: editorialFont,
-            fontFamilyFallback: editorialFallback,
-          )
-        : style;
+    TextStyle? heading(TextStyle? style) => style?.copyWith(
+      fontFamily: resolvedFont,
+      fontFamilyFallback: displayFallback,
+    );
     final TextTheme themed = body.copyWith(
       displayLarge: heading(body.displayLarge),
       displayMedium: heading(body.displayMedium),
@@ -164,9 +168,9 @@ abstract final class NotemarkTheme {
       iconTheme: IconThemeData(color: scheme.onSurfaceVariant, size: 18),
       primaryIconTheme: IconThemeData(color: scheme.primary, size: 18),
 
-      // ── 分隔线：1px 细线，不占额外间距 ───────────────────────────────
+      // ── 分隔线：极弱中性细线，不占额外间距 ───────────────────────────
       dividerTheme: DividerThemeData(
-        color: scheme.outlineVariant,
+        color: scheme.onSurface.withValues(alpha: isLight ? 0.07 : 0.06),
         thickness: 1,
         space: 1,
       ),
@@ -188,7 +192,10 @@ abstract final class NotemarkTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: false,
         isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.sm,
+        ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(
             profile?.number('radii', 'control', AppRadius.md) ?? AppRadius.md,
@@ -238,7 +245,7 @@ abstract final class NotemarkTheme {
         labelStyle: TextStyle(
           fontFamily: resolvedFont,
           fontFamilyFallback: bodyFallback,
-          fontSize: 12,
+          fontSize: AppTextSize.footnote,
           height: 1.5,
           color: scheme.onSurfaceVariant,
         ),
@@ -295,7 +302,7 @@ abstract final class NotemarkTheme {
             Size(0, AppControlHeight.regular),
           ),
           padding: const WidgetStatePropertyAll<EdgeInsets>(
-            EdgeInsets.symmetric(horizontal: 14),
+            EdgeInsets.symmetric(horizontal: AppSpacing.lg),
           ),
           shape: WidgetStatePropertyAll<OutlinedBorder>(controlShape),
           textStyle: WidgetStatePropertyAll<TextStyle>(
@@ -353,7 +360,7 @@ abstract final class NotemarkTheme {
             Size(0, AppControlHeight.regular),
           ),
           padding: const WidgetStatePropertyAll<EdgeInsets>(
-            EdgeInsets.symmetric(horizontal: 14),
+            EdgeInsets.symmetric(horizontal: AppSpacing.lg),
           ),
           shape: WidgetStatePropertyAll<OutlinedBorder>(controlShape),
           textStyle: WidgetStatePropertyAll<TextStyle>(
@@ -463,7 +470,7 @@ abstract final class NotemarkTheme {
         ),
       ),
 
-      // ── 卡片：抬升表面 + 细边，无阴影；悬停时轻微抬升 ────────────────────
+      // ── 卡片：靠表面明度差立住层级，浅色仅留极弱收边 ────────────────────
       cardTheme: CardThemeData(
         elevation: 0,
         margin: EdgeInsets.zero,
@@ -474,7 +481,11 @@ abstract final class NotemarkTheme {
           borderRadius: BorderRadius.circular(
             profile?.number('radii', 'card', AppRadius.lg) ?? AppRadius.lg,
           ),
-          side: BorderSide(color: scheme.outlineVariant),
+          side: BorderSide(
+            color: isLight
+                ? scheme.onSurface.withValues(alpha: 0.06)
+                : Colors.transparent,
+          ),
         ),
       ),
 
@@ -510,7 +521,7 @@ abstract final class NotemarkTheme {
         textStyle: TextStyle(
           fontFamily: resolvedFont,
           fontFamilyFallback: bodyFallback,
-          fontSize: 12,
+          fontSize: AppTextSize.footnote,
           height: 1.5,
           color: scheme.onSurface,
         ),
@@ -657,7 +668,9 @@ abstract final class NotemarkTheme {
             return null;
           }),
           side: WidgetStatePropertyAll<BorderSide>(
-            BorderSide(color: scheme.outlineVariant),
+            BorderSide(
+              color: scheme.onSurface.withValues(alpha: isLight ? 0.07 : 0.06),
+            ),
           ),
           minimumSize: const WidgetStatePropertyAll<Size>(
             Size(0, AppControlHeight.segment),
@@ -735,7 +748,11 @@ abstract final class NotemarkTheme {
 
       chipTheme: ChipThemeData(
         backgroundColor: scheme.surfaceContainerLow,
-        side: BorderSide(color: scheme.outlineVariant),
+        side: BorderSide(
+          color: isLight
+              ? scheme.onSurface.withValues(alpha: 0.07)
+              : Colors.transparent,
+        ),
         labelStyle: TextStyle(
           fontFamily: resolvedFont,
           fontFamilyFallback: bodyFallback,
@@ -863,6 +880,7 @@ abstract final class NotemarkTheme {
       fontSize: AppTextSize.callout,
       fontWeight: FontWeight.w500,
       letterSpacing: 0,
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
       color: scheme.onSurface,
     );
   }
@@ -882,6 +900,7 @@ abstract final class NotemarkTheme {
         height: height,
         fontWeight: weight,
         letterSpacing: tracking,
+        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
         color: scheme.onSurface,
       );
     }
@@ -899,17 +918,18 @@ abstract final class NotemarkTheme {
         height: height,
         fontWeight: weight,
         letterSpacing: tracking,
+        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
         color: scheme.onSurface,
       );
     }
 
     return TextTheme(
-      displayLarge: display(AppTextSize.display, height: 1.25),
-      displayMedium: display(AppTextSize.display, height: 1.25),
-      displaySmall: display(AppTextSize.pageTitle, height: 1.3),
-      headlineLarge: display(AppTextSize.pageTitle, height: 1.3),
-      headlineMedium: display(AppTextSize.pageTitle, height: 1.3),
-      headlineSmall: display(AppTextSize.pageTitle, height: 1.3),
+      displayLarge: display(AppTextSize.display, height: 1.2, tracking: -0.6),
+      displayMedium: display(AppTextSize.display, height: 1.2, tracking: -0.6),
+      displaySmall: display(AppTextSize.pageTitle, height: 1.28, tracking: -0.3),
+      headlineLarge: display(AppTextSize.pageTitle, height: 1.28, tracking: -0.3),
+      headlineMedium: display(AppTextSize.pageTitle, height: 1.28, tracking: -0.3),
+      headlineSmall: display(AppTextSize.pageTitle, height: 1.28, tracking: -0.3),
       titleLarge: sans(
         AppTextSize.sectionTitle,
         weight: FontWeight.w600,
@@ -934,7 +954,11 @@ abstract final class NotemarkTheme {
         weight: FontWeight.w500,
         height: 1.4,
       ),
-      labelSmall: sans(11, weight: FontWeight.w500, height: 1.4),
+      labelSmall: sans(
+        AppTextSize.footnote,
+        weight: FontWeight.w500,
+        height: 1.4,
+      ),
     ).apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
   }
 }

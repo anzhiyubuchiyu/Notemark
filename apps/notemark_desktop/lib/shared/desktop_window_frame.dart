@@ -483,7 +483,18 @@ class _DesktopWindowFrameState extends ConsumerState<DesktopWindowFrame> {
           : IconTheme(data: const IconThemeData(size: 16), child: icon),
       trailingIcon: shortcut == null
           ? null
-          : Text(shortcut, style: const TextStyle(fontSize: 11)),
+          : Text(
+              shortcut,
+              style: TextStyle(
+                fontFamily: NotemarkTheme.monoFont,
+                fontFamilyFallback: NotemarkTheme.monoFallback,
+                fontSize: AppTextSize.footnote,
+                fontFeatures: const <FontFeature>[
+                  FontFeature.tabularFigures(),
+                ],
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
       child: Text(label),
     );
   }
@@ -507,7 +518,7 @@ class _DesktopWindowFrameState extends ConsumerState<DesktopWindowFrame> {
         shape: const RoundedRectangleBorder(),
         textStyle: Theme.of(
           context,
-        ).textTheme.labelLarge?.copyWith(fontSize: 14),
+        ).textTheme.labelLarge?.copyWith(fontSize: AppTextSize.body),
       ),
       menuChildren: entries,
       child: Semantics(label: semantic, child: Text(label)),
@@ -704,7 +715,7 @@ class _DesktopWindowFrameState extends ConsumerState<DesktopWindowFrame> {
                                   ? () => _navigateHistory(1)
                                   : null,
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: AppSpacing.sm),
                             MenuBar(
                               style: const MenuStyle(
                                 padding:
@@ -1007,13 +1018,15 @@ class _ShortcutRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
       child: Row(
         children: <Widget>[
           Expanded(child: Text(label, style: theme.textTheme.bodySmall)),
-          Text(
+          NotemarkNumeric(
             keys,
             style: theme.textTheme.labelSmall?.copyWith(
+              fontFamily: NotemarkTheme.monoFont,
+              fontFamilyFallback: NotemarkTheme.monoFallback,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
